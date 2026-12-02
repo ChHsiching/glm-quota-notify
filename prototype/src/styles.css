@@ -1,0 +1,531 @@
+/* =====================================================================
+   Tokens.
+   Font: the system font only, whatever the device sets: nothing is embedded, no Latin face, no tracking. Where the
+         system font has no medium weight, the medium below falls back to its regular.
+   Type: two weights in the app, 400 everywhere and 500 for a page title, a button and a tab, and six sizes,
+         each a role. A number is never made bold to look important: size, place and colour do that.
+              micro 12 (tab labels and chart axes only)   label 13   body 15   heading 18   data 20   display 24
+         Leading follows the role: display 1.2, heading and data 1.3, label 1.4, body 1.5.
+   Text scale: --ts is the phone's font-size setting (1 to 2). Every size in the app is a token times --ts, text
+         containers have a minimum height instead of a height, and rows wrap instead of clipping.
+   Space: --sp is how far the app's spacing follows its text: 1 at the default size, 1.5 at twice the size. Whitespace
+         is what separates groups here, so it must not stay fixed while the text doubles. It is the space between
+         things and above and below them; a side padding stays fixed, because text already has less room at large sizes.
+         It touches the app's own surfaces only; the system's surfaces keep the firmware's sizes.
+   Motion: an enter is longer than its exit (a sheet 400 and 200 ms, the account menu 250 and 150, the confirmation
+         350 and 150, a toast 150 and 150) on one ease-out curve. Travel and scale run only without the reduced-motion
+         preference; the fades run for everyone. The content behind a tab changes at once.
+   Colour: almost black and white. Colour appears only on a state word, a state number and a state sign.
+   ===================================================================== */
+:root{
+  --f:system-ui,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  --t-micro:calc(12px * var(--ts,1));
+  --t-label:calc(13px * var(--ts,1));   /* anything grey that explains, names, dates, footnotes */
+  --t-body:calc(15px * var(--ts,1));    /* rows, sentences, controls */
+  --t-heading:calc(18px * var(--ts,1)); /* a page title, a sheet title */
+  --t-data:calc(20px * var(--ts,1));    /* a percentage, the state word */
+  --t-display:calc(24px * var(--ts,1)); /* the one countdown that matters, when the allowance is used up */
+  --sp:calc(.5 + .5 * var(--ts,1));     /* spacing scale: follows the text half of the way */
+  --bg:#FFFFFF;
+  --panel:#F6F6F8;               /* the only surface below the page: a group, a notice */
+  --label:#111113;
+  --label-2:#6E6E74;             /* secondary text, 5.07:1 on white and 4.69:1 on the panel */
+  --label-3:#A4A4AB;             /* chevrons, decorative; never text */
+  --line:#ECECEF;                /* hairline */
+  --fill-2:#F3F3F5;              /* secondary button, a small button, pressed */
+  --fill-3:#E6E6EA;              /* switch off */
+  --track:#EAEAEF;               /* meter track: every meter prints its number, so the bar is a second encoding */
+  --full:#949499;                /* A11Y: meter at 100 %, full and quieter than the label colour, 3.03:1 on white */
+  --bar:#949499;                 /* A11Y: chart history, wasted share, average rule, no-data ticks, 3.03:1 on white */
+  --orange:#DB6E00;              /* A11Y: graphics, 3.34:1 on white */
+  --orange-t:#B94E00;            /* A11Y: text, 5.06:1 on white and 4.69:1 on the panel */
+  --red:#FF383C;                 /* A11Y: graphics, 3.57:1 on white */
+  --red-t:#DB142A;               /* A11Y: text, 5.07:1 on white and 4.69:1 on the panel */
+  --sheet:#FFFFFF;
+  --handle:#D6D6DC;
+  --scrim:rgba(0,0,0,.40);
+  --shadow:0 12px 48px rgba(0,0,0,.18);
+  --backdrop:#151517;            /* prototype page, not the design */
+  --ease:cubic-bezier(.2,0,0,1);
+  color-scheme:light;
+}
+[data-theme=dark]{
+  --bg:#000000;--panel:#141417;--label:#F4F4F5;--label-2:#9C9CA3;--label-3:#5E5E66;--line:#1D1D21;
+  --fill-2:#1A1A1E;--fill-3:#2A2A30;--track:#232328;--full:#7C7C84;--bar:#8E8E93;
+  --orange:#FF9230;--orange-t:#FFA056;--red:#FF4245;--red-t:#FF6165;   /* 9.1:1 and 6.3:1 on the dark panel */
+  --sheet:#161619;--handle:#3A3A40;--scrim:rgba(0,0,0,.64);--shadow:0 12px 48px rgba(0,0,0,.7);
+  color-scheme:dark;
+}
+
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{overflow:hidden;background:var(--backdrop);color:#fff;font-family:var(--f);font-size:14px;line-height:1.43;
+     -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:inherit;padding:0}
+[hidden]{display:none!important}
+/* Icons: a 24 grid. The rendered stroke follows the weight of the text beside it: 1.5 px beside regular text,
+   2 px beside a medium title or label. Stroke width on the grid = rendered px * 24 / box. */
+.i{width:22px;height:22px;display:block;fill:none;stroke:currentColor;stroke-width:1.64;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.jserr{position:fixed;left:8px;top:8px;z-index:99;background:#C00;color:#fff;font:13px/1.4 monospace;padding:6px 10px;border-radius:8px;max-width:90vw;white-space:pre-wrap}
+
+/* ---------- press: a button gives to 0.96 over 150 ms, never when it is disabled; a row, seen many times a day,
+   only takes a tint. The reduced-motion rules at the end of this file keep the press, as brief feedback ---------- */
+.tm,.gbtn,.cta,.notice .nact,.sheet .btn,.abtn{transition-property:scale;transition-duration:150ms;transition-timing-function:ease-out}
+.tm:not(:disabled):active,.gbtn:not(:disabled):active,.cta:not(:disabled):active,.notice .nact:not(:disabled):active,.sheet .btn:not(:disabled):active,.abtn:not(:disabled):active{scale:.96}
+
+/* ---------- page around the phone: prototype chrome, not part of the design ---------- */
+.stage{position:fixed;inset:0 0 var(--pb,64px);display:grid;place-items:center}
+.phone{width:420px;height:889px;padding:10px;border-radius:46px;background:#050506;
+       box-shadow:0 0 0 1.5px #2c2c30,0 30px 80px rgba(0,0,0,.6);transform:scale(var(--s,1));transform-origin:center;
+       /* shrink the layout box with the scale so centring follows what is actually drawn */
+       margin:calc((var(--s,1) - 1)*444.5px) calc((var(--s,1) - 1)*210px)}
+body[bare] .stage{position:fixed;left:0;top:0;right:auto;bottom:auto;display:block;place-items:normal}
+body[bare] .phone{width:400px;height:869px;padding:0;border-radius:0;box-shadow:none;transform:none}
+body[bare] .screen{border-radius:0}
+body[bare] .pbar{display:none}
+/* full: the page unrolled to its whole height, for screenshots at large text */
+body.full .phone{height:auto}
+body.full .screen{height:auto;overflow:visible}
+body.full .app{position:static}
+body.full .panel{position:static;min-height:869px}
+body.full .scroll{overflow:visible}
+/* an open page unrolled as well: the screen grows to the page, and what it covers is not laid out under it */
+body.full:has(.sheet.full.open) .app,body.full:has(.sheet.full.open) .tabbar{display:none}
+body.full .sheet.full.open{position:relative;bottom:auto}
+body.full .sheet-body{overflow:visible}
+/* screenshot mode: overlays open and settle without their motion */
+body.shot *,body.shot *::before,body.shot *::after{transition:none!important;animation:none!important}
+
+/* =====================================================================
+   The screen: Redmi K90 Pro Max, 400 x 869 dp, DPR 3
+   ===================================================================== */
+.screen{position:relative;width:400px;height:869px;border-radius:36px;overflow:hidden;isolation:isolate;
+        background:var(--bg);color:var(--label);font-size:var(--t-body);line-height:1.5;letter-spacing:0;font-variant-numeric:tabular-nums}
+.screen :focus-visible{outline:2px solid var(--label);outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ---------- status bar: HyperOS 3 on a centred-punch-hole phone (measured; system chrome, so it does not follow the app's text scale) ---------- */
+/* Above every overlay: the system never dims an app's status bar behind the app's own sheets. */
+.sb{position:absolute;top:0;left:0;right:0;height:48px;z-index:60;pointer-events:none;color:var(--label)}
+.sb-time{position:absolute;left:38px;top:0;height:54px;line-height:54px;font-size:14px;font-weight:500}
+/* the app's small icon, 13 dp, monochrome, after the clock while one of its notifications is pending */
+.sb-ni{display:none;position:absolute;left:80px;top:17.5px;width:13px;height:13px}
+.sb-ni svg{display:block;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
+.screen.sysmode .sb-ni{display:block}
+.hole{position:absolute;left:50%;top:27px;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;background:#000;
+      box-shadow:0 0 0 1px rgba(128,128,132,.22)}
+[data-theme=dark] .hole{box-shadow:0 0 0 1px rgba(128,128,132,.40)}
+.sb-right{position:absolute;right:37px;top:19.6px;display:flex;align-items:flex-end;gap:4px;height:13.5px}
+.sig{display:flex;flex-direction:column;align-items:center;width:17.5px}
+.sig b{font-size:8px;line-height:6px;font-weight:600;letter-spacing:0;display:block;margin-bottom:.3px}
+.sig i{display:flex;gap:2.5px;align-items:flex-end;height:12.3px}
+.sig i span{width:2.5px;border-radius:1px;background:currentColor;display:block}
+.sig i span.off{opacity:.3}
+.wifi{width:12px;height:11px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+.batt{position:relative;width:23px;height:12px;border-radius:4px;background:currentColor;display:grid;place-items:center}
+.batt b{font-size:8.5px;line-height:12px;font-weight:600;color:var(--bg);letter-spacing:0;font-variant-numeric:tabular-nums}
+.batt::after{content:"";position:absolute;right:-2px;top:4px;width:1.5px;height:4px;border-radius:0 1px 1px 0;background:currentColor}
+
+/* ---------- panels, header, scrolling: the header is in flow, so it grows with the text ---------- */
+.app{position:absolute;inset:0;z-index:1}
+.panel{position:absolute;inset:0;display:flex;flex-direction:column;padding-top:48px}
+/* One fixed header per tab: the title (the account's name) with its line under it, the one action at the right. */
+.topbar{position:relative;flex:none;z-index:10;min-height:calc(64px * var(--sp));display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(6px * var(--sp)) 12px calc(6px * var(--sp)) 20px}
+.tt{min-width:0}
+.lt{font-size:var(--t-heading);line-height:1.3;font-weight:500;white-space:nowrap}   /* it clips nothing, so the title button's focus ring shows whole */
+.tm{display:inline-flex;align-items:center;gap:2px;border-radius:10px;padding:6px 8px;margin:-6px 0 -6px -8px;max-width:calc(100% + 8px);vertical-align:top}   /* the 8 px is its own negative margin, so a short name never truncates */
+.tm>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* a long account name ends in an ellipsis, inside its button */
+.tm:focus-visible{outline-offset:-2px}   /* the ring stays inside the button, clear of the line under the title */
+.tm:disabled{cursor:default;color:var(--label)}   /* one account: the title is a plain name, not a menu, and gives to no press */
+.tm-chev{width:calc(18px * var(--ts,1));height:calc(18px * var(--ts,1));stroke-width:2.67;color:var(--label-2);margin-top:2px}
+.tm-chev.off{display:none}
+.navsub{margin-top:2px;font-size:var(--t-label);line-height:1.4;color:var(--label-2)}
+.gbtn{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;color:var(--label);flex:none}
+.gbtn .i{width:24px;height:24px;stroke-width:2}
+.scroll{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:calc(8px * var(--sp)) 20px max(104px, calc(104px * var(--ts,1)));scrollbar-width:none;touch-action:pan-y}
+.scroll::-webkit-scrollbar{display:none}
+
+/* ---------- groups: flat. Whitespace separates, one hairline divides, a panel marks what is not the page ---------- */
+.hair{height:1px;background:var(--line)}
+.div{margin-top:calc(28px * var(--sp))}          /* the one division on the page: the state above, the context below */
+.div + .rows{margin-top:4px}
+/* A row wraps: a value that no longer fits beside its label moves to its own line, right-aligned. */
+.row{display:flex;flex-wrap:wrap;align-items:center;width:100%;min-height:calc(56px * var(--sp));position:relative;color:var(--label);gap:calc(2px * var(--sp)) calc(12px * var(--sp));border-radius:12px;margin:0 -8px;padding:calc(12px * (var(--sp) - 1)) 8px;transition:background-color 150ms ease-out}   /* a row taller than its minimum keeps a little air above and below */
+button.row:active{background:var(--fill-2)}
+button.row:disabled{cursor:default}
+button.row:disabled:active{background:none}
+.rt{flex:1 1 40%;min-width:0;font-size:var(--t-body);line-height:1.5}
+.rwrap{flex:1 1 40%;min-width:0}
+.rs{font-size:var(--t-label);line-height:1.4;color:var(--label-2);text-wrap:balance}
+.rs.warn{color:var(--orange-t)}
+.rv{flex:0 1 auto;margin-left:auto;font-size:var(--t-label);line-height:1.4;color:var(--label-2);white-space:nowrap;display:flex;align-items:center;gap:2px}
+.rv.warn{color:var(--orange-t)}
+.rv.bad{color:var(--red-t)}
+.rv .i{width:calc(16px * var(--ts,1));height:calc(16px * var(--ts,1));stroke-width:2.25;color:var(--label-3);margin-right:-4px}
+.rv .i.sel{color:var(--label);margin-right:0}   /* a tick marks the chosen row of a list, where a chevron would lead on */
+/* ---------- the self-check page: the verdict first, as a state word, then the numbers behind it ---------- */
+.verdict{margin-top:calc(8px * var(--sp));font-size:var(--t-data);line-height:1.3;font-weight:400;text-wrap:balance}
+.verdict.warn{color:var(--orange-t)}
+.verdict.bad{color:var(--red-t)}
+#heaBody .rwrap{min-width:60%}   /* at large text the number drops under the label, and the explanation keeps the whole width */
+#heaBody .rs,#heaBody .caption{text-wrap:pretty}   /* these lines explain a number and grow long at large text: they break at the last point that fits, not in the middle of a word for even lines */
+.rt.warn{color:var(--orange-t)}   /* a count of what is left to do */
+.sheet .rv.ok{color:var(--label)}   /* a setting that is done */
+.sheet .rv.act{color:var(--label)}   /* a setting still to make, the row itself is the way there */
+.linkbtn.quiet{color:var(--label-2)}
+.sheet .cta-row.hea{margin-top:calc(20px * var(--sp))}
+.sheet .cta-row.hea .cta{flex:1 1 auto;min-width:0;padding-left:8px;padding-right:8px}   /* two of one weight share a row until their labels no longer fit side by side: then each has a row */
+#onbDone{width:100%;margin-top:calc(16px * var(--sp))}
+.caption.proto{color:var(--label-2);text-align:center}   /* a note to the reader of the prototype, not a word of the design: quiet by its place and its size, not below contrast */
+.ric{width:calc(30px * var(--ts,1));display:grid;place-items:center;margin-right:2px;color:var(--label);flex:none}
+.ric .i{width:calc(22px * var(--ts,1));height:calc(22px * var(--ts,1))}
+.caption{margin:calc(12px * var(--sp)) 0 0;font-size:var(--t-label);line-height:1.5;color:var(--label-2);text-wrap:balance}
+.caption>span:not(.l):not(.nb){display:block}   /* one fact per line when a caption holds two */
+
+/* ---------- meters: fill = what remains, in the label colour, in every state. State colour lives on the number and the state word ---------- */
+.meter{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.meter>i{display:block;width:100%;height:100%;border-radius:2px;background:var(--label);transform-origin:left;transition:transform .5s var(--ease)}   /* a transform, never a width: nothing is laid out again on each frame */
+.meter.full>i{background:var(--full)}
+.meter.old{opacity:.5}
+.pct{font-size:var(--t-data);line-height:1.3;font-weight:400;white-space:nowrap}
+.pct small{font-size:var(--t-label);display:inline-block;vertical-align:baseline;margin-left:1px}
+.pct.warn,.qval.warn,.rv.warn{color:var(--orange-t)}
+.pct.bad,.qval.bad,.rv.bad{color:var(--red-t)}
+.cap{font-size:var(--t-label);line-height:1.4;color:var(--label-2)}
+.state{color:var(--label);white-space:nowrap}
+.state.warn{color:var(--orange-t)}
+.state.bad{color:var(--red-t)}
+.rlabel{font-size:var(--t-label);line-height:1.4;color:var(--label-2);white-space:nowrap}
+.rval{font-size:var(--t-body);line-height:1.5;font-weight:400;color:var(--label);white-space:nowrap}
+.runpair{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;gap:2px 6px;min-width:0;margin-left:auto}
+.runpair.age .rval,.rval.age{color:var(--label-2)}
+.cta{display:grid;place-items:center;flex:1 1 160px;min-height:max(48px, calc(1.5em + calc(20px * var(--sp))));padding:calc(10px * var(--sp)) 16px;border-radius:14px;background:var(--label);color:var(--bg);
+     font-size:var(--t-body);line-height:1.5;font-weight:500;white-space:nowrap}
+.cta.sec{background:var(--fill-2);color:var(--label)}
+.cta-row{display:flex;flex-wrap:wrap;gap:calc(10px * var(--sp));margin-top:calc(20px * var(--sp))}
+
+/* ---------- notice: why the data cannot be trusted, and the one thing to do about it ---------- */
+.notice{display:grid;grid-template-columns:22px 1fr auto;align-items:center;column-gap:calc(12px * var(--sp));padding:calc(14px * var(--sp)) 16px;margin:calc(12px * var(--sp)) 0 0;
+        background:var(--panel);border-radius:14px}
+.notice .ric{width:22px;height:22px;margin:0;color:var(--orange)}
+.notice .rt{flex:none;font-size:var(--t-body);line-height:1.5}
+.notice .rs{grid-column:2}
+.notice .nact{grid-column:3;grid-row:1/3;display:flex;align-items:center;min-height:36px;padding:6px 10px;margin-right:-10px;font-size:var(--t-body);font-weight:500;color:var(--label);white-space:nowrap;border-radius:10px}
+.ts-big .notice .nact{grid-column:2;grid-row:3;justify-self:start;min-height:44px;margin:calc(2px * var(--sp)) 0 calc(-4px * var(--sp)) -10px}   /* once the text is large the action has a row of its own under the text, where it is never cut */
+
+/* ---------- variant A: the two allowances side by side, one under the other once the text is large ---------- */
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:calc(24px * var(--sp));padding-top:calc(16px * var(--sp));align-items:end}
+.ts-big .duo{grid-template-columns:1fr;gap:calc(20px * var(--sp));align-items:start}
+.duo .pct{margin-top:calc(4px * var(--sp))}
+.duo .meter{margin-top:calc(8px * var(--sp))}
+.under{display:block;font-size:var(--t-label);line-height:1.4;color:var(--label-2);margin-top:calc(8px * var(--sp))}
+.under.hot{font-size:var(--t-body);line-height:1.5;color:var(--label)}
+.staterow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:calc(4px * var(--sp)) calc(12px * var(--sp));min-height:calc(48px * var(--sp))}
+.duo-state{margin-top:calc(12px * var(--sp))}
+
+/* ---------- variant B: the state, then each allowance as label + value, a bar, lines under ---------- */
+.vcard{padding-top:calc(16px * var(--sp))}
+.vhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:calc(6px * var(--sp)) calc(16px * var(--sp));min-height:calc(34px * var(--sp))}
+.vhead .state{font-size:var(--t-data);line-height:1.3;font-weight:400}
+.vhead.big{flex-direction:column;align-items:flex-start;gap:calc(4px * var(--sp));min-height:0;padding-top:2px}
+.vhead.big .state{font-size:var(--t-label);line-height:1.4}
+.hero{display:block;font-size:var(--t-display);line-height:1.2;font-weight:400;color:var(--label)}
+.vhead>div:first-child{min-width:0}
+.ageline{margin:calc(6px * var(--sp)) 0 0;font-size:var(--t-label);line-height:1.5;color:var(--label-2)}
+.q{padding:calc(24px * var(--sp)) 0 calc(8px * var(--sp))}
+.q-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:calc(2px * var(--sp)) calc(12px * var(--sp))}
+.qlabel{font-size:var(--t-label);line-height:1.4;color:var(--label-2)}
+.qval{flex:none;margin-left:auto;font-size:var(--t-data);line-height:1.3;font-weight:400;white-space:nowrap}
+.q .meter{margin-top:calc(8px * var(--sp))}
+.qcap{font-size:var(--t-label);line-height:1.45;color:var(--label-2);margin-top:calc(8px * var(--sp))}
+.qcap + .qcap{margin-top:1px}
+.vcard>.hair{margin-top:calc(6px * var(--sp))}
+.rows .row{min-height:calc(60px * var(--sp))}
+
+/* ---------- variant C: every account, ordered by urgency, each a panel with the grammar of B ---------- */
+#c-list .card{background:var(--panel);border-radius:16px;padding:0 calc(16px * var(--sp));margin-top:calc(12px * var(--sp))}
+.khead{display:flex;flex-wrap:wrap;align-items:center;gap:calc(2px * var(--sp)) calc(8px * var(--sp));min-height:calc(52px * var(--sp));width:100%;border-radius:12px;margin:0 -8px;padding:0 8px;transition:background-color 150ms ease-out}
+.khead:active{background:rgba(0,0,0,.04)}
+[data-theme=dark] .khead:active{background:rgba(255,255,255,.06)}
+.kname{font-size:var(--t-body);line-height:1.5;font-weight:500;white-space:nowrap}
+.khead .state{margin-left:auto;font-size:var(--t-label);line-height:1.4}
+#c-list .card>.hair{margin:0}
+#c-list .q{padding:calc(16px * var(--sp)) 0 calc(4px * var(--sp))}
+#c-list .qval{font-size:var(--t-heading);line-height:1.3}
+#c-list .kfoot{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:calc(2px * var(--sp)) calc(6px * var(--sp));min-height:calc(44px * var(--sp))}
+.kfoot b{font-size:var(--t-body);line-height:1.5;font-weight:400;white-space:nowrap}
+.kfoot .rlabel,.kfoot .rval{font-size:var(--t-label);line-height:1.5}
+#c-list .card .row{min-height:calc(56px * var(--sp))}
+
+/* ---------- tab bar: flat, one hairline, two items; it grows with its labels ---------- */
+.tabbar{position:absolute;left:0;right:0;bottom:0;min-height:76px;padding:calc(8px * var(--sp)) 0 calc(16px * var(--sp));display:flex;z-index:15;
+        background:var(--bg);border-top:1px solid var(--line)}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(4px * var(--sp));padding:4px 0;color:var(--label-2);position:relative;transition:color 150ms ease-out}
+.tab .i{width:calc(22px * var(--ts,1));height:calc(22px * var(--ts,1));stroke-width:1.64}   /* 1.5 px beside the regular label */
+.tab span{font-size:var(--t-micro);line-height:1.33;font-weight:400}
+.tab[aria-selected=true]{color:var(--label)}
+.tab[aria-selected=true] .i{stroke-width:2.18}                                                  /* 2 px beside the medium label */
+.tab[aria-selected=true] span{font-weight:500}
+
+/* ---------- tabs: text, with a short rule under the chosen one ---------- */
+.seg{display:flex;flex-wrap:wrap;gap:0 24px;min-height:44px;position:relative;margin:0;border-bottom:1px solid var(--line)}
+.seg>button{min-height:max(44px, calc(44px * var(--sp)));padding:calc(10px * var(--sp)) 2px;font-size:var(--t-body);line-height:1.5;font-weight:400;color:var(--label-2);position:relative}
+.seg>button[aria-checked=true]{color:var(--label);font-weight:500}
+.seg>button[aria-checked=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:1px;background:var(--label)}
+.seg .thumb{display:none}
+
+/* ---------- switch: monochrome ---------- */
+.sw{width:44px;height:26px;border-radius:13px;background:var(--fill-3);position:relative;flex:none;margin-left:12px;transition:background-color 300ms ease-out}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;
+           box-shadow:0 1px 3px rgba(0,0,0,.25);transition:translate 300ms var(--ease)}   /* a thumb has weight: the same curve and length as a sheet's */
+.sw.on{background:var(--label)}
+.sw.on::after{translate:18px 0}
+[data-theme=dark] .sw.on::after{background:#000}
+
+/* ---------- section titles: overlines, deliberately smaller than the body they introduce ---------- */
+.h{margin:calc(28px * var(--sp)) 0 calc(4px * var(--sp));display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.h h2{font-size:var(--t-label);line-height:1.4;font-weight:400;color:var(--label-2)}
+.h .hact{font-size:var(--t-label);line-height:1.4;color:var(--label-2)}
+
+/* ---------- stats ---------- */
+.chart{margin-top:4px}
+.chart-head{display:flex;flex-wrap:wrap;gap:calc(12px * var(--sp)) 36px;margin-top:calc(16px * var(--sp))}
+.plot{position:relative;height:calc(106px + 32px * var(--ts,1));margin-top:calc(22px * var(--sp));padding-right:calc(44px * var(--ts,1))}   /* the gutter holds the labels, so it grows with them; so do the two bands: the scale label above, the day labels below */
+.bars{position:absolute;left:0;right:calc(44px * var(--ts,1));top:calc(16px * var(--ts,1) + 4px);bottom:calc(16px * var(--ts,1));display:flex;align-items:flex-end;gap:6px}
+.bar{flex:1;display:flex;justify-content:center;align-items:flex-end;height:100%}
+.bar i{display:block;width:100%;max-width:22px;border-radius:3px;background:var(--bar)}
+.bar.now i{background:var(--label)}
+.bar.part:not(.now) i{opacity:.45}
+.bar.empty i{height:2px;border-radius:1px;background:var(--bar)}
+.avgline{position:absolute;left:0;right:calc(44px * var(--ts,1));border-top:1px solid var(--bar);z-index:2;pointer-events:none}
+.avgline.under b{top:3px}   /* the label sits under a line that runs near the top, clear of the scale label above */
+.avgline b{position:absolute;right:calc(-44px * var(--ts,1));top:calc(var(--t-micro) * -.665);width:calc(44px * var(--ts,1));font-size:var(--t-micro);line-height:1.33;font-weight:400;color:var(--label-2)}
+.scale{position:absolute;right:0;top:0;width:calc(44px * var(--ts,1));font-size:var(--t-micro);line-height:1.33;color:var(--label-2);text-align:left}
+.days{position:absolute;left:0;right:calc(44px * var(--ts,1));bottom:0;display:flex;gap:6px}
+.days span{flex:1;text-align:center;font-size:var(--t-micro);line-height:1.33;color:var(--label-2);white-space:nowrap}
+.days span:first-child{text-align:left}
+.days span:last-child{text-align:right}
+.days span.now{color:var(--label);font-weight:500}
+.ts-big #stDays.dense>span:not(.edge){visibility:hidden}   /* the outer labels only; a kept one holds its month and number */
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:calc(4px * var(--sp)) calc(12px * var(--sp));font-size:var(--t-label);line-height:1.5;color:var(--label-2)}
+.nb{white-space:nowrap}   /* a number with its unit */
+/* Short captions balance their lines, so a wrapped line does not end with one character left over. */
+.navsub,.rt,.cap,.under,.ageline,.qcap,.foot{text-wrap:balance}
+.chart .foot{margin-top:calc(8px * var(--sp))}
+.stat-hero{display:flex;flex-wrap:wrap;align-items:baseline;gap:calc(4px * var(--sp)) calc(6px * var(--sp));margin-top:calc(16px * var(--sp))}
+.stat-hero .rval{margin-left:auto;font-size:var(--t-label);line-height:1.5;color:var(--label-2)}
+.num{font-size:var(--t-data);line-height:1.3;font-weight:400;white-space:nowrap}
+.num.dim{color:var(--label-2)}
+.num small{font-size:var(--t-label);line-height:1.5;color:var(--label-2);margin-left:2px;font-weight:400}
+.stack{display:flex;height:8px;border-radius:4px;background:var(--track);overflow:hidden;margin-top:calc(12px * var(--sp))}
+.stack i{display:block;height:100%}
+.stack .used{background:var(--label)}
+.stack .waste{background:var(--bar)}
+.wrows{margin-top:2px}
+.wrows .row{min-height:calc(44px * var(--sp))}
+.wrows .rt{flex:0 1 auto}
+.wrows .meter{flex:1 1 40px;min-width:40px}
+.wrows .meter>i{background:var(--bar)}
+.wrows .row.used .meter>i{background:var(--label)}
+.wrows .rv{flex:none;min-width:40px;justify-content:flex-end}
+
+/* ---------- sheets: a surface that rises from the bottom edge; settings is a page with a back arrow ---------- */
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:30;opacity:0;transition:opacity 150ms var(--ease);pointer-events:none}  /* invisible scrim must not swallow taps */
+.scrim.on{opacity:1;pointer-events:auto;transition-duration:300ms}
+.scrim.top{z-index:39}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:calc(100% - 80px);border-radius:24px 24px 0 0;z-index:31;display:flex;flex-direction:column;
+       background:var(--sheet);box-shadow:var(--shadow);color:var(--label);
+       transform:translateY(110%);transition:transform 200ms var(--ease);overscroll-behavior:contain}   /* closed: these are the exit's values */
+.sheet.open{transform:none;transition-duration:400ms}   /* a sheet has weight: it rises over 400 ms and drops over 200 */
+.sheet.drag{transition:none}                            /* under a finger it follows at once */
+.sheet.full{top:0;max-height:none;border-radius:0;box-shadow:none}
+.grabber{width:32px;height:4px;border-radius:2px;background:var(--handle);margin:12px auto 0;flex:none}
+.sheet-bar{flex:none;min-height:calc(56px * var(--sp));display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(8px * var(--sp)) 12px calc(8px * var(--sp)) 24px;position:relative}
+.sheet-bar h2{font-size:var(--t-heading);line-height:1.3;font-weight:500}
+.sheet .gbtn{color:var(--label)}
+.sheet .gbtn .i{width:22px;height:22px;stroke-width:2.18}   /* 2 px beside the medium title */
+.sheet.full .sheet-bar{justify-content:flex-start;gap:calc(6px * var(--sp));padding:calc(8px * var(--sp)) 12px calc(8px * var(--sp)) 8px;min-height:calc(60px * var(--sp));margin-top:48px}   /* below the status bar, which stays visible above the page */
+.sheet-body{padding:0 20px calc(32px * var(--sp));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;min-height:0}
+.sheet-body::-webkit-scrollbar{display:none}
+.formcard,.actbar{display:contents}   /* no box in the first design; a card and an action bar in the second */
+.sheet .row{min-height:calc(52px * var(--sp))}
+.sheet .row.big{min-height:calc(60px * var(--sp))}
+.sheet .btn{flex:none;display:inline-flex;align-items:center;min-height:max(36px, calc(1.5em + calc(12px * var(--sp))));padding:calc(6px * var(--sp)) calc(16px * var(--sp));border-radius:10px;background:var(--fill-2);font-size:var(--t-body);line-height:1.5;font-weight:500;margin-left:calc(12px * var(--sp));position:relative;
+            white-space:nowrap}
+.sheet .btn::before{content:"";position:absolute;inset:-4px -6px}   /* A11Y: the visible button is 36 tall; the target is 44 */
+.sheet .btn[disabled]{opacity:.45;cursor:default}
+/* Large text: a reset's action drops under its text and spans the row, so the lines keep their width */
+.ts-big #resetList .rwrap{flex:1 1 calc(100% - 44px - 30px * var(--ts,1))}
+.ts-big #resetList .btn{flex:1 1 100%;justify-content:center;margin:calc(6px * var(--sp)) 0 calc(6px * var(--sp)) calc(38px + 30px * var(--ts,1))}
+.tag{display:inline-block;margin-left:calc(8px * var(--sp));padding:1px calc(8px * var(--sp));border-radius:8px;background:var(--fill-2);font-size:var(--t-label);line-height:1.4;color:var(--label-2);vertical-align:2px}
+.sheet .h:first-child{margin-top:calc(8px * var(--sp))}
+
+/* ---------- text fields: the one filled surface there is, the panel colour. A note under a field says what the app knows ---------- */
+.field{margin-top:calc(16px * var(--sp))}
+.field>label,.flabel{display:block;font-size:var(--t-label);line-height:1.4;color:var(--label-2)}
+.field input{display:block;width:100%;margin-top:6px;padding:0 14px;min-height:max(48px, calc(1.5em + 24px));border:0;border-radius:12px;background:var(--panel);color:var(--label);font:inherit;font-size:var(--t-body);line-height:1.5}
+.field input::placeholder{color:var(--label-3)}
+.keyrow{position:relative}
+.keyrow input{padding-right:calc(64px * var(--ts,1))}   /* the paste button grows with the text, so does the room left for it */
+.paste{position:absolute;right:6px;top:50%;translate:0 -50%;min-height:36px;padding:6px 12px;border-radius:8px;font-size:var(--t-body);line-height:1.5;font-weight:500;color:var(--label);transition-property:scale;transition-duration:150ms;transition-timing-function:ease-out}
+.paste:active{scale:.96}
+.keyinfo{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px;min-height:48px;padding:0 14px;border-radius:12px;background:var(--panel)}
+.keyinfo .kmask{font-size:var(--t-body);white-space:nowrap}
+.fnote{margin-top:calc(8px * var(--sp));font-size:var(--t-label);line-height:1.5;color:var(--label-2);text-wrap:balance}
+.fnote:empty{display:none}
+.fnote.warn{color:var(--orange-t)}
+#accSave{flex:none;display:grid;width:100%;margin-top:calc(16px * var(--sp))}
+.cta[disabled]{opacity:.45}
+.linkbtn{display:block;margin:calc(8px * var(--sp)) auto 0;min-height:44px;padding:6px 16px;font-size:var(--t-body);line-height:1.5;font-weight:500;color:var(--red-t);transition-property:scale;transition-duration:150ms;transition-timing-function:ease-out}
+.linkbtn:active{scale:.96}
+
+/* ---------- no account yet: the one thing to do ---------- */
+.empty{padding:calc(48px * var(--sp)) 0 0;text-align:center}
+.empty .state{font-size:var(--t-heading);line-height:1.3;font-weight:500}
+.empty .caption{margin-top:calc(4px * var(--sp))}
+.empty .cta{display:grid;width:auto;min-width:160px;margin:calc(20px * var(--sp)) auto 0}
+
+/* ---------- account menu: a short popup under the title ---------- */
+.menu{position:absolute;width:min(calc(236px * var(--ts,1)), calc(100% - 24px));padding:calc(8px * var(--sp)) 0;border-radius:14px;z-index:40;background:var(--sheet);color:var(--label);box-shadow:var(--shadow);
+      transform-origin:12px 0;translate:0 8px;scale:.96;opacity:0;transition:translate 150ms var(--ease),scale 150ms var(--ease),opacity 150ms var(--ease)}   /* closed: the exit's values */
+.menu.open{translate:0 0;scale:1;opacity:1;transition-duration:250ms}   /* it grows away from the title that opens it and travels 8 px */
+.mi{display:flex;align-items:center;width:100%;min-height:calc(48px * var(--sp));padding:calc(6px * var(--sp)) calc(16px * var(--sp)) calc(6px * var(--sp)) calc(10px * var(--sp));font-size:var(--t-body);line-height:1.5;transition:background-color 150ms ease-out}
+.mi:active{background:var(--fill-2)}
+.mi .chk{flex:none;display:grid;place-items:center;color:var(--label)}
+.mi .chk .i{width:calc(20px * var(--ts,1));height:calc(20px * var(--ts,1));stroke-width:2.4;opacity:0}
+.mi[aria-checked=true] .chk .i{opacity:1}
+.mi small{margin-left:auto;padding-left:calc(12px * var(--sp));font-size:var(--t-label);line-height:1.4;color:var(--label-2)}
+.mi small.warn{color:var(--orange-t)}
+.mi small.bad{color:var(--red-t)}
+
+/* ---------- confirmation: what is gained, what it costs, the two ways out ---------- */
+.alert{position:absolute;left:50%;top:46%;width:min(calc(312px * var(--ts,1)), calc(100% - 40px));transform:translate(-50%,-50%);border-radius:20px;z-index:41;padding:calc(24px * var(--sp)) 24px calc(12px * var(--sp));color:var(--label);
+       background:var(--sheet);box-shadow:var(--shadow);scale:.99;opacity:0;transition:scale 150ms var(--ease),opacity 150ms var(--ease)}   /* closed: the exit's values; a large surface scales by little */
+.alert.open{scale:1;opacity:1;transition-duration:350ms}
+.alert h2{font-size:var(--t-heading);line-height:1.3;font-weight:500;text-wrap:balance}
+.alert p{font-size:var(--t-body);line-height:1.6;margin-top:calc(8px * var(--sp));color:var(--label-2);text-wrap:balance}
+.alert p b{display:block;font-size:var(--t-body);line-height:1.6;font-weight:400;color:var(--label);margin-bottom:2px}
+.alert .btns{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:calc(4px * var(--sp));margin:calc(16px * var(--sp)) -10px 0 0}
+.abtn{display:grid;place-items:center;min-height:max(40px, calc(1.5em + calc(16px * var(--sp))));min-width:72px;padding:calc(8px * var(--sp)) calc(18px * var(--sp));border-radius:10px;font-size:var(--t-body);line-height:1.5;font-weight:500;color:var(--label-2)}
+.abtn.pri{color:var(--label)}
+.abtn.danger{color:var(--red-t)}
+
+/* ---------- toast ---------- */
+.toast{position:absolute;left:50%;bottom:max(96px, calc(96px * var(--ts,1)));translate:-50% 8px;z-index:45;padding:calc(10px * var(--sp)) calc(20px * var(--sp));border-radius:12px;background:var(--label);color:var(--bg);
+       font-size:var(--t-body);line-height:1.5;font-weight:400;white-space:nowrap;opacity:0;pointer-events:none;transition:translate 150ms var(--ease),opacity 150ms var(--ease)}   /* a small thing: 150 ms in and out, 8 px of travel */
+.toast.on{opacity:1;translate:-50% 0}
+
+/* ---------- pull to refresh ---------- */
+.ptr{position:absolute;top:112px;left:50%;width:36px;height:36px;margin-left:-18px;border-radius:18px;z-index:9;display:grid;place-items:center;
+     background:var(--sheet);box-shadow:0 4px 16px rgba(0,0,0,.14);opacity:0;pointer-events:none;transition:opacity 150ms ease-out}
+.ptr.settle{transition:translate 300ms var(--ease),opacity 150ms ease-out}   /* released: it settles where it holds while the request runs */
+.spin{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--label)}
+.ptr.live .spin{animation:spin .8s linear infinite}   /* a loading loop runs on its own clock, and only while it can be seen */
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* =====================================================================
+   System surfaces. None of this is the app's design: the cards are drawn from the stock
+   HyperOS 3.0.7.0 China resources (docs/research/2026-11-26-hyperos-notification-design.md).
+   They keep the system's own sizes, which do not follow the app's text scale here.
+   ===================================================================== */
+.screen{--nbg:rgba(250,250,250,.95);--nstk:rgba(0,0,0,.10);--n1:rgba(0,0,0,.90);--n2:rgba(0,0,0,.65);--n3:rgba(0,0,0,.30);--nab:rgba(0,0,0,.08);--nat:rgba(0,0,0,.60)}
+.screen[data-theme=dark]{--nbg:rgba(23,23,23,.90);--nstk:rgba(255,255,255,.10);--n1:rgba(255,255,255,.90);--n2:rgba(255,255,255,.65);--n3:rgba(255,255,255,.30);--nab:rgba(255,255,255,.10);--nat:rgba(255,255,255,.70)}
+/* the app the owner is working in when an alert arrives: a stand-in, deliberately not part of the design */
+.sysed{position:absolute;inset:0;z-index:2;background:#1E1E22;color:#D4D4D8;font:12px/1.75 Consolas,"Cascadia Mono",ui-monospace,monospace;padding-top:48px}
+.sysed .bar{height:36px;background:#17171A;display:flex;align-items:flex-end;padding:0 10px;gap:2px;font:12px/1.5 var(--f)}
+.sysed .tab{height:28px;padding:0 14px;display:flex;align-items:center;border-radius:7px 7px 0 0;background:#1E1E22;color:#E4E4E7}
+.sysed .tab.off{color:#8B8B94;background:transparent}
+.sysed .code{padding:8px 12px 0;white-space:pre;overflow:hidden;max-height:100%}
+.sysed .ln{display:inline-block;width:30px;margin-right:18px;text-align:right;color:#5C5C66}
+.sysed .k{color:#C8A0F0}.sysed .f{color:#8AB4F8}.sysed .s{color:#A8D08D}.sysed .c{color:#6E6E78}.sysed .t{color:#E8C97D}
+.sysed .cur{display:inline-block;width:7px;height:16px;background:#D4D4D8;vertical-align:-3px}
+.screen.sysmode .sb{color:#fff}
+.screen.sysmode .app,.screen.sysmode .tabbar{visibility:hidden}
+/* notification card, as the stock template draws it: 14 dp side margins, 24 dp radius, a 32 dp app icon 14 dp from
+   the left and centred in the card, the text column from 56 dp with a 12 dp end margin; title 15 sp at the 600 cut,
+   text 15 sp, the clock time 13 sp at the right of the title line and only when the text runs to two lines.
+   Cards are content-sized: title + one line is about 62 dp, title + two lines about 82 dp. */
+.nd{position:relative;width:372px;border-radius:24px;background:var(--nbg);box-shadow:inset 0 0 0 .36px var(--nstk);color:var(--n1);
+    display:grid;grid-template-columns:56px minmax(0,1fr);padding:10px 12px 10px 0;font-size:15px;line-height:1.33;text-align:left;letter-spacing:0}
+.appic{display:block;width:32px;height:32px;margin:0 0 0 14px;align-self:center}
+.nd-main{min-width:0;align-self:center}
+.nd-l1{display:flex;align-items:flex-start}
+.nd-title{flex:1;min-width:0;font-weight:600;color:var(--n1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:6px}
+.nd-time{font-size:13px;line-height:1.31;color:var(--n3);margin:2.5px 4px 0 0;white-space:nowrap}
+.nd-text{margin-top:2px;color:var(--n2);word-break:break-all}
+.nd-text.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* action pills exist only on an expanded card: bottom right, 15 dp above the card's edge */
+.nd-acts{display:flex;justify-content:flex-end;gap:10px;margin:10px 0 5px}
+.nd-act{height:32px;padding:0 13px;border:0;border-radius:20px;background:var(--nab);color:var(--nat);font-family:inherit;font-size:13px;line-height:1.23;font-weight:600;display:flex;align-items:center}   /* a span, or the button of an expanded alert */
+.nd-grp{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.38;color:rgba(255,255,255,.70);margin-bottom:7.27px;padding-left:4px}
+.nd-grp b{font-weight:600;color:#fff;font-size:14px}
+/* one-line card: the stock one-line template (icon, then title and text on one row), 53.09 dp tall */
+.nd.one{min-height:53.09px;padding-top:0;padding-bottom:0;align-items:center}
+.nd.one .nd-title{flex:none;white-space:nowrap;overflow:visible}
+.nd.one .nd-text{flex:1;min-width:0;margin:0 0 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* notification shade: dimmed and blurred stand-in, a clock header, the cards 7.27 dp apart */
+.shade{position:absolute;inset:0;z-index:65;background:rgba(0,0,0,.56);-webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);color:#fff;padding:22px 14px 0;display:flex;flex-direction:column;align-items:stretch}
+.shade-clock{font-size:56px;line-height:1.07;font-weight:400;padding:0 4px;color:#fff}   /* the system draws it lighter; only 400 to 600 of this font are embedded */
+.shade-date{font-size:14px;line-height:1.43;color:rgba(255,255,255,.72);padding:6px 4px 22px}
+.shade .nd{width:auto}
+.shade .nd + .nd{margin-top:7.27px}
+.shade-foot{margin-top:auto;padding:18px 0 28px;display:flex;justify-content:center}
+.shade-foot i{width:56px;height:56px;border-radius:50%;background:#fff;display:grid;place-items:center;color:#333;font-style:normal;font-size:24px;line-height:1}
+.shade-foot i::before{content:"";width:22px;height:22px;border:2.4px solid #444;border-radius:50%}
+.shade-hint{position:absolute;left:0;right:0;bottom:92px;text-align:center;font-size:12px;line-height:1.33;color:rgba(255,255,255,.55)}
+/* heads-up: the same card, pinned 7.27 dp under the status bar (top edge at 55.27 dp); it leaves after five seconds */
+.hud{position:absolute;left:14px;right:14px;top:55.27px;z-index:70;translate:0 0;opacity:1;transition:translate 300ms var(--ease),opacity 250ms ease-out}
+.hud.away{translate:0 -130%;opacity:0}
+@starting-style{.hud{translate:0 -130%;opacity:0}}   /* the system drops it in from above the status bar, as it takes it away */
+.hud .nd{width:auto;box-shadow:0 20px 60px rgba(0,0,0,.26),inset 0 0 0 .36px var(--nstk)}
+
+/* ---------- prototype switcher: deliberately unlike the design ---------- */
+.pbar{position:fixed;left:0;right:0;bottom:12px;margin:0 auto;width:max-content;max-width:calc(100vw - 16px);z-index:50;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 6px;min-height:44px;padding:5px 8px;border-radius:24px;
+      background:#F2F2F7;color:#111;box-shadow:0 6px 30px rgba(0,0,0,.5);font-size:13px;line-height:18px;white-space:nowrap}
+.pb{width:32px;height:32px;border-radius:16px;font-size:22px;line-height:30px;display:grid;place-items:center}
+@media (hover:hover){.pb:hover{background:rgba(0,0,0,.07)}}
+.pl{min-width:96px;text-align:center;font-weight:600}
+.pdiv{width:1px;height:22px;background:rgba(0,0,0,.14);margin:0 4px}
+.plab{display:flex;align-items:center;gap:6px}
+/* each choice of the bar is a button that opens a menu in the page (the select beside it stays for the deep links and the checks): a menu works where the browser's own list does not open, as in an embedded preview, and it names what is chosen */
+.plab select{display:none}
+.pm{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 10px;border:0;border-radius:8px;background:#fff;color:#111;font:inherit;cursor:pointer;white-space:nowrap}
+.pm b{min-width:2em;font-weight:600;text-align:start}
+.pm .i{width:14px;height:14px;stroke-width:2;color:rgba(0,0,0,.55)}
+.pm[aria-expanded=true]{background:rgba(0,0,0,.08)}
+#pdrop{position:fixed;z-index:60;min-width:150px;max-width:calc(100vw - 16px);max-height:60vh;overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:12px;background:#fff;color:#111;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.2);font-size:13px;line-height:18px}
+#pdrop button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:28px;padding:2px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+@media (hover:hover){#pdrop button:hover{background:rgba(0,0,0,.06)}}
+#pdrop button:focus-visible{background:rgba(0,0,0,.06)}
+#pdrop button[aria-checked=true]{font-weight:600}
+#pdrop button[aria-checked=false] .chk{visibility:hidden}
+#pdrop .chk{display:grid;place-items:center;width:14px;color:#111}
+#pdrop .chk .i{width:14px;height:14px;stroke-width:2.25}
+body[data-skin=zcode] #vPrev,body[data-skin=zcode] #vNext,body[data-skin=zcode] #vLabel{display:none}   /* the layouts A, B and C belong to the first design alone */
+.pseg{display:flex;background:rgba(0,0,0,.08);border-radius:16px;padding:2px}
+.pseg button{height:26px;padding:0 10px;border-radius:13px}
+.pseg button[aria-checked=true]{background:#fff;font-weight:600}
+@media (max-width:560px){.pdiv,.plab > span{display:none}.pl{min-width:0}}
+
+/* ---------- wrappers for the ZCode design's grouping; transparent here ---------- */
+.zg,.zhead,.alhead{display:contents}
+.alhead .i,.ztabs{display:none}
+
+/* ---------- reduced motion: no travel and no scale; every fade stays, so nothing pops in or out ---------- */
+@media (prefers-reduced-motion:reduce){
+  .sheet{transform:none;opacity:0;transition:opacity 150ms var(--ease)}
+  .sheet.open{opacity:1;transition-duration:150ms}
+  .menu{translate:none;scale:none;transition:opacity 150ms var(--ease)}
+  .menu.open{transition-duration:150ms}
+  .alert{scale:none;transition:opacity 150ms var(--ease)}
+  .alert.open{transition-duration:150ms}
+  .toast{translate:-50% 0;transition:opacity 150ms var(--ease)}
+  .ptr{translate:none!important;transition:opacity 150ms ease-out}
+  .ptr.settle{translate:none!important}
+  .sw::after{transition:none}
+  .meter>i{transition:none}
+  .hud{translate:none;transition:opacity 250ms ease-out}
+  .spin{animation:none;border-top-color:var(--line)}
+}
+
+#accKeyChange{display:none}   /* shown by the second design alone */

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glm-quota-notify — UI prototype (THROWAWAY)</title>
+<!--
+  THROWAWAY UI PROTOTYPE. Do not promote this code into the Compose app.
+
+  PLAN (prototype skill): the monitor page of a quota app in two designs, shown in the frame of a phone of a common
+  proportion and switchable with URL parameters, the arrow keys and a floating bar. The owner chose the second design
+  on 2026-11-29: it is the one developed further and it opens by default. The first stays in the file as a reference.
+  Nothing here is settled except what the research established and the owner's choice.
+
+    First design (?skin=flat&variant=A|B|C), Apple's near-black-and-white minimalism with the app's own flat parts:
+      A  双额度并排   the Five-Hour Window and the Weekly Cycle as two equal stats in one card
+      B  状态优先     the verdict first, each allowance as a labelled meter with one fact per line under it
+      C  全部账号     the grammar of B, one card per account, ordered by urgency
+    B and C are one design at two zoom levels: the title menu moves between one account and all of them.
+    Second design (the default, ?skin=zcode), the language of ZCode (zai-org/ZCode), built from what its code mounts:
+    the head of every page is a quiet row on the colour of the page, never tinted and never ruled (ZCode's own
+    workspace header sits on the background of its frame; the tinted, ruled bar of its phone remote is not its
+    language and reads as the action bar of an old Android app). The monitor page has no row above its verdict: the
+    state word heads the page with the statistics icon and the settings gear at its right and the time of the last
+    refresh under it, and the avatar and the name of the account, which open the account menu of its sidebar footer,
+    stand in a row of their own only when there is another account to switch to; on every other page a back arrow
+    and the name of the page under it. The monitor page is the quota section of its Usage page, one tile per
+    allowance, and under its curve a row with what today has cost so far; the statistics are the rest of that Usage
+    page as a page of their own, in 用量 (what was spent in tokens, credits and calls over today, the last 7 or the
+    last 30 days and the weeks before them, by model, by the kind of token, by the hour of the day, and the activity
+    of twenty weeks) and 记录 (every Five-Hour Window and every Weekly Cycle, each a page with its curve, the ledger of
+    wasted credits, the speeds); Settings is its Settings
+    page as a narrow screen has it, a strip of sections on the page, over pages of settings rows, a choice a select
+    and a toggle a switch; the self-check, the setup step and the account form are pages of those rows.
+    While a decision about a reset is pending, a row under the tiles of the monitor page says what to do, in its
+    numbers; every way is a simulation of the hours ahead at the current pace, with the windows' refreshes, the resets
+    and the half price outside Peak Hours, ranked by the tokens it yields, and that derivation is the algorithm's: the
+    owner meets its result where the choice is made (the row, the note in the confirmation), never a comparison to
+    study. While the way that comes first uses the reset later, 开启自动重置 stands beside the button that would spend it now.
+    Settings › 重置额度 shows the algorithm on the current scene: the allowances as they are now in brief, the chart of
+    the hours ahead under the ways that come first, the recommended one marked, and the sentence of the monitor page.
+    No list of situations: the scene is the app's own (the control bar's 场景, state=), which the section follows.
+    Nothing in it is the first design re-skinned.
+
+  THE SECOND DESIGN IS HELD TO SIX RULES, as a tool and not a display:
+    1. the verdict first, the numbers as evidence: the pace line under the tiles says what the current speed leads to, in
+       clock times, and says it once (the tile does not repeat it; the chart names the end of its own forecast in its own
+       label, since a chart has to stand by itself: without it the forecast read as a dashed line of no meaning);
+    2. one action per screen, on the page from the moment the alert of that state carries it: an allowance used up, at
+       its low mark, or on a pace that ends before the reset; a reset about to run out. The action is a button for each
+       kind of reset (the Five-Hour Window's, the Weekly Cycle's), the one the state is about filled;
+    3. the fewest steps to it: a reset button opens its confirmation at once, with no list between; the green pill is
+       information (how many resets there are, when the first runs out); the action of an alert is that confirmation;
+    4. every other destination one tap away: the statistics by the icon at the right of the state, Settings by the gear;
+    5. nothing irreversible without a confirmation that says what is gained and what it costs;
+    6. nothing on a page without a reason, and nothing that looks like a control and is not one: no row over an empty
+       line, no identity with one account; a row that leads elsewhere ends in a chevron and goes there, a row of
+       facts has none; every control changes something when pressed.
+
+  The floating bar under the phone is the prototype's own, not part of the design: each of its choices is a button that
+  opens a menu in the page (the list of the browser does not open in an embedded preview) and names what is chosen.
+
+  SCALE, SURFACES AND GAPS (the owner, 2026-11-30: “怎么都那么大高度”, “描边线框”, “大空白”, “容器之间各种间距叠加”):
+    a control keeps ZCode's height, 28 to 32, and reaches the 44 px a finger needs by its target reaching out of the
+    box, never by growing the box; only a field and a full-width action are 44 tall, a settings row is 48 at least;
+    a box is a surface first, and a line is drawn only on a field, on the trigger of a select, between rows and on an
+    overlay; the gaps are one rhythm and never two: 16 from a heading to what it names, 24 between the blocks of a
+    page, 8 from a group heading to its card.
+
+  THE WORDS ON THE SCREEN (the owner, 2026-11-30: “非常恶心的AI文案味：使用顿号、直角括号之类的符号，还有自造词、把文案
+  写成口语化句子”; better-writing and unslop are the law): no 、, no 「」, no bracket, dash, interpunct or colon as
+  glue; no coined word, the glossary's terms or a plain word; no colloquial sentence, no particle, no 发不出来, 才, 过,
+  了, 拉回, 关掉, 不划算; a label is a noun phrase of about 12 characters at most, a button starts with its verb, a
+  notice states a fact in short sentences; no emoji, no chatty evaluation, no hedge.
+
+  URL parameters (every screen is addressable, so it can be screenshotted):
+    ?skin=flat (the first design; the second is the default)   &variant=A|B|C   &tab=stats   &range=cycle|w12
+    &mode=ondemand   &theme=auto|light|dark
+    &state=normal|low|crit|pace|out|idle|weeklow|weekout|offpeak|peaksoon|resetsoon|night|stale|badkey|degraded|await
+           |resetexp|autoexp|autoreset
+    &key=pro|lite|max   &accounts=1|2|3   &ts=1..2 (the phone's font-size setting)
+    &auto=off|low|expiring|auto   automatic reset: never; when an allowance has 1 % left; one minute before a reset
+           runs out; both rules at once (the default)
+    &open=resets|auto|account|settings|menu|alert|onboard|health      &bare=1 (screen only)   &freeze=1 (clock
+           stopped, and the rule for automatic reset spends nothing)
+           open=auto: the first design's sheet of the automatic reset; in the second design Settings on its section
+           重置额度 with the select open
+    &sec=alerts|resets|background|accounts   with open=settings in the second design: the section of Settings shown
+    &acc=empty|new|edit|invalid|noplan   with open=account: the page of an owner without an account; the sheet for
+           adding one, the key pasted and verified, or not; a row of the settings page
+    &setup=pending   none of the five settings of the background made (they follow the state otherwise: the
+           restricted phone has four to make, the rest none)
+    &notif=<id>  an alert as HyperOS 3 draws it: a heads-up (悬浮通知) over a stand-in for the app the owner is
+                working in, or the notification shade with the resident monitor's notification. Ids are the keys
+                of NOTIFS in app.js; the control bar lists them under 通知. A tap on the shade puts it away.
+      &expanded=1  with a heads-up: as the system draws it after a downward swipe, with its action. A tap on a
+                heads-up does the same, and the action does what it says: a reset opens its confirmation.
+  Keyboard: arrows switch variant; arrows on the tab bar switch tab; Escape closes overlays.
+
+  RUNNING IN THE BACKGROUND (ADR-0002): the first account is followed by the setup page, five settings of the system
+  with the reason for each, and a way to ask for no background activity instead; a tap on one of its rows stands for
+  the return from the screen of the system. It can be reached again from the settings page and from the self-check
+  page (设置, 后台运行自检). The self-check reads what the app would log, here sample logs: every poll planned and
+  run, per day and for the last night, how the service came back, the last fetches, and the settings the app can
+  read; the two it cannot read (省电策略, 自启动) are shown as confirmed once their screens were opened. Its verdict
+  names the first thing that is wrong in the order the owner can fix it.
+
+  The notification cards and the shade are not this app's design. They are drawn from the stock HyperOS 3 China
+  resources (docs/research/2026-11-26-hyperos-notification-design.md): what the app decides is the wording of each
+  alert, which alerts interrupt, and the actions offered.
+
+  WHAT IS REAL (sources in docs/research/):
+    Principles, not parts: one fact per line, colour only for state, numbers that outlast their reset
+                                                     -> 2026-11-25-apple-usage-ui-patterns.md, 2026-11-25-apple-hig-foundations.md
+    Plan numbers, window and cycle rules, Peak Hours, resets and the endpoints behind them, official zh-CN wording
+                                                     -> 2026-11-25-glm-coding-plan-ui-facts.md
+    What an API key reveals (the plan and its allowances, never a name), and how a name is typed
+                                                     -> 2026-11-27-glm-account-identity.md
+    The setup step, the restart stack and the self-check screen, and which settings of the system an app can read
+                                                     -> 2026-11-19-android-keep-alive.md
+    The second design: tokens, components, and the surfaces ZCode itself mounts for a quota
+                                                     -> 2026-11-27-zcode-design-system.md
+    Frame: a phone of a common proportion, 400 x 869 dp at DPR 3, with a 48 dp status bar and a centred punch hole;
+           it stands for no particular phone
+                                                     -> 2026-11-25-target-device-and-typography.md
+    Fonts: the system font only. The page embeds nothing and asks the browser for the system font, so it is set in
+           whatever the device that shows it uses, as the app will be: two weights, 400 and 500, and where the system
+           font has no medium, the medium falls back to the regular. SF Pro may not be used for a non-Apple product.
+    The first design's parts are the app's own: a fixed 20 sp title, flat groups on white, one hairline where the
+    page divides, a flat tab bar, text tabs, a monochrome switch, a bottom sheet and a page with a back arrow.
+    The second design's parts are ZCode's, with the six changes for a phone listed at the head of skin-zcode.css.
+  WHAT IS FAKE: every number is reconciled sample data. The clock ticks from the scenario time; "fetches" are
+    arithmetic; there is no network, no persistence and no real key. A reset spent by the rule is the same arithmetic.
+
+  ACCESSIBLE CHOICES (marked A11Y in the CSS): secondary text at 4.9:1, increased-contrast red and orange for text,
+    3:1 on every bar that carries meaning (chart history, average rule, no-data ticks, a full meter), a dark glyph on
+    the orange tile in dark mode, tabular numerals on every changing number, 44 dp targets where the visible control is
+    smaller, and a text alternative for the chart. The meter track is light: every meter prints its number directly
+    above it, so the bar is a second encoding, not the only one.
+-->
+<style>
+/*__CSS__*/
+</style>
+</head>

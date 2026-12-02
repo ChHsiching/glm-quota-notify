@@ -1,0 +1,387 @@
+<body>
+<div class="stage">
+ <div class="phone">
+  <div class="screen" id="screen" data-theme="light">
+
+   <!-- system chrome, illustrative: HyperOS 3 status bar on a centred-punch-hole phone -->
+   <div class="sb" aria-hidden="true">
+    <span class="sb-time" id="sbTime">16:20</span>
+    <span class="sb-ni" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.72 19.94A9.2 9.2 0 1 1 17.28 19.94"/></svg></span>
+    <span class="hole"></span>
+    <div class="sb-right">
+     <span class="sig"><b>5G</b><i><span style="height:4px"></span><span style="height:6.8px"></span><span style="height:9.5px"></span><span style="height:12px"></span></i></span>
+     <svg class="wifi" viewBox="0 0 16 12"><path d="M1.3 4.2a10.4 10.4 0 0 1 13.4 0M3.7 6.9a6.9 6.9 0 0 1 8.6 0M6.1 9.5a3.3 3.3 0 0 1 3.8 0"/><circle cx="8" cy="11.1" r=".8" fill="currentColor" stroke="none"/></svg>
+     <span class="batt"><b id="sbBatt">86</b></span>
+    </div>
+   </div>
+
+   <main class="app" id="app">
+
+    <!-- ======================= tab 1: monitor ======================= -->
+    <section class="panel" id="p-watch" role="tabpanel" aria-labelledby="tab-watch">
+     <header class="topbar">
+      <!-- the second design: ZCode's sidebar footer, an avatar before the name; a tap on either opens its account menu -->
+      <button class="zlead" id="zLead" type="button" aria-label="账号菜单" aria-haspopup="menu"><span class="zavatar" id="zAvatar" aria-hidden="true">明</span></button>
+      <div class="tt">
+       <h1 class="lt"><button class="tm" id="titleBtn" aria-haspopup="menu" aria-expanded="false"><span id="titleLabel">小明</span><svg class="i tm-chev" viewBox="0 0 24 24" data-icon="chev"></svg></button></h1>
+       <span class="zpill zplan" id="zTitlePlan">Pro</span>
+       <p class="navsub" id="navSub"></p>
+      </div>
+      <!-- the second design also keeps the statistics one tap away: an icon at the right of the bar, as the icons of ZCode's own headers -->
+      <button class="gbtn zstats" id="zStats" type="button" aria-label="用量统计"><svg class="i" viewBox="0 0 24 24" data-icon="chart"></svg></button>
+      <button class="gbtn" id="btnSettings" aria-label="设置"><svg class="i" viewBox="0 0 24 24" data-icon="sliders"></svg><svg class="i zgear" viewBox="0 0 24 24" data-icon="settings"></svg></button>
+     </header>
+     <div class="scroll" id="watchScroll">
+      <!-- why the data cannot be trusted right now, and the one thing to do about it -->
+      <div class="notice" id="notice" role="status" hidden>
+       <span class="ric"><svg class="i" viewBox="0 0 24 24" data-icon="warn"></svg></span>
+       <span class="rt" id="noticeT"></span>
+       <span class="rs" id="noticeS"></span>
+       <button class="nact" id="noticeBtn" hidden></button>
+      </div>
+
+      <!-- ========== A: the two allowances side by side ========== -->
+      <section class="variant" data-v="A" aria-label="方案 A">
+       <div class="card">
+        <div class="duo">
+         <div>
+          <div class="cap">5 小时剩余</div>
+          <div class="pct" id="a-p5">62<small>%</small></div>
+          <div class="meter" id="a-m5" role="meter" aria-label="5 小时窗口剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="62"><i></i></div>
+          <span class="under" id="a-u5"></span>
+         </div>
+         <div>
+          <div class="cap">每周剩余</div>
+          <div class="pct" id="a-pw">47<small>%</small></div>
+          <div class="meter" id="a-mw" role="meter" aria-label="每周剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="47"><i></i></div>
+          <span class="under" id="a-uw"></span>
+         </div>
+        </div>
+        <div class="staterow duo-state"><span class="state" id="a-state">余量充足</span><span class="runpair" id="a-run"><span class="rlabel" id="a-basis"></span><span class="rval" id="a-runv"></span></span></div>
+        <div class="cta-row" id="a-cta" hidden><button class="cta" id="a-use">使用重置额度</button></div>
+       </div>
+       <div class="hair div"></div>
+       <div class="rows">
+        <button class="row" id="a-other" data-other type="button" hidden><div class="rt" id="a-other-name"></div><div class="rv" id="a-other-state"></div></button>
+        <div class="row"><div class="rwrap"><div class="rt" id="a-peakt"></div><div class="rs" id="a-peaksub"></div></div></div>
+        <button class="row" id="a-resets" type="button"><div class="rwrap"><div class="rt">重置额度</div><div class="rs" id="a-resetsub"></div></div><div class="rv" id="a-resetval"></div></button>
+        <div class="row" id="a-auto" hidden><div class="rt">自动重置</div><div class="rv" id="a-autov"></div></div>
+       </div>
+       <p class="caption" id="a-fresh"></p>
+      </section>
+
+      <!-- ========== B: the state, then each allowance as label + value, a bar, lines under ========== -->
+      <section class="variant" data-v="B" aria-label="方案 B" hidden>
+       <div class="card vcard">
+        <div class="vhead" id="b-head">
+         <div><span class="state" id="b-state">余量充足</span><span class="hero" id="b-hero" hidden></span></div>
+         <span class="runpair" id="b-run"><span class="rlabel" id="b-basis"></span><span class="rval" id="b-runv"></span></span>
+        </div>
+        <p class="ageline" id="b-age" hidden></p>
+        <div class="q">
+         <div class="q-head"><span class="qlabel">5 小时剩余</span><span class="qval" id="b-p5">62%</span></div>
+         <div class="meter" id="b-m5" role="meter" aria-label="5 小时窗口剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="62"><i></i></div>
+         <div class="qcap" id="b-s5a"></div>
+         <div class="qcap" id="b-s5b"></div>
+        </div>
+        <div class="hair"></div>
+        <div class="q">
+         <div class="q-head"><span class="qlabel">每周剩余</span><span class="qval" id="b-pw">47%</span></div>
+         <div class="meter" id="b-mw" role="meter" aria-label="每周剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="47"><i></i></div>
+         <div class="qcap" id="b-swa"></div>
+         <div class="qcap" id="b-swb"></div>
+        </div>
+        <div class="cta-row" id="b-cta" hidden><button class="cta" id="b-use">使用重置额度</button><button class="cta sec" id="b-switch"></button></div>
+       </div>
+       <div class="hair div"></div>
+       <div class="rows">
+        <button class="row" id="b-other" data-other type="button" hidden><div class="rt" id="b-other-name"></div><div class="rv" id="b-other-state"></div></button>
+        <div class="row"><div class="rwrap"><div class="rt" id="b-peakt"></div><div class="rs" id="b-peaksub"></div></div></div>
+        <button class="row" id="b-resets" type="button"><div class="rwrap"><div class="rt">重置额度</div><div class="rs" id="b-resetsub"></div></div><div class="rv" id="b-resetval"></div></button>
+       <div class="row" id="b-auto" hidden><div class="rt">自动重置</div><div class="rv" id="b-autov"></div></div>
+       </div>
+       <p class="caption" id="b-fresh"></p>
+      </section>
+
+      <!-- ========== C: every account, ordered by urgency, each with the grammar of B ========== -->
+      <section class="variant" data-v="C" aria-label="方案 C" hidden>
+       <div id="c-list"></div>
+       <div class="hair div"></div>
+       <div class="rows">
+        <div class="row"><div class="rwrap"><div class="rt" id="c-peakt"></div><div class="rs" id="c-peaksub"></div></div></div>
+        <div class="row" id="c-auto" hidden><div class="rt">自动重置</div><div class="rv" id="c-autov"></div></div>
+       </div>
+       <p class="caption" id="c-fresh"></p>
+      </section>
+
+      <!-- ========== ZCode design: ZCode's quota section, its banner and its key-value rows ========== -->
+      <section class="variant zpage" data-v="Z" aria-label="额度" hidden>
+       <!-- why the data cannot be trusted, and the one thing to do about it: ZCode's banner, a neutral surface with a hairline -->
+       <div class="zbanner" id="z-notice" role="status" hidden>
+        <svg class="i" viewBox="0 0 24 24" data-icon="info" aria-hidden="true"></svg>
+        <div class="zbanner-t"><b id="z-notice-t"></b><span id="z-notice-s"></span></div>
+        <button class="zbtn secondary sm" id="z-notice-act" type="button" hidden></button>
+       </div>
+       <!-- the heading of the section: the state, the plan as a pill, the resets as ZCode's green pill; the time of the last refresh and a refresh button at the right -->
+       <div class="zq-hd">
+       <div class="zq-l">
+        <h2 class="zh3" id="z-state">余量充足</h2>
+        <span class="zpill" id="z-plan">Pro</span>
+        <span class="zpill gift" id="z-reset"><svg class="i" viewBox="0 0 24 24" data-icon="gift" aria-hidden="true"></svg><span id="z-reset-t"></span></span>
+       </div>
+       <!-- the way to the statistics and to Settings stands at the right of the state, on the line of the verdict: there is no row of its own above it. The two buttons are the topbar's, moved here while an account is on screen -->
+       <div class="zq-a" id="zqActions"></div>
+       <div class="zq-r"><span id="z-age"></span><button class="zicon" id="z-refresh" type="button" aria-label="刷新额度"><svg class="i" viewBox="0 0 24 24" data-icon="refresh" aria-hidden="true"></svg></button></div>
+       </div>
+       <!-- one tile per allowance: the label, a large percentage on one baseline with its reset time, a thin bar whose length is what remains -->
+       <div class="ztiles">
+        <div class="ztile" id="z-m5">
+         <div class="ztile-hd"><span class="ztile-l">5 小时剩余</span><span class="ztile-size" id="z-cap5"></span></div>
+         <div class="ztile-v"><b class="znum" id="z-p5"></b><span class="ztile-r" id="z-t5"></span></div>
+         <div class="ztrack" role="meter" aria-label="5 小时窗口剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="z-f5"></i></div>
+         <div class="ztile-f" id="z-s5" hidden></div>
+        </div>
+        <div class="ztile w" id="z-mw">
+         <div class="ztile-hd"><span class="ztile-l">每周剩余</span><span class="ztile-size" id="z-capw"></span></div>
+         <div class="ztile-v"><b class="znum" id="z-pw"></b><span class="ztile-r" id="z-tw"></span></div>
+         <div class="ztrack" role="meter" aria-label="每周额度剩余" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="z-fw"></i></div>
+         <div class="ztile-f" id="z-sw" hidden></div>
+        </div>
+       </div>
+       <p class="znote" id="z-run" hidden></p>
+       <!-- the plan that comes first for a reset while a decision is pending, and the way to the page that compares the plans -->
+       <div class="zli zadvice" id="z-advice" hidden></div>
+       <!-- what can be done: a button for each kind of reset that can still give something back, and the switch to another account while one is used up -->
+       <div class="zacts" id="z-actions" hidden><div class="zresets" id="z-resets"></div><button class="zbtn secondary block" id="z-switch" type="button" hidden></button></div>
+      <!-- the allowance over its period: a line of what is left at each moment since the period began, and where the current speed leads it until the reset; the period can be the Five-Hour Window or the Weekly Cycle -->
+      <section class="zsec" id="z-curve" hidden>
+       <div class="zcur-hd"><h3 class="zh3">剩余额度</h3><div class="zseg" role="radiogroup" aria-label="曲线的时间段"><button type="button" role="radio" aria-checked="true" data-cur="h">5 小时</button><button type="button" role="radio" aria-checked="false" data-cur="w" tabindex="-1">每周</button></div></div>
+       <div class="zcur" id="z-curve-body"></div>
+      </section>
+      <!-- what today has cost so far: credits, tokens and calls; a tap opens the statistics of the day -->
+      <button class="ztoday" id="z-today" type="button" aria-label="今日用量，打开用量统计" hidden></button>
+      <section class="zsec" id="z-accounts" hidden><h3 class="zh3">其他账号</h3><div class="zlist" id="z-acc-list"></div></section>
+       <div class="zkv"><div class="zrow" id="z-peak"><span class="zk" id="z-peak-t"></span><span class="zv" id="z-peak-v"></span></div><button class="zrow go" id="z-auto" type="button" aria-haspopup="dialog" hidden><span class="zk">自动重置</span><span class="zv" id="z-autov"></span><svg class="i" viewBox="0 0 24 24" data-icon="chevr" aria-hidden="true"></svg></button></div>   <!-- the rule for the automatic reset is a setting: the row leads to its choices; peak hours is a fact and has no chevron -->
+      </section>
+
+      <!-- ========== no account yet ========== -->
+      <section class="variant" data-v="empty" aria-label="暂无账号" hidden>
+       <div class="empty"><h2 class="state">暂无账号</h2><p class="caption">添加账号后开始监控额度</p><button class="cta" id="e-add" type="button">添加账号</button></div>
+      </section>
+     </div>
+     <!-- keyboard and screen-reader equivalent of the pull-to-refresh gesture -->
+     <button class="vh" id="btnRefresh">更新额度</button>
+     <div class="ptr" id="ptr" aria-hidden="true"><span class="spin"></span></div>
+    </section>
+
+    <!-- ======================= tab 2: stats ======================= -->
+    <section class="panel" id="p-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
+     <header class="topbar">
+      <!-- the second design: a page of the phone shell, with its back arrow -->
+      <button class="gbtn zback" id="zBack" type="button" aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button>
+      <div class="tt"><h1 class="lt" id="statsTitle">统计</h1><p class="navsub" id="statsSub"></p></div>
+     </header>
+     <div class="scroll" id="statsScroll">
+      <div class="zg">
+      <div class="zhead">
+      <div class="seg" role="radiogroup" aria-label="统计范围" id="rangeSeg">
+       <button role="radio" aria-checked="true" data-range="cycle">本周期</button>
+       <button role="radio" aria-checked="false" data-range="w12" tabindex="-1">近 12 周</button>
+      </div>
+
+      <div class="h"><h2 id="stChartT" aria-describedby="stTable">每日消耗</h2></div>
+      </div>
+      <div class="chart">
+       <div class="chart-head">
+        <div><div class="cap" id="stAvgCap">日均</div><div class="num dim" id="stAvg"></div></div>
+        <div><div class="cap" id="stTodayCap">今天</div><div class="num" id="stToday"></div></div>
+       </div>
+       <div class="plot" id="stPlot"><span class="scale" id="stScale"></span><div class="avgline" id="stAvgLine" aria-hidden="true"><b>平均</b></div><div class="bars" id="stBars" aria-hidden="true"></div><div class="days" id="stDays" aria-hidden="true"></div></div>
+       <div class="foot"><span id="stUsed"></span></div>
+       <table class="vh" id="stTable"></table>
+      </div>
+      <p class="caption" id="stCover"></p>
+      </div>
+
+      <div class="zg">
+      <div class="h"><h2>浪费的积分</h2></div>
+      <div class="stat">
+       <div class="stat-hero"><span class="num" id="stWaste"></span><span class="cap">积分</span><span class="rval" id="stShare"></span></div>
+       <div class="stack" id="stStack" role="img" aria-label="已使用与浪费的积分占已发放的比例"><i class="used"></i><i class="waste"></i></div>
+       <div class="wrows" id="stWasteRows"></div>
+      </div>
+      <p class="caption" id="stMoney"></p>
+      </div>
+
+      <div class="zg">
+      <div class="h"><h2>消耗速度</h2></div>
+      <div class="rows" id="stSpeed"></div>
+      <p class="caption" id="stSpeedNote">单位为积分每小时，按有请求的小时计算</p>
+      </div>
+     </div>
+    </section>
+   </main>
+
+   <!-- ======================= tab bar ======================= -->
+   <div class="tabbar" role="tablist" aria-label="主导航">
+    <button class="tab" id="tab-watch" role="tab" aria-selected="true" aria-controls="p-watch"><svg class="i" viewBox="0 0 24 24" data-icon="gauge"></svg><span>监控</span></button>
+    <button class="tab" id="tab-stats" role="tab" aria-selected="false" aria-controls="p-stats" tabindex="-1"><svg class="i" viewBox="0 0 24 24" data-icon="chart"></svg><span>统计</span></button>
+   </div>
+
+   <!-- ======================= overlays ======================= -->
+   <div class="scrim" id="scrim"></div>
+
+   <div class="sheet" id="shResets" role="dialog" aria-modal="true" aria-labelledby="shResetsT" hidden>
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-bar"><h2 id="shResetsT">重置额度</h2><button class="gbtn" data-close aria-label="关闭"><svg class="i" viewBox="0 0 24 24" data-icon="xmark"></svg></button></div>
+    <div class="sheet-body">
+     <div class="rows" id="resetList"></div>
+    </div>
+   </div>
+
+   <div class="sheet full" id="shSettings" role="dialog" aria-modal="true" aria-labelledby="shSetT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="shSetT">设置</h2></div>
+    <div class="sheet-body">
+     <div class="seg" role="radiogroup" aria-label="监控模式" id="modeSeg"><button role="radio" aria-checked="true" data-mode="resident">常驻</button><button role="radio" aria-checked="false" data-mode="ondemand" tabindex="-1">按需</button></div>
+     <p class="caption" id="setModeCap"></p>
+     <div class="h" data-resident><h2>提醒</h2></div>
+     <div class="rows" data-resident>
+      <div class="row"><div class="rt">发送提醒</div><span class="sw on" id="swAlerts" role="switch" aria-checked="true" aria-label="发送提醒" tabindex="0"></span></div>
+      <button class="row" type="button"><div class="rt">余量提醒</div><div class="rv">30% 和 15%<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+      <button class="row" type="button"><div class="rt">额度用完提醒</div><div class="rv">用完前 30 分钟<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+      <div class="row big"><div class="rwrap"><div class="rt">每降 1% 提醒</div><div class="rs">仅在余量低于 15% 时</div></div><span class="sw" id="swPerPoint" role="switch" aria-checked="false" aria-label="每降 1% 提醒" tabindex="0"></span></div>
+      <button class="row" type="button"><div class="rt">额度重置提醒</div><div class="rv">重置前 30 分钟<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+      <button class="row" type="button"><div class="rt">重置额度过期提醒</div><div class="rv">4 个时间<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+      <button class="row" type="button"><div class="rt">高峰时段提醒</div><div class="rv">开始前 10 分钟<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+      <button class="row" type="button"><div class="rt">暂停提醒</div><div class="rv">1 小时<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+     </div>
+     <div class="h"><h2>重置额度</h2></div>
+     <div class="rows">
+      <button class="row" id="autoReset" type="button" aria-haspopup="dialog"><div class="rt">自动重置额度</div><div class="rv" id="autoResetV"></div></button>
+     </div>
+     <div class="h"><h2>运行状态</h2></div>
+     <div class="rows">
+      <button class="row" id="healthBtn" type="button"><div class="rt">后台运行自检</div><div class="rv"><span id="setHealth"></span><svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+      <div class="row"><div class="rt">更新间隔</div><div class="rv" id="setPoll"></div></div>
+      <div class="row"><div class="rt">时钟</div><div class="rv">已按服务器校时</div></div>
+      <button class="row" type="button" data-resident><div class="rt">监控通知</div><div class="rv">通知栏显示<svg class="i" viewBox="0 0 24 24" data-icon="chevr"></svg></div></button>
+     </div>
+     <div class="h" data-resident><h2>权限</h2></div>
+     <div class="rows" id="setPerms" data-resident></div>
+     <div class="h"><h2>账号</h2></div>
+     <div class="rows" id="setKeys"></div>
+    </div>
+   </div>
+
+   <div class="sheet full" id="shOnboard" role="dialog" aria-modal="true" aria-labelledby="shOnbT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="shOnbT">后台运行</h2></div>
+    <div class="sheet-body">
+     <p class="caption" id="onbCap">五项系统设置</p>
+     <div class="rows" id="onbList"></div>
+     <p class="fnote">常驻通知在通知栏显示额度监控运行中。关闭不影响监控和提醒</p>
+     <button class="cta" id="onbDone" type="button">完成</button>
+     <button class="linkbtn quiet" id="onbLater" type="button">改为按需模式</button>
+     <p class="caption proto">原型中点击任一行视为从系统设置返回</p>
+    </div>
+   </div>
+
+   <div class="sheet full" id="shHealth" role="dialog" aria-modal="true" aria-labelledby="shHeaT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="shHeaT">运行自检</h2></div>
+    <div class="sheet-body" id="heaBody"></div>
+   </div>
+
+   <div class="sheet" id="shAuto" role="dialog" aria-modal="true" aria-labelledby="shAutoT" hidden>
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-bar"><h2 id="shAutoT">自动重置额度</h2><button class="gbtn" data-close aria-label="关闭"><svg class="i" viewBox="0 0 24 24" data-icon="xmark"></svg></button></div>
+    <div class="sheet-body">
+     <div class="rows" id="autoList" role="radiogroup" aria-label="自动重置额度"></div>
+    </div>
+   </div>
+
+   <div class="sheet" id="shAccount" role="dialog" aria-modal="true" aria-labelledby="shAccT" hidden>
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-bar"><h2 id="shAccT">添加账号</h2><button class="gbtn" data-close aria-label="关闭"><svg class="i" viewBox="0 0 24 24" data-icon="xmark"></svg></button></div>
+    <div class="sheet-body">
+     <!-- the form's parts, each in a wrapper that is no box in the first design and a card or an action bar in the second -->
+     <div class="formcard">
+      <div class="field"><label for="accName">名称</label><input id="accName" type="text" maxlength="20" autocomplete="off" placeholder="账号名称" aria-describedby="accNameNote"><div class="fnote" id="accNameNote"></div></div>
+      <div class="field" id="accKeyField"><label for="accKey">API key</label><div class="keyrow"><input id="accKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="API key" aria-describedby="accNote"><button class="paste" id="accPaste" type="button">粘贴</button></div></div>
+      <div class="field keyinfo" id="accKeyInfo" hidden><span class="flabel">API key</span><span class="kmask" id="accMask"></span><button class="zbtn sm outline" type="button" id="accKeyChange">更换</button></div>
+     </div>
+     <p class="fnote keynote">key 仅保存在本机，仅发送至智谱官方接口</p>
+     <div class="fnote" id="accNote" aria-live="polite"></div>
+     <div class="actbar">
+      <button class="cta" id="accSave" type="button" disabled>添加</button>
+      <button class="linkbtn" id="accRemove" type="button" hidden>移除账号</button>
+     </div>
+    </div>
+   </div>
+
+   <!-- ZCode design: its own pages, each behind the bar of its phone shell, a 24 px ghost arrow and a 14 px title.
+        Their content is drawn by the script from ZCode's settings rows (7.3, 7.4). -->
+   <div class="sheet full zpage" id="zpSettings" role="dialog" aria-modal="true" aria-labelledby="zpSetT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="zpSetT" class="vh">设置</h2></div>   <!-- the name of the page for assistive technology; the eye reads its sections -->
+    <div class="sheet-body" id="zsetBody"></div>
+   </div>
+   <div class="sheet full zpage" id="zpHealth" role="dialog" aria-modal="true" aria-labelledby="zpHeaT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="zpHeaT">运行自检</h2></div>
+    <div class="sheet-body" id="zheaBody"></div>
+   </div>
+   <div class="sheet full zpage" id="zpSetup" role="dialog" aria-modal="true" aria-labelledby="zpOnbT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="zpOnbT">后台运行</h2></div>
+    <div class="sheet-body" id="zonbBody"></div>
+   </div>
+   <div class="sheet full zpage" id="zpAccount" role="dialog" aria-modal="true" aria-labelledby="zpAccT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="zpAccT">添加账号</h2></div>
+    <div class="sheet-body" id="zaccBody"></div>
+   </div>
+   <!-- the statistics of the second design: ZCode's Usage page as a narrow screen has it, in two parts, 用量 and 记录 -->
+   <div class="sheet full zpage" id="zpStats" role="dialog" aria-modal="true" aria-labelledby="zpStaT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="zpStaT">统计</h2></div>
+    <div class="sheet-body edge" id="zstaBody"></div>
+   </div>
+   <!-- the page of one Five-Hour Window or one Weekly Cycle: its curve and its facts -->
+   <div class="sheet full zpage" id="zpRec" role="dialog" aria-modal="true" aria-labelledby="zpRecT" hidden>
+    <div class="sheet-bar"><button class="gbtn" data-close aria-label="返回"><svg class="i" viewBox="0 0 24 24" data-icon="back"></svg></button><h2 id="zpRecT">窗口</h2></div>
+    <div class="sheet-body edge" id="zrecBody"></div>
+   </div>
+   <!-- the second design's select: a dropdown of radio items (2.10), opened under the row that asks -->
+   <div class="menu zselect" id="zMenu" role="menu" hidden></div>
+
+   <div class="menu" id="keyMenu" role="menu" aria-label="选择账号" hidden></div>
+   <div class="scrim top" id="scrim2"></div>
+
+   <div class="alert" id="alUse" role="alertdialog" aria-modal="true" aria-labelledby="alT" aria-describedby="alM" hidden>
+    <div class="alhead"><svg class="i" viewBox="0 0 24 24" data-icon="tri" aria-hidden="true"></svg><h2 id="alT">重置 5 小时额度？</h2></div>
+    <p id="alM"></p>
+    <div class="btns"><button class="abtn" id="alCancel">取消</button><button class="abtn pri" id="alOk">重置</button></div>
+   </div>
+
+   <!-- system surfaces, drawn from HyperOS 3 stock resources: the stand-in for the app the owner is working in, the notification shade, a heads-up -->
+   <div class="sysed" id="sysEd" aria-hidden="true" hidden></div>
+   <div class="shade" id="shade" hidden></div>
+   <div class="hud" id="hud" role="alertdialog" aria-label="悬浮通知" hidden></div>
+   <div class="toast" id="toast" role="status"></div>
+  </div>
+ </div>
+</div>
+
+<!-- ======================= prototype switcher: not part of the design ======================= -->
+<div class="pbar" role="toolbar" aria-label="原型控制">
+ <button class="pb" id="vPrev" aria-label="上一个方案">‹</button>
+ <span class="pl" id="vLabel"></span>
+ <button class="pb" id="vNext" aria-label="下一个方案">›</button>
+ <span class="pdiv"></span>
+ <span class="plab"><button class="pm" type="button" data-for="scSel" aria-haspopup="menu" aria-expanded="false">状态 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="scSel" aria-label="状态"></select></span>
+ <span class="pdiv"></span>
+ <span class="plab"><button class="pm" type="button" data-for="acSel" aria-haspopup="menu" aria-expanded="false">账号 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="acSel" aria-label="账号数"><option value="1">1 个</option><option value="2">2 个</option><option value="3">3 个</option></select></span>
+ <span class="plab"><button class="pm" type="button" data-for="alSel" aria-haspopup="menu" aria-expanded="false">通知 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="alSel" aria-label="通知"></select></span>
+ <span class="plab"><button class="pm" type="button" data-for="addSel" aria-haspopup="menu" aria-expanded="false">新 key 验证 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="addSel" aria-label="添加账号时 key 的验证结果"><option value="Pro">Pro 套餐</option><option value="Lite">Lite 套餐</option><option value="Max">Max 套餐</option><option value="invalid">Key 无效</option><option value="noplan">没有 Coding Plan</option></select></span>
+ <span class="plab"><button class="pm" type="button" data-for="autoSel" aria-haspopup="menu" aria-expanded="false">自动重置 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="autoSel" aria-label="自动重置"></select></span>
+ <span class="plab"><button class="pm" type="button" data-for="skinSel" aria-haspopup="menu" aria-expanded="false">风格 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="skinSel" aria-label="风格"><option value="zcode">ZCode</option><option value="flat">简约</option></select></span>
+ <span class="plab"><button class="pm" type="button" data-for="tsSel" aria-haspopup="menu" aria-expanded="false">字号 <b></b><svg class="i" viewBox="0 0 24 24" data-icon="chev" aria-hidden="true"></svg></button><select id="tsSel" aria-label="字号"><option value="1">100%</option><option value="1.15">115%</option><option value="1.3">130%</option><option value="1.5">150%</option><option value="1.75">175%</option><option value="2">200%</option></select></span>
+ <span class="pdiv"></span>
+ <div class="pseg" role="radiogroup" aria-label="主题">
+  <button role="radio" data-th="auto" aria-checked="true">自动</button><button role="radio" data-th="light" aria-checked="false" tabindex="-1">浅色</button><button role="radio" data-th="dark" aria-checked="false" tabindex="-1">深色</button>
+ </div>
+</div>
