@@ -38,8 +38,8 @@ Does resetting now lose anything?
 
 **Objective**. The owner asked for the way that yields the most tokens.
 Section 3 shows that the tokens of a long period hardly change; what changes
-is the waiting and the waste. The objective is therefore ordered as follows,
-and this ordering is a decision to confirm, not a fact:
+is the waiting and the waste. The objective is therefore ordered as follows
+(confirmed by the owner on 2026-12-02, 都按推荐来):
 
 1. The most tokens in a period: the next 24 hours for a Five-Hour reset, the
    rest of the Weekly Cycle for a Weekly one. Ways within two parts in a
@@ -53,7 +53,7 @@ and this ordering is a decision to confirm, not a fact:
 
 The automatic reset becomes an executor of this recommendation: the algorithm
 outputs the trigger, the setting only runs it, under guards (fresh data, a gain
-above zero, no reset in flight). This too is a decision to confirm.
+above zero, no reset in flight). Confirmed on 2026-12-02.
 
 ## 2. The rules to model
 
@@ -124,11 +124,17 @@ only a simulation answers.
 
 ## 5. Every scenario
 
+These situations are examples written on 2026-12-01, before the model existed,
+to check it against; they are not rules, and the owner never stipulated them
+(his example of 2026-12-02 was an example: “我只是举个例子”). The rule is the
+computation of section 10. Where the model answers differently, the model is
+right and the row says so.
+
 | # | State | What is right |
 |---|---|---|
 | S1 | Window empty, `τ` short, fast pace, cycle ample | Wait for the refresh, reset when that window runs out |
 | S2 | Window empty, slow pace | Reset now |
-| S3 | Window empty, `τ` long | Reset now. The exception is Peak Hours ending within two hours while the block lasts to them: then wait for the half price and reset at 18:00, which buys more tokens and a longer first run (section 10, where S3 answers 18:00) |
+| S3 | Window empty, `τ` long | Reset now. The exception is Peak Hours ending while the block lasts to them: then wait for the half price and reset at 18:00, which buys more tokens and a longer first run (section 10, where S3 answers 18:00) |
 | S4 | Credits left that will run out before the refresh | Never reset before they run out; then decide as in S1 to S3 |
 | S5 | Credits last to the refresh | Leave the reset alone, unless it expires |
 | S6 | The cycle has less than a window left | A Five-Hour reset is worth only `q`; near zero it is worth nothing, and the Weekly reset is the one to plan |
@@ -260,7 +266,7 @@ section 1 orders them; it applies the rule of section 4 at every block, and so
 agrees with the table of section 5 in every situation but S8. Its numbers
 illustrate the screens and are not a result to test against.
 
-What the stand-in shows of the order of the objective, each to confirm:
+What the stand-in showed of the order of the objective (each confirmed on 2026-12-02):
 
 1. **S8** (the week used up at 16:20, a Weekly reset in hand). Tokens first says
    to wait until 17:42 for the half price of 18:00: 430 million against 412
@@ -270,7 +276,7 @@ What the stand-in shows of the order of the objective, each to confirm:
    against section 5. What separates S8 from S1 is what the waiting buys: in
    S1 a first run six hours longer, in S8 tokens alone. Recommendation, to
    confirm: a way that makes a blocked owner wait must buy a longer first run,
-   not tokens alone.
+   not tokens alone. Adopted as the first rule of the order in 10.8.
 2. **S10 and S12**. At the pace of the sample a window at half price runs out
    ten minutes before its refresh. A reset spent there buys ten minutes. The
    ways that wait for a window to run out are candidates only where the rule of
@@ -333,18 +339,20 @@ something back (S9 as corrected).
 2. A first spend at each block ahead (at most twelve), then every later block
    that passes the gate; with one, two or three resets.
 3. A spend at the next change of price while blocked, when the block lasts to
-   it and it is within two hours.
+   it and it is within the length of Peak Hours (four hours at most).
 4. A spend fifteen minutes before the earliest reset expires, when it expires
    within the period.
 5. A spend now while credits remain, only when that reset would expire by the
    time the credits run out.
 
 A block is a moment at which neither allowance lets work continue. The gate
-at every spend made at a block: a gain above zero; a wait `τ` of 30 minutes or
-more (the wait removed; the lead of the pace alert); for a Five-Hour reset
-also `τ ≥ 5 h − life`, where life is the time the refilled window lasts at
-the pace and the prices ahead, five hours at most. The spend names the reset
-that expires first.
+at every spend made at a block, a spend at a change of price included: a gain
+above zero; a wait `τ` of 30 minutes or more (the wait removed; the lead of
+the pace alert); for a Five-Hour reset also `τ ≥ 5 h − life`, where life is
+the time the refilled window lasts at the pace and the prices ahead, five
+hours at most. The wait removed must be worth the wait caused. The spend
+names the reset that expires first. Only the spends of an expiring reset
+(below) pass without the gate.
 
 ### 10.6 The walk of a way
 
@@ -358,15 +366,16 @@ rest of the cycle for a Weekly one.
 
 ### 10.7 The figures of a way
 
-- **Tokens of the period.** The count at the end of the period, for the
-  screen.
-- **The phase-averaged count**, for the ranking. The mean of the cumulative
-  tokens at 24 h + φ for φ = 0, 30, …, 270 minutes. Why: the count over a
+- **Tokens of the period**, for the screen and for the ranking alike: the
+  cumulative count at the period's end (24 hours, or the rest of the cycle),
+  averaged over where that end falls in the cadence: the mean of the count
+  at 24 h + φ for φ of -2.5 h to +2.5 h by 30 minutes. Why: the count over a
   fixed 24 hours moves with where the period ends in the cadence of five
-  hours, by up to one window's use; averaged over a whole period the phase
-  cancels, and two ways that differ only in phase count the same. Without
-  this the model answered "keep" at a steady block where the formula says
-  wait.
+  hours, by up to one window's use, so two ways that differed only in phase
+  counted differently and the model answered "keep" at a steady block where
+  the formula says wait. Averaged over one period centred on the end, the
+  phase cancels and a continuous worker's count stays what the plain 24
+  hours gives.
 - **Waste.** The credits a spend overwrites.
 - **Earliness.** Each credit weighed by how soon it was used: the area under
   the cumulative use. It replaces "less waiting", which says nothing when the
@@ -418,21 +427,7 @@ cycle refreshing on 2026-11-30 at 21:35, the pace by the last 30 minutes
 
 | # | Scene | Answer | At | Works again | Unbroken until | Tokens of 24 h | If kept | Waste | Spent | Reason |
 |---|---|---|---|---|---|---|---|---|---|---|
-| S1 | Window empty, refresh in 1 h, fast pace, cycle ample | USE_LATER AFTER_REFRESH_THEN_EXHAUSTION | 21:28 | 17:20 | next day 02:16 | 4.02 亿 | 3.93 亿 | 0 | 1 | REFRESH_SOON |
-| S2 | Window empty, slow pace | USE_NOW NOW | 16:20 | 16:20 | next day 21:20 | 1.92 亿 | 1.84 亿 | 0 | 1 | BLOCKED |
-| S3 | Window empty, refresh in 4 h | USE_LATER AT_TIME | 18:00 | 18:00 | 22:48 | 4.00 亿 | 3.63 亿 | 0 | 1 | PRICE_AHEAD |
-| S4 | 9 % left, runs out before the refresh | USE_LATER AT_EXHAUSTION | 16:56 | 16:20 | next day 18:00 | 1.73 亿 | 1.67 亿 | 0 | 1 | AT_EXHAUSTION |
-| S5 | 62 % left, lasts to the refresh | KEEP | - | 16:20 | - | 2.07 亿 | 2.07 亿 | 0 | 0 | WEEK_LIMITED |
-| S6 | Window empty, 7,200 left in the cycle | KEEP | - | 16:48 | 19:50 | 0.41 亿 | 0.41 亿 | 0 | 0 | WEEK_LIMITED |
-| S7 | 3,600 left in the cycle, a Weekly reset in hand | USE_LATER AT_EXHAUSTION | 17:38 | 16:20 | next day 18:22 | 3.19 亿 | 0.14 亿 | 0 | 1 | AT_EXHAUSTION |
-| S8 | Cycle used up, a Weekly reset in hand | USE_NOW NOW | 16:20 | 16:20 | next day 16:41 | 4.12 亿 | - | 0 | 1 | BLOCKED |
-| S9 | 9 % left, the reset expires in 20 min | USE_LATER BEFORE_EXPIRY | 16:25 | 16:20 | next day 18:00 | 1.73 亿 | 1.67 亿 | 934 | 1 | EXPIRING |
-| S10 | Window empty, two Five-Hour resets | USE_LATER AFTER_REFRESH_THEN_EXHAUSTION | 20:40 | 17:20 | next day 04:40 | 4.00 亿 | 3.92 亿 | 0 | 2 | REFRESH_SOON |
-| S11 | Window empty, one of each kind | USE_LATER AFTER_REFRESH_THEN_EXHAUSTION | 21:28 | 17:20 | next day 02:16 | 4.02 亿 | 3.93 亿 | 0 | 1 | REFRESH_SOON |
-| S12 | Window empty, refresh in 20 min, 18:00 after | KEEP | - | 18:00 | 22:48 | 4.00 亿 | 4.00 亿 | 0 | 0 | BUYS_NOTHING |
-| S13 | The window has not opened | KEEP | - | 16:20 | next day 21:20 | - | - | 0 | 0 | NOTHING_TO_GAIN |
-| S14 | A reset in flight | NONE | - | - | - | - | - | 0 | 0 | OUTCOME_UNKNOWN |
-| S15 | Data stale | NONE | - | - | - | - | - | 0 | 0 | DATA_STALE |
+
 
 What differs from section 5, and why:
 
@@ -441,8 +436,8 @@ What differs from section 5, and why:
   price. Waiting buys 4.5 % more tokens (the cycle is spent mostly at half
   price) and a first run of 4 h 48 min against 3 h 08 min, for the same
   waiting in all. By the objective of section 1 and the rule of S8 the wait
-  wins. The stand-in never had this way. Section 5 is corrected accordingly;
-  the owner may veto it.
+  wins. The stand-in never had this way, so the row of section 5 said now; it
+  is corrected.
 - **S4 and S7 answer the minute the credits run out**, 16:56 and 17:38, where
   the stand-in rounded to five.
 - **S9 wastes 934 credits** (the remainder at 16:25) and spends nothing at
@@ -472,6 +467,13 @@ resets expiring at any time, stale and confirming data mixed in):
 - Five minutes on, with the plan shown before: the recommendation changes
   only when its way is gone, out of the top tier or put last.
 - No way ends in a loop; a block of unknown end is a notice, never a plan.
+- **The guarantee the owner asked for** (“到底怎么用不亏”): a Reset is spent
+  only when the way that spends it buys something against keeping it, more
+  tokens beyond the tolerance, or a first run two hours longer, or no wait
+  at the block the owner is in; at a block it is spent only where the wait
+  removed is 30 minutes at least and worth the wait caused; and a spend at
+  a block never wastes a credit. The one exception is a Reset about to
+  expire, used for whatever it gives back.
 
 The edges: `τ` zero is a refresh at the moment, and the plan starts from the
 next block; `τ` absent with the window empty is `BLOCK_END_UNKNOWN`; a pace of
@@ -489,10 +491,60 @@ cycle that refreshes inside the period is walked like any event.
 | Minimum saving | 30 min | the lead of the pace alert; a shorter wait is not worth a reset |
 | Expiry lead | 15 min | how long before expiry a reset is used |
 | Phase average | 5 h by 30 min | one period of the window |
-| Reach of a change of price | 2 h | the longest wait for a half price put to a blocked owner |
+| Reach of a change of price | 4 h | the length of Peak Hours: a block can meet their end only from within them |
 | Period | 24 h, the rest of the cycle | the figures the screen names |
 | Walk | 12 blocks, 3 resets | bounds of the enumeration |
 
 The measurements of section 8 may change three assumptions: that a Weekly
 reset restarts the window's clock; that a window without a reset time opens
 at its first request; that the pace holds. None changes the order of 10.8.
+
+### 10.14 The owner's example as a surface
+
+The owner's example computed, not judged: the window used up now, a
+Five-Hour reset in hand, the refresh `τ` minutes away. One letter by cell.
+**N** reset now. **R** wait for the refresh and reset when that window runs
+out. **K** keep the reset. **P** wait for the half price and reset at 18:00.
+Thursday 2026-11-26 at 16:20; paces in credits an hour; `τ` in minutes.
+
+Without a boundary of price, the cycle ample (the formula: wait below
+`5 h − D`, reset now above):
+
+| pace \ `τ` | 20 | 40 | 60 | 90 | 120 | 150 | 160 | 180 | 240 | 300 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1,000 | K | N | N | N | N | N | N | N | N | N |
+| 2,000 | K | N | N | N | N | N | N | N | N | N |
+| 3,000 | R | R | N | N | N | N | N | N | N | N |
+| 5,000 | R | R | R | R | R | R | N | N | N | N |
+| 8,000 | R | R | R | R | R | R | R | R | N | N |
+| 12,000 | R | R | R | R | R | R | R | R | R | N |
+
+The real prices, the cycle ample:
+
+| pace \ `τ` | 20 | 40 | 60 | 90 | 120 | 150 | 160 | 180 | 240 | 300 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1,000 | K | N | N | N | N | N | N | N | N | N |
+| 2,000 | K | N | N | N | N | N | N | N | N | N |
+| 3,000 | K | N | N | N | N | N | N | N | N | N |
+| 5,000 | R | R | R | R | R | N | N | N | N | N |
+| 8,000 | R | R | R | R | R | R | R | R | N | N |
+| 12,000 | R | R | R | R | R | R | R | R | R | N |
+
+The real prices, the cycle at 52,000 (the budget binds):
+
+| pace \ `τ` | 20 | 40 | 60 | 90 | 120 | 150 | 160 | 180 | 240 | 300 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1,000 | K | N | N | N | N | N | N | N | N | N |
+| 2,000 | K | N | N | N | N | N | N | N | N | N |
+| 3,000 | K | N | N | N | N | N | N | N | N | N |
+| 5,000 | R | R | R | K | K | P | P | P | P | P |
+| 8,000 | R | R | R | R | R | R | R | R | R | P |
+| 12,000 | K | K | K | R | R | R | R | R | R | P |
+
+Read as the owner's question: at a slow pace the reset is spent now for any
+wait from half an hour up, since the reset window lasts to its own refresh;
+at a fast pace it waits for a refresh that is close and is spent now for one
+that is far; a wait under 30 minutes is never worth a reset; and when the
+budget binds, waiting for the half price or for the refresh keeps the reset
+for a block that needs it. No cell was written by hand: the table is the
+model's output over a grid of scenes (`plan-check.js` prints it).
