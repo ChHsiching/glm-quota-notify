@@ -1,0 +1,18 @@
+# The UI prototype lives on the branch prototype/ui, read by branch; the folder stays in the working tree only
+/prototype/
+
+# Gradle and builds
+.gradle/
+build/
+local.properties
+
+# Signing keys are never committed; the release keystore is kept by the owner
+*.keystore
+*.jks
+keystore.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
