@@ -454,23 +454,107 @@ to estimate skew.
 | Q6 second reset / delay / double-use | Clients serialize; ~2 s settle built into both consoles; ZCode expects status within ~1.5 s and says collisions on `/opportunity` are a bare HTTP 429. Two `POST /use` in seconds: not measured. requestId replay: publicly unproven, community fails closed | client flow: high; server double-use: not found; immediate visibility: medium-high |
 | Q7 server timestamp | None in the five endpoints (all captures + official mappers). `server_time` exists on `/api/v1/mcp/usage` and `billing/balance` but needs ZCode/Start-Plan auth | absence in five endpoints: high (read) / medium (absolute) |
 
-## What remains to be measured with a real key
+## Settled from ZCode's open-source client
 
-Ordered by information gained per card spent:
+Read in full on 2026-12-02 from `zai-org/ZCode` at `HEAD`: the state machine
+`packages/ui/src/lib/codingPlanQuotaResetUi.ts`, the hook
+`packages/ui/src/hooks/useCodingPlanQuotaResetUi.ts`, the coordinator
+`codingPlanQuotaResetCoordinator.ts`, and the team's own review record
+`docs/coding-plan-quota-reset-review.md` (2026-08-12). ZCode reaches the resets
+through its own backend (`/api/v1/coding-plan/reset/{status,opportunity,use,history/read}`,
+a ZCode login and a MaaS login, never the API key), so none of its endpoints is
+this app's. What it settles is the platform's behaviour as the official client
+knows it. [high: the official client's code and its team's record] The "still
+to measure" notes under Q1 to Q7 stand as written that morning; this section
+and the next are their outcome.
 
-1. Full `quota/limit` dump immediately after a **weekly** reset and again
-   after the first prompt (decides Q3, half of Q4, and Q7's raw-fields check
-   in one go). One weekly card.
-2. The same pair around a **five-hour** reset (decides the other half of Q4).
-   One five-hour card.
-3. Two `POST /use` within a second on the same record, then a same-`requestId`
-   replay (decides Q6). One card budgeted for the worst case.
-4. A `POST /use` naming the later-expiring of two same-kind cards, then check
-   the list (decides Q2's honoring half). One card, deliberate.
-5. Credit-usage deltas across a weekday holiday 14:00–18:00 and a 调休
-   workday (decides Q5, no card needed).
-6. A `POST /use` at 0 % used only if the owner accepts the possible spend
-   (decides Q1); the stale-`recordId` rejection probe first.
+1. **A use can be redeemed while its confirmation is still missing.** The
+   review record, its finding 2: a use the backend had redeemed, whose status
+   was not confirmed 2.5 s later, was shown as 重置失败 by the client, and the
+   poll a minute later found it completed ("后端已核销、仅 status 确认超时即走失败分支，
+   60s 后轮询又会 completed"). The client confirms a use only by a new use time
+   in the data: `applyCodingPlanQuotaResetStatus` keeps waiting while the
+   status still reads the snapshot from before the click, and the hook gives up
+   after four reads at 0, 250, 750 and 1500 ms
+   (`coding_plan_reset_status_not_confirmed`). For this app: the answer of a
+   request is not the outcome. The list and the allowance are, read against
+   the values from before the request.
+2. **The official client never sends a use twice on its own.** Before a manual
+   use the hook refreshes the status and returns without using while the
+   earlier attempt of that account and kind is unconfirmed. A failed attempt
+   keeps its idempotency key on its entry (同一次失败重试必须复用的幂等键；成功对账后清空),
+   so the owner's retry of a definite failure carries the same key; a new key
+   is made only for a new attempt after a completed one. For `/opportunity`
+   the coordinator reuses the key only after 2007, a network error or a
+   timeout, and retries after five minutes. The design holds the stricter line
+   (problem 8): a new `requestId` per user action, reused only after a definite
+   failure, and nothing sent again after an unknown outcome.
+3. **The platform spends the Reset that expires first when it chooses.** The
+   record's residual-risk row takes it as given (MAAS 最早过期核销: two
+   windows using at once with two opportunities, and whether both spend the
+   earliest), and the console marks the same one 优先. A request that names
+   the earliest asks for what the platform would take anyway. Whether the
+   console's backend honors any other name is not shown, and the app never
+   gives it another.
+4. **A use at the end of a validity is refused, not spent.** The record, item
+   10: between the local clock passing the expiry and the next status read, a
+   click is refused by MAAS (2007). The algorithm spends no later than fifteen
+   minutes before a Reset expires (section 10.13), so the app does not meet
+   this refusal by design; a refusal it meets is a definite failure and ends in
+   a refetch of the list.
+5. **A Reset in hand can leave without the app.** The client names automatic
+   and operational resets of the platform (自动/运营重置: completed with no
+   local start), and its own backend cannot tell a manual use from an automatic
+   one (the record, section 6). The app therefore never infers a use from its
+   own intention: a count that falls with no request in flight is a reset by
+   another hand, and the ledger records its remainder like any other.
+6. **With more than one Reset of a kind in hand, the next use is allowed as
+   soon as the previous one is confirmed.** A completed entry keeps the
+   remaining opportunities, and the one gate
+   (`hasUsableCodingPlanQuotaResetOpportunity`) lets the owner use the next; the
+   second use is confirmed only by a use time different from the one before the
+   click. For this app: two uses in a row are two user actions, each confirmed
+   against the read before it.
+7. **The reset endpoints are rate limited.** The record counts eleven bare 429s
+   in one day against a 60 s poll with in-flight requests deduplicated per
+   account, and the client treats a 429 as a stable error with a cooldown, not
+   a transient one. The app reads the list no faster than once a minute and
+   never retries a 429 at once.
+8. **After a reset the percentage is the server's, and only the reset time is
+   filled in by the client** (`resolveCodingPlanQuotaResetLimit`): the pool has
+   no active window until the next prompt, and the client shows the moment of
+   use plus five hours, or plus seven days, until the server gives a real
+   window. This is the evidence of Q3 and Q4 read in its place; the app follows
+   the data (rule 2 of the design).
+
+What the source cannot settle, because no client holds it: the server's answer
+at a full allowance (Q1), whether a named later-expiring record is honored (Q2),
+the rows right after a reset (Q3, Q4), and the replay of a `requestId` (Q6).
+Each is one the design never asks. The first and the fourth never send the
+request, the second names the record the platform spends anyway, and the third
+is read from the data when it happens.
+
+## What remains to be measured, and when
+
+Three readings need no Reset spent for them. They wait only for the next Reset
+this account uses, by whatever hand (ticket #19; nothing depends on it):
+
+1. The quota response and the reset list before a use, right after it, and
+   after the first request that follows. They confirm the rows of Q3 and Q4
+   (both reset times, the refill) and Q7's raw fields in one capture.
+2. A credit delta across a weekday holiday from 14:00 to 18:00 (1 January 2027
+   is a Friday), and across a make-up workday when the 2027 schedule names one
+   (Q5).
+3. The `Date` header against the phone's clock, which the self-check page
+   reads at the app's first run (Q7).
+
+Closed by design, so never measured: a use at 0 % used (Q1: the algorithm
+never asks for a reset whose gain is zero), naming a later-expiring record (Q2:
+the app names the one the platform spends anyway), two uses within a second and
+the replay of a `requestId` (Q6: one request at a time, none sent again after
+an unknown outcome). Each was on the list that morning. The design does not
+exercise any of them, so the server's answer could only relax a rule that is
+safe as it stands.
 
 ## Sources not reached
 

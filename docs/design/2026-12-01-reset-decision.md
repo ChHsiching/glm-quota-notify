@@ -7,7 +7,7 @@ that stand-in is not the algorithm and is not binding. Section 10 is the
 reference model, run over every scenario, the formula and the properties; its
 answers are the golden answers of the tests.
 
-A reset here is the glossary's Reset Card, which the screens call 重置额度.
+A reset here is the glossary's Reset, which the screens call 重置额度.
 
 The owner's question, from which this starts: a Five-Hour Window is used up
 (0 %), a reset is in hand, and the natural refresh is an hour away. Reset now,
@@ -82,7 +82,7 @@ Verified (official FAQ and documents, quoted in
 7. Usage is taken from the window and from the cycle at once; what a window can
    use is the lesser of the two.
 
-Section 8 lists what the research settled and what is still to measure.
+Section 8 lists what the sources settled and what waits for a Reset in hand.
 
 ## 3. Four conclusions
 
@@ -209,39 +209,60 @@ The tests:
 - **Edges**: `τ` zero, `τ` absent, a Burn Rate of zero, exactly 14:00 and
   18:00, a weekend, the refresh of a cycle inside the plan.
 
-## 8. What the research settled, and what is left to measure
+## 8. What the sources settled, and what waits for a Reset in hand
 
-Settled on 2026-12-02 (`docs/research/2026-12-02-reset-facts.md`):
+Settled on 2026-12-02 (`docs/research/2026-12-02-reset-facts.md`: the desk
+research of the morning and, read in full the same day, ZCode's open-source
+client and its team's review record):
 
 1. The "no reset needed" gate is in the clients. Both consoles refuse at a
-   full allowance; ZCode's own client has no such gate. Whether the server
-   refuses is not known. The algorithm never asks for a reset whose gain is
-   zero.
-2. The request names the record (`recordId`). Without it the first card is
-   spent (one live report); with it, every client assumes the named card is
-   spent. The app names the reset that expires first.
+   full allowance; ZCode's own client has no such gate, and no source holds
+   the server's answer. The algorithm never asks for a reset whose gain is
+   zero, so the answer is never needed.
+2. The request names the reset that expires first. Without a name the first
+   Reset is spent (one live report); the console marks the earliest 优先, and
+   the platform redeems the earliest when it chooses (ZCode's record). The app
+   names the earliest and no other.
 3. A Weekly reset refills both allowances at once (one report with a capture).
    Whether it also restarts the clock of the Five-Hour Window is not shown; the
    model assumes it does.
 4. A Five-Hour reset leaves the Weekly Cycle alone (the FAQ names "that
    allowance"). After it the five-hour row may come back without a reset time
-   until the next prompt (rule 2).
+   until the next prompt (rule 2). ZCode's client expects the same row and
+   shows the moment of use plus five hours, or plus seven days, until the
+   server gives a real window; the percentage is the server's.
 5. Holidays: no official sentence names them. Peak Hours follow the literal
    weekday rule.
-6. Two requests within seconds are unmeasured; the clients serialize and wait
-   about two seconds. The API takes a `requestId`; that it makes a request
-   idempotent is not shown by any public source.
-7. None of the five usage endpoints carries a server timestamp. The HTTP
-   `Date` header is the only source of server time, and its accuracy is
-   unmeasured.
+6. The outcome of a use is read from the data. ZCode's own record holds a use
+   the backend had redeemed while its status was not confirmed 2.5 s later, and
+   its client confirms a use only by a use time different from the one before
+   the click. A request refused is a known outcome: both envelopes are
+   recorded (HTTP 400 with code 400, or HTTP 200 with success false), and a use
+   in the last moments of a validity is refused, not spent. The algorithm
+   spends no later than fifteen minutes before a Reset expires. That the
+   console's `requestId` makes a request idempotent is shown by no public
+   source. The app sends one request at a time, reuses an id only after a
+   definite failure, and after an unknown outcome sends nothing and waits for
+   the data (problem 8).
+7. A Reset in hand can leave without the app. ZCode's client names the
+   platform's automatic and operational resets, and its own backend cannot
+   tell a manual use from an automatic one. The app never infers a use from
+   its own intention: a count that falls with no request in flight is a reset
+   by another hand, and its remainder is wasted credits like any other.
+8. The reset endpoints are rate limited (ZCode's record: bare 429s against a
+   60 s poll). The app reads the list no faster than once a minute and never
+   retries a 429 at once.
+9. None of the five usage endpoints carries a server timestamp. The HTTP
+   `Date` header is the only source of server time; the self-check page shows
+   the offset it measures and flags it over ten seconds.
 
-Left to measure, each with the owner's key on his machine and a reset spent
-only on his confirmation (one task before M4): a quota dump after a Weekly
-reset and after a Five-Hour reset (the rows' reset times, the window's
-credits); two uses within a second and a replay of the same `requestId`; naming
-the later-expiring of two cards; a use at 0 % used; a credit delta across a
-weekday holiday; the `Date` header against the phone's clock. The results
-correct the model's assumptions; they do not change its order.
+Waits for a Reset in hand (ticket #19; nothing depends on it): the quota
+response and the reset list before a use the owner makes anyway, right after
+it, and after the first request that follows, to confirm the rows of 3 and 4;
+a credit delta across a weekday holiday (1 January 2027 is a Friday). Closed
+by design and never measured: a use at 0 % used, the later-expiring record
+named, two uses within a second, the replay of a `requestId`. None of these
+can change the order of the ways; they confirm the inputs.
 
 ## 9. What the prototype shows of it
 
