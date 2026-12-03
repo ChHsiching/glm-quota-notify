@@ -39,6 +39,7 @@ class FakeGlmApi(
     private val meta = GlmMeta(httpCode = 200, serverDate = scenario.now)
     private val scripted = mutableMapOf<GlmCall, ArrayDeque<String>>()
     private val failures = mutableMapOf<GlmCall, GlmError>()
+    private val alwaysFailures = mutableMapOf<GlmCall, GlmError>()
     private val _requests = mutableListOf<RecordedRequest>()
 
     /** Every request this fake received, in order. */
@@ -52,6 +53,17 @@ class FakeGlmApi(
     /** The next call of this kind fails with this error instead of answering. */
     fun failNext(call: GlmCall, error: GlmError) {
         failures[call] = error
+    }
+
+    /** Every later call of this kind fails with this error — a dead key
+     *  refuses every poll, not just the next. */
+    fun failAlways(call: GlmCall, error: GlmError) {
+        alwaysFailures[call] = error
+    }
+
+    /** Forgets the persistent failure of a call kind (a key that works again). */
+    fun clearFailure(call: GlmCall) {
+        alwaysFailures.remove(call)
     }
 
     override suspend fun allowances(): GlmResult<Allowances> =
@@ -99,6 +111,7 @@ class FakeGlmApi(
             ),
         )
         failures.remove(call)?.let { return GlmResult.Err(it, meta) }
+        alwaysFailures[call]?.let { return GlmResult.Err(it, meta) }
         val body = scripted[call]?.removeFirstOrNull() ?: scenarioBody(call)
         val envelope = try {
             GlmJson.readEnvelope(body)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +53,10 @@ fun PageHead(
             if (onBack != null) {
                 Box(
                     modifier = Modifier
+                        // the prototype's ghost button is 24 at x = 8 with a target
+                        // reaching 10 out each side; the glyph's centre sits at 20,
+                        // so the box is shifted left to put it there at every scale
+                        .offset(x = (12f - 22f * spacingFactor).dp)
                         .size((GqnDimens.targetMin.value * spacingFactor).dp)
                         .clip(RoundedCornerShape(GqnDimens.smallRadius))
                         .clickable(onClick = onBack, role = Role.Button)

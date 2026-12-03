@@ -3,7 +3,7 @@
 # port 5580). The owner's emulator (emulator-5554) is another session's: this
 # script never addresses it, and every adb call names -s emulator-5580.
 #
-# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2] ...
+# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key] ...
 #   example:
 #     bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
 #       /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
@@ -69,11 +69,17 @@ run_inner() {
         scenario="normal"
         theme="light"
         ts="1"
+        open=""
+        acc=""
+        fail=""
         IFS=',' read -r -a parts <<<"$rest"
         for part in "${parts[@]}"; do
             case "$part" in
                 theme=light|theme=dark) theme="${part#theme=}" ;;
                 ts=1|ts=2) ts="${part#ts=}" ;;
+                open=*) open="${part#open=}" ;;
+                acc=*) acc="${part#acc=}" ;;
+                fail=*) fail="${part#fail=}" ;;
                 *) scenario="$part" ;;
             esac
         done
@@ -87,8 +93,12 @@ run_inner() {
 
         # start the runner on the scenario; it follows the system theme and
         # the font scale, and the activity is recreated by the changes above
+        extra=(-e scenario "$scenario")
+        [ -n "$open" ] && extra+=(-e open "$open")
+        [ -n "$acc" ] && extra+=(-e acc "$acc")
+        [ -n "$fail" ] && extra+=(-e fail "$fail")
         "$ADB" -s "$SERIAL" shell am start -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
-            -e scenario "$scenario" >/dev/null
+            "${extra[@]}" >/dev/null
 
         # let the screen settle; the previous shot's screenshot chip must be gone
         sleep 4

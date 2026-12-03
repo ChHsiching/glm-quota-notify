@@ -4,9 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
+import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.App
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The on-device runner of the debug build: it takes the intent extra
@@ -14,19 +23,77 @@ import io.github.chhsiching.glmquotanotify.ui.App
  * the fake graph from it, and shows the same App() the launcher shows. It
  * follows the system theme like the app, so a shoot sets the device's night
  * mode and font scale. It is not a launcher entry.
+ *
+ * For the screens of ticket #4 it takes the prototype's own address as
+ * extras, named in the README:
+ *  - `open=account&acc=empty|new|invalid` — the first-run screens: no stored
+ *    account; `new` and `invalid` open the account page (the invalid one in
+ *    the state a refused verification leaves);
+ *  - `fail=allowances:key` — the dead-key state: the open poll answers with
+ *    the scenario's numbers, then the key is refused and the runner drives
+ *    one refresh, as the owner's 刷新 would.
  */
 class SeamActivity : ComponentActivity() {
+
+    private val runnerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: "normal"
         val scenario = ScenarioReader.readAsset(assets, scenarioId)
+        val open = intent.getStringExtra(EXTRA_OPEN)
+        val acc = intent.getStringExtra(EXTRA_ACC)
+        val fail = intent.getStringExtra(EXTRA_FAIL)
+        val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
+        val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
         setContent {
-            App(GqnGraph.fake(scenario))
+            App(
+                graph,
+                onModel = { model ->
+                    when (acc) {
+                        "new" -> model.openAccountPage()
+                        "invalid" -> {
+                            model.openAccountPage()
+                            model.prefillAccountForm(name = DEMO_NAME, key = DEMO_KEY, refused = true)
+                        }
+                    }
+                    if (fail == FAIL_REFUSED_ALLOWANCES) {
+                        runnerScope.launch {
+                            delay(2_500)
+                            val key = graph.store.accounts().firstOrNull()?.key ?: return@launch
+                            (graph.apiFor(key) as FakeGlmApi).failAlways(
+                                GlmCall.ALLOWANCES,
+                                GlmError.KeyRefused(REFUSED_KEY_SENTENCE),
+                            )
+                            model.refresh()
+                        }
+                    }
+                },
+            )
         }
+    }
+
+    override fun onDestroy() {
+        runnerScope.cancel()
+        super.onDestroy()
     }
 
     companion object {
         const val EXTRA_SCENARIO = "scenario"
+        const val EXTRA_OPEN = "open"
+        const val EXTRA_ACC = "acc"
+        const val EXTRA_FAIL = "fail"
+
+        private const val FAIL_REFUSED_ALLOWANCES = "allowances:key"
+
+        /** The prototype's demo key (app.js DEMO_KEY), plainly fake; only the fake api ever sees it. */
+        private const val DEMO_KEY = "5f2c8e91d4a7b3f0e6c1a9d8b2f4e7c3.aB3xY9kL2mQ5wR7t"
+
+        /** The name the prototype's invalid state opens with. */
+        private const val DEMO_NAME = "新账号"
+
+        /** The server's own sentence for a refused token (api-shapes.md). */
+        private const val REFUSED_KEY_SENTENCE = "令牌已过期或验证不正确"
     }
 }

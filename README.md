@@ -49,9 +49,13 @@ every push and pull request, and keeps the APK as an artifact for 14 days.
 ## The rule of the key
 
 The API key is never committed, never logged, and never sent anywhere but the
-official GLM endpoints, bare in the `Authorization` header (no `Bearer`). Its
-on-device storage arrives with the Keystore ticket; until then the app ships
-with no key at all. A test (`GlmApiNeverLogsKeyTest`) drives the real
+official GLM endpoints, bare in the `Authorization` header (no `Bearer`). On
+the phone it rests encrypted: `FileAccountStore` keeps the accounts in one JSON
+file of the app's private storage and passes the key through `KeystoreCipher` —
+an AES-256/GCM key generated inside the Android Keystore, a fresh IV per
+encryption — so the file never holds the key in clear (`StoreAccountsTest`).
+The backup rules exclude the file and the manifest switches backups off
+(`BackupRulesTest`). A test (`GlmApiNeverLogsKeyTest`) drives the real
 transport over a local mock server and proves that what is logged holds no
 key. No test ever calls the real GLM API: every test drives the seam's fakes.
 
@@ -71,11 +75,12 @@ echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
 ```
 
 The shoot script starts the AVD headless on port 5580, installs the debug APK
-it is given, and for every argument `name=scenario[,theme=light|dark][,ts=1|2]`
+it is given, and for every argument
+`name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key]`
 sets the night mode and the font scale, starts the on-device runner with the
-scenario, waits for the screen to settle, and captures into `<outdir>/<name>.png`.
-At the end it shuts the AVD down, always. It never touches `emulator-5554`
-(the owner's emulator).
+scenario and the extras, waits for the screen to settle, and captures into
+`<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
+touches `emulator-5554` (the owner's emulator).
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
@@ -99,35 +104,56 @@ One Gradle module, `app`; the boundaries are packages under
 - `clock` — `Clock` (the phone's clock plus an offset in a later ticket) and
   the display zone UTC+8 (`DISPLAY_ZONE`).
 - `poller` — `Poller` and `Sample` (one reading of the endpoints at a poll).
-- `store` — `Store`: Samples kept on the device (Room in its ticket).
+- `store` — `Store`: the owner's accounts (`Account`: the name he typed and
+  the key) and, later, the Samples kept on the device. `FileAccountStore` is
+  this ticket's small implementation behind the interface (a JSON file, the
+  key through `KeyCipher` / `KeystoreCipher`); the samples' Room store and
+  the rest of the boundary arrive with their tickets.
 - `plan` — `Plan` and `ResetPlan`: the algorithm's answer on a Reset in hand.
 - `notify` — `Notifier` and `GqnNotification` (channel, title, text, actions).
 - `service` — `MonitorService` and `MonitoringMode` (the specialUse
   foreground service of ADR-0002 in its ticket).
-- `ui` — `App()` (takes the graph), `PageHead` (every page's head), the icons
-  copied as `ImageVector` from the prototype, and `ui/theme` (`GqnColors`,
-  `GqnType`, `GqnShapes`, `GqnDimens`, `GqnTheme`): every value from the
-  design tokens, Material3 underneath, no Material default where a token
-  defines a value.
+- `ui` — `App()` (takes the graph; owns `AppModel`, the two screens of ticket
+  #4 and the formatter of the prototype's time and figure words), `PageHead`
+  (every page's head), the icons copied as `ImageVector` from the prototype,
+  and `ui/theme` (`GqnColors`, `GqnType`, `GqnShapes`, `GqnDimens`,
+  `GqnTheme`): every value from the design tokens, Material3 underneath, no
+  Material default where a token defines a value.
 - `graph` — `GqnGraph`: the one object that wires them. Two factories: `real`
-  (what the phone ships) and `fake` (the seam's fakes). The boundaries whose
+  (what the phone ships — the Keystore-backed store and the real transport)
+  and `fake` (the seam's fakes, with the accounts the runner seeds). The
+  transport is asked for by key (`apiFor`): the stored account's key for the
+  monitor's polls, the typed one for a verification. The boundaries whose
   tickets have not landed stand in as `UnbuiltBoundary`, which refuses
   loudly on first use.
 
 The seam (package `seam`) is what every test drives: `FakeGlmApi` (scripted
 from a scenario, a queue of answers per call when one must change over time,
-a one-shot failure with any `GlmError`, a record of every request: call,
-method, path, query, headers, body), `FixedClock` (advanced by a span) and
-`RecordingNotifier` (channel, title, text, actions). A scenario is a JSON
-file in `scenarios/` at the repository root — `id`, `now` (+08:00),
+a one-shot failure and a lasting failure with any `GlmError`, a record of
+every request: call, method, path, query, headers, body), `FixedClock`
+(advanced by a span), `RecordingNotifier` (channel, title, text, actions) and
+`FakeStore` (accounts in memory, seeded by the runner or the test). A scenario
+is a JSON file in `scenarios/` at the repository root — `id`, `now` (+08:00),
 `accounts[]` with `name`, `plan` and the payloads per call, optional
 `events[]` — wired as both test resources and debug assets, so one file
 drives the JVM tests and the on-device runner. `scenarios/normal.json`
-reproduces the prototype's `state=normal`. The debug build (`applicationId`
-with the `.debug` suffix) adds `SeamActivity`: the intent extra `scenario`
-names a scenario, the activity shows the same `App()` on the fake graph,
-following the system theme and font scale like the app. It is not a launcher
-entry.
+reproduces the prototype's `state=normal`; `scenarios/badkey.json` holds the
+`state=badkey` numbers (the key's refusal itself is what the runner's `fail`
+extra stages). The debug build (`applicationId` with the `.debug` suffix)
+adds `SeamActivity`: the activity shows the same `App()` on the fake graph,
+following the system theme and font scale like the app. Its intent extras,
+named after the prototype's own address:
+- `scenario` — the scenario id (default `normal`);
+- `open=account` with `acc=empty|new|invalid` — the first-run screens: no
+  stored account; `new` opens the account page empty, `invalid` opens it in
+  the state a refused verification leaves (name 新账号, the demo key, the
+  note `Key 无效`);
+- `fail=allowances:key` — stages the key's refusal on the quota call and
+  drives one refresh after the open poll, so the screen reaches the monitor's
+  dead-key state with the scenario's last numbers (the state the prototype's
+  `state=badkey` shows).
+
+It is not a launcher entry.
 
 ## Tests
 

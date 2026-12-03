@@ -11,9 +11,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // The key arrives with the Keystore ticket; until then nothing sends.
+        // The account arrives through the Keystore-backed store; with none
+        // stored the app opens on the empty monitor and so asks for one.
         setContent {
-            App(GqnGraph.real(key = ""))
+            App(GqnGraph.real(applicationContext))
         }
     }
 }

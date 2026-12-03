@@ -8,6 +8,7 @@ import io.github.chhsiching.glmquotanotify.poller.Poller
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.service.MonitorService
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -28,7 +29,7 @@ class UnbuiltBoundary :
         throw UnsupportedOperationException("$what is unbuilt; its ticket builds it")
 
     override suspend fun post(notification: GqnNotification) = refuse("Notifier")
-    override suspend fun accounts(): List<io.github.chhsiching.glmquotanotify.store.Account> = refuse("Store")
+    override suspend fun accounts(): List<Account> = refuse("Store")
     override suspend fun addAccount(name: String, key: String) = refuse("Store")
     override suspend fun add(sample: Sample) = refuse("Store")
     override fun history(): Flow<List<Sample>> = refuse("Store")

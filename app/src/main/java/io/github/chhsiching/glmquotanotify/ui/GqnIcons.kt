@@ -5,27 +5,44 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * The prototype's line icons, copied as ImageVector path data from the
- * prototype's `app.js` (the ICON object), one per name the prototype renders.
+ * The prototype's line icons, copied as path data from the prototype's
+ * `app.js` (the ICON object), one per name the screens of this ticket draw.
  * A 24 box, `stroke: currentColor`, no fill; the rendered stroke follows the
- * skin: stroke-width 2.25 in a 16 dp box.
+ * skin: stroke-width 2.25 in a 16 dp box. The paths are the prototype's own
+ * `d` strings, parsed by Compose's path parser.
  */
 object GqnIcons {
 
-    private fun builder(name: String) = ImageVector.Builder(
+    private fun vector(name: String, pathData: String): ImageVector = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f,
-    )
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(pathData).toNodes(),
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.25f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+    }.build()
 
     /** `back` (app.js J 75): every full page's back arrow. */
-    val Back: ImageVector = builder("GqnBack").apply {
+    val Back: ImageVector = ImageVector.Builder(
+        name = "GqnBack",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
         path(
             fill = null,
             stroke = SolidColor(Color.Black),
@@ -39,4 +56,29 @@ object GqnIcons {
             lineTo(14.5f, 18.5f)
         }
     }.build()
+
+    /** `chart` (J 77): the statistics button beside the state word. */
+    val Chart: ImageVector = vector(
+        "GqnChart",
+        "M4 3.5v15a1.5 1.5 0 0 0 1.5 1.5H21 M8.6 16.5v-5.2M13 16.5V8.2M17.4 16.5v-2.8",
+    )
+
+    /** `settings` (J 82): the gear beside the state word. */
+    val Settings: ImageVector = vector(
+        "GqnSettings",
+        "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z " +
+            "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+    )
+
+    /** `refresh` (J 93): the control beside the time of the last refresh. */
+    val Refresh: ImageVector = vector(
+        "GqnRefresh",
+        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5",
+    )
+
+    /** `info` (J 91): the sign of the monitor's banner. */
+    val Info: ImageVector = vector(
+        "GqnInfo",
+        "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z M12 16v-4 M12 8h.01",
+    )
 }
