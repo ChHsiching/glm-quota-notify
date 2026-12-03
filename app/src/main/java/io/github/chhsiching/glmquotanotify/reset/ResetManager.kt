@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.reset
 
 import io.github.chhsiching.glmquotanotify.api.Allowances
+import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.GlmApi
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
@@ -29,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -236,13 +238,15 @@ class ResetManager(
             return null
         }
         e.lastAttempt = now
-        val previous = store.resetListRead(account)?.list
+        val previousRead = store.resetListRead(account)
+        val previous = previousRead?.list
         e.state.update { it.copy(trusted = false) }
         return when (val result = apiFor(account.key).resets()) {
             is GlmResult.Ok -> {
                 val observedAt = clock.now()
                 val seeds = resetAlerts.seeds(previous, result.value, observedAt)
-                val read = store.finishResetListRead(account, id, result.value, null, seeds)
+                val fates = expiryFates(account, previousRead, result.value, observedAt, e.latestAllowance)
+                val read = store.finishResetListRead(account, id, result.value, null, seeds, observedAt, fates)
                 if (read != null) {
                     e.state.update { it.copy(list = read.list, trusted = true, error = null) }
                     val alertAt = clock.now()
@@ -255,6 +259,54 @@ class ResetManager(
                 if (read != null) e.state.update { it.copy(list = read.list, trusted = false, error = read.error) }
                 null
             }
+        }
+    }
+
+    /** Compare successful observations, never a retained or failed list as a new observation. */
+    private suspend fun expiryFates(
+        account: Account, previous: ResetListRead?, current: ResetList, now: Instant,
+        latest: Pair<Allowances, Instant>?,
+    ): List<ResetFate> {
+        val old = previous?.list ?: return emptyList()
+        val seenAt = previous.lastSuccessAt ?: return emptyList()
+        val candidates = old.available(seenAt).mapNotNull { reset ->
+            val records = if (reset.kind == ResetKind.FIVE_HOUR) current.fiveHourResets else current.weekResets
+            val present = records.firstOrNull { it.recordId == reset.record.recordId }
+            if (present?.available == true) return@mapNotNull null
+            val lastResetBefore = if (reset.kind == ResetKind.FIVE_HOUR) old.lastFiveHourResetTime else old.lastWeekResetTime
+            val lastResetAfter = if (reset.kind == ResetKind.FIVE_HOUR) current.lastFiveHourResetTime else current.lastWeekResetTime
+            val nearBoundary = !now.isBefore(reset.expiresAt) &&
+                !seenAt.isBefore(reset.expiresAt.minusSeconds(60)) && !now.isAfter(reset.expiresAt.plusSeconds(60))
+            val expiredUnused = present == null && nearBoundary && lastResetBefore == lastResetAfter
+            ResetFate(reset.kind, reset.record.recordId, reset.expiresAt,
+                if (expiredUnused) ResetFateKind.EXPIRED_UNUSED else ResetFateKind.BLOCKED)
+        }
+        if (candidates.none { it.outcome == ResetFateKind.EXPIRED_UNUSED } || latest == null) return candidates
+        val history = store.history(account).first()
+        fun row(data: Allowances?, kind: ResetKind): Allowance? =
+            if (kind == ResetKind.FIVE_HOUR) data?.fiveHour else data?.weekly
+        fun used(allowance: Allowance?): Double? {
+            val cap = allowance?.usage
+            val value = allowance?.used ?: if (cap != null && allowance?.remaining != null) cap - allowance.remaining else null
+            return value?.takeIf { it.isFinite() && it >= 0.0 && (cap == null || cap.isFinite() && cap > 0 && it <= cap) }
+        }
+        fun valueAt(reset: ResetFate): Double? {
+            val (data, at) = latest
+            if (at.isBefore(reset.expiresAt) || at.isAfter(reset.expiresAt.plusSeconds(60)) || at.isAfter(now)) return null
+            val before = history.asSequence().filter {
+                it.fetchedAt.isBefore(reset.expiresAt) && !it.fetchedAt.isBefore(reset.expiresAt.minusSeconds(120)) &&
+                    row(it.allowances, reset.kind) != null
+            }.maxByOrNull { it.fetchedAt } ?: return null
+            val a = row(before.allowances, reset.kind) ?: return null
+            val b = row(data, reset.kind) ?: return null
+            val aUsed = used(a) ?: return null
+            val bUsed = used(b) ?: return null
+            // A different allowance clock or a refill can indicate an external Reset.
+            if (a.resetTime == null || a.resetTime != b.resetTime || !a.resetTime.isAfter(reset.expiresAt) || bUsed < aUsed) return null
+            return bUsed.takeIf { at == reset.expiresAt || aUsed == bUsed }
+        }
+        return candidates.map { fate ->
+            if (fate.outcome == ResetFateKind.EXPIRED_UNUSED) fate.copy(credits = valueAt(fate)) else fate
         }
     }
 

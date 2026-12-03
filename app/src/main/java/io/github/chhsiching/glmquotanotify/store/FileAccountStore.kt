@@ -6,6 +6,9 @@ import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
+import io.github.chhsiching.glmquotanotify.reset.ResetFate
+import io.github.chhsiching.glmquotanotify.reset.ResetFateKind
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
@@ -59,6 +62,7 @@ class FileAccountStore(
         SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
             execSQL("CREATE TABLE IF NOT EXISTS reset_list_read (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS reset_attempt (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS reset_fate (account TEXT NOT NULL, kind TEXT NOT NULL, record_id TEXT NOT NULL, expires INTEGER NOT NULL, outcome TEXT NOT NULL, credits REAL, PRIMARY KEY(account, kind, record_id))")
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS poll_alert_progress (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
@@ -159,7 +163,7 @@ class FileAccountStore(
         try {
             val old = readListRead(db, id)
             val allowed = old == null || old.mayStart(at, force)
-            if (allowed) putListRead(db, id, ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error))
+            if (allowed) putListRead(db, id, ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error, old?.lastSuccessAt))
             db.setTransactionSuccessful()
             allowed
         } finally { db.endTransaction() }
@@ -167,7 +171,7 @@ class FileAccountStore(
 
     override suspend fun finishResetListRead(
         account: Account, requestId: String, list: ResetList?, error: GlmError?,
-        resetAlertSeeds: Map<String, AlertProgress>,
+        resetAlertSeeds: Map<String, AlertProgress>, observedAt: Instant?, resetFates: List<ResetFate>,
     ): ResetListRead? = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
@@ -176,10 +180,19 @@ class FileAccountStore(
         try {
             val old = readListRead(db, id)
             val updated = if (old?.requestId == requestId)
-                old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
+                old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error,
+                    lastSuccessAt = if (list != null) observedAt ?: old.startedAt else old.lastSuccessAt)
             else null
             if (updated != null) {
                 putListRead(db, id, updated)
+                if (list != null) {
+                    val attempt = readResetAttempt(db, id)
+                    resetFates.forEach { fate ->
+                        val pending = attempt?.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED) &&
+                            attempt?.request?.resetType == fate.kind.name && attempt.request.recordId == fate.recordId
+                        if (!pending) putResetFate(db, id, fate)
+                    }
+                }
                 if (list != null) resetAlertSeeds.forEach { (key, progress) ->
                     val values = ContentValues().apply {
                         put("account", id)
@@ -194,6 +207,25 @@ class FileAccountStore(
             db.setTransactionSuccessful()
             updated
         } finally { db.endTransaction() }
+    }
+
+    private fun putResetFate(db: SQLiteDatabase, account: String, fate: ResetFate) {
+        val values = ContentValues().apply {
+            put("account", account); put("kind", fate.kind.name); put("record_id", fate.recordId.toString())
+            put("expires", fate.expiresAt.toEpochMilli()); put("outcome", fate.outcome.name)
+            if (fate.credits == null) putNull("credits") else put("credits", fate.credits)
+        }
+        db.insertWithOnConflict("reset_fate", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    override suspend fun resetFates(account: Account): List<ResetFate> = mutex.withLock {
+        sampleDb.rawQuery("SELECT kind, record_id, expires, outcome, credits FROM reset_fate WHERE account = ?", arrayOf(accountId(account))).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(ResetFate(ResetKind.valueOf(cursor.getString(0)), cursor.getString(1).toLong(),
+                    Instant.ofEpochMilli(cursor.getLong(2)), ResetFateKind.valueOf(cursor.getString(3)),
+                    if (cursor.isNull(4)) null else cursor.getDouble(4)))
+            }
+        }
     }
 
     private fun readResetAttempt(db: SQLiteDatabase, id: String): ResetAttempt? =
@@ -229,9 +261,15 @@ class FileAccountStore(
         val id = accountId(account)
         db.beginTransaction()
         try {
-            val matches = readResetAttempt(db, id)?.request?.requestId == requestId
+            val old = readResetAttempt(db, id)
+            val matches = old?.request?.requestId == requestId
             if (matches) {
-                if (attempt == null) db.delete("reset_attempt", "account = ?", arrayOf(id))
+                if (attempt == null) {
+                    ResetKind.entries.firstOrNull { it.name == old?.request?.resetType }?.let { kind ->
+                        putResetFate(db, id, ResetFate(kind, old!!.request.recordId, old.submittedAt, ResetFateKind.BLOCKED))
+                    }
+                    db.delete("reset_attempt", "account = ?", arrayOf(id))
+                }
                 else putResetAttempt(db, id, attempt)
             }
             db.setTransactionSuccessful()
@@ -424,6 +462,7 @@ class FileAccountStore(
                 db.delete("alert_progress", "account = ?", arrayOf(id))
                 db.delete("poll_alert_progress", "account = ?", arrayOf(id))
                 db.delete("reset_list_read", "account = ?", arrayOf(id))
+                db.delete("reset_fate", "account = ?", arrayOf(id))
                 val attempt = readResetAttempt(db, id)
                 if (attempt?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) {
                     db.delete("reset_attempt", "account = ?", arrayOf(id))

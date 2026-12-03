@@ -1,0 +1,211 @@
+package io.github.chhsiching.glmquotanotify
+
+import com.google.common.truth.Truth.assertThat
+import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.api.GlmError
+import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
+import io.github.chhsiching.glmquotanotify.seam.FixedClock
+import io.github.chhsiching.glmquotanotify.seam.GlmCall
+import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
+import io.github.chhsiching.glmquotanotify.seam.seedSamples
+import io.github.chhsiching.glmquotanotify.seam.seedResetObservations
+import java.time.Duration
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class ExpiredResetLedgerTest {
+    @Test
+    fun `an unused Reset disappearing at its expiry contributes its observed window usage once`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[{"recordId":44,"grantType":"GLOBAL","expireTime":"2026-11-26 16:21:07","available":true}],"weekResets":[]}}""")
+        graph.poller.poll(account)
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).total).isEqualTo(14320.0)
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).total).isEqualTo(14320.0)
+    }
+
+    @Test
+    fun `a Weekly Reset uses cycle credits and the same id remains independent per account`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val accounts = listOf(Account("first", "fake-first"), Account("second", "fake-second"))
+        val graph = GqnGraph.fake(scenario, accounts)
+        val clock = graph.clock as FixedClock
+        accounts.forEach { account ->
+            scenario.seedSamples(graph.store, account)
+            val api = graph.apiFor(account.key) as FakeGlmApi
+            api.script(GlmCall.RESETS, weekly)
+            graph.poller.poll(account)
+        }
+        clock.advance(Duration.ofMinutes(1))
+        accounts.forEach { account ->
+            val api = graph.apiFor(account.key) as FakeGlmApi
+            api.script(GlmCall.RESETS, empty)
+            graph.poller.poll(account)
+            assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(31800.0)
+        }
+        assertThat(graph.store.wastedCredits(accounts[0], clock.now()).total).isEqualTo(41560.0)
+    }
+
+    @Test
+    fun `disappearance before expiry and an unavailable record do not become expired unused`() = runTest {
+        for (unavailable in listOf(false, true)) {
+            val scenario = ScenarioReader.readResource("records")
+            val graph = GqnGraph.fake(scenario)
+            val account = graph.store.accounts().single()
+            scenario.seedSamples(graph.store, account)
+            val api = graph.apiFor(account.key) as FakeGlmApi
+            val clock = graph.clock as FixedClock
+            api.script(GlmCall.RESETS, window.replace("16:21:07", "16:22:07"))
+            graph.poller.poll(account)
+            clock.advance(Duration.ofMinutes(1))
+            api.script(GlmCall.RESETS, if (unavailable) window.replace("16:21:07", "16:22:07").replace("true}],", "false}],") else empty)
+            graph.poller.poll(account)
+            clock.advance(Duration.ofMinutes(1))
+            api.script(GlmCall.RESETS, empty)
+            graph.poller.poll(account)
+            assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(0.0)
+        }
+    }
+
+    @Test
+    fun `a failed list cannot establish expiry and a missing boundary reading stays unknown`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        api.script(GlmCall.RESETS, window)
+        graph.poller.poll(account)
+        clock.advance(Duration.ofMinutes(1))
+        api.failNext(GlmCall.RESETS, GlmError.Throttled(null))
+        api.failNext(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(0.0)
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.RESETS, empty)
+        api.failNext(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        graph.poller.poll(account)
+        val waste = graph.store.wastedCredits(account, clock.now())
+        assertThat(waste.expiredResets).isEqualTo(0.0)
+        assertThat(waste.unknownExpiredResets).isEqualTo(1)
+    }
+
+    @Test
+    fun `the shared historical scenario adds one evidenced expiry only to twelve weeks`() = runTest {
+        val scenario = ScenarioReader.readResource("records-expired")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        scenario.seedResetObservations(graph, account)
+        val current = graph.store.wastedCredits(account, scenario.now)
+        val history = graph.store.wastedCredits(account, scenario.now, weeks12 = true)
+        assertThat(current.expiredResets).isEqualTo(0.0)
+        assertThat(history.expiredResets).isEqualTo(20400.0)
+        assertThat(history.total).isEqualTo(102500.0)
+    }
+
+    @Test
+    fun `a completed app use is not later counted if its id reappears`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val laterWindow = window.replace("16:21:07", "16:22:07")
+        api.script(GlmCall.RESETS, laterWindow)
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.RESETS, laterWindow)
+        api.script(GlmCall.RESETS, empty)
+        val job = backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        clock.advance(Duration.ofSeconds(2))
+        advanceTimeBy(2000)
+        runCurrent()
+        job.join()
+        assertThat(graph.resets.observation(account).value.attempt).isNull()
+        clock.advance(Duration.ofSeconds(60))
+        api.script(GlmCall.RESETS, laterWindow)
+        graph.poller.poll(account)
+        clock.advance(Duration.ofSeconds(60))
+        api.script(GlmCall.RESETS, empty)
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(0.0)
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+    }
+
+    @Test
+    fun `an unknown use is never replayed or reported as unused when its list falls`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        api.script(GlmCall.RESETS, window)
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.RESETS, window)
+        api.failNext(GlmCall.RESET_USE, GlmError.Network("timeout"))
+        graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!)
+        assertThat(graph.resets.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.IN_FLIGHT)
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.RESETS, empty)
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(0.0)
+        assertThat(graph.store.wastedCredits(account, clock.now()).unknownExpiredResets).isEqualTo(0)
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a changed external Reset time excludes a disappearance at expiry`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        api.script(GlmCall.RESETS, window.replace("\"fiveHourResets\"", "\"lastFiveHourResetTime\":\"2026-11-25 09:00:00\",\"fiveHourResets\""))
+        graph.poller.poll(account)
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.RESETS, empty.replace("\"fiveHourResets\"", "\"lastFiveHourResetTime\":\"2026-11-26 16:20:40\",\"fiveHourResets\""))
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(0.0)
+        assertThat(graph.store.wastedCredits(account, clock.now()).unknownExpiredResets).isEqualTo(0)
+    }
+
+    @Test
+    fun `a first observation with no Reset cannot establish an expiry`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        api.script(GlmCall.RESETS, empty)
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, graph.clock.now()).expiredResets).isEqualTo(0.0)
+        assertThat(graph.store.wastedCredits(account, graph.clock.now()).unknownExpiredResets).isEqualTo(0)
+    }
+
+    private val empty = """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}"""
+    private val window = """{"code":200,"success":true,"data":{"fiveHourResets":[{"recordId":44,"grantType":"GLOBAL","expireTime":"2026-11-26 16:21:07","available":true}],"weekResets":[]}}"""
+    private val weekly = """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[{"recordId":44,"grantType":"GLOBAL","expireTime":"2026-11-26 16:21:07","available":true}]}}"""
+
+}
