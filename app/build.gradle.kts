@@ -17,8 +17,8 @@ plugins {
 val releaseTag: String? =
     providers.environmentVariable("GITHUB_REF").orNull
         ?.takeIf { it.startsWith("refs/tags/") }
-        ?: io.github.chhsiching.glmquotanotify.build.HeadTag.of(rootProject.projectDir)
-val releaseVersion = io.github.chhsiching.glmquotanotify.build.VersionFromTag.fromTag(releaseTag)
+        ?: io.github.chhsiching.glmquotanotify.versioning.HeadTag.of(rootProject.projectDir)
+val releaseVersion = io.github.chhsiching.glmquotanotify.versioning.VersionFromTag.fromTag(releaseTag)
 if (releaseTag != null && releaseVersion == null) {
     throw GradleException(
         "Cannot derive the release version from the tag '$releaseTag': expected " +
