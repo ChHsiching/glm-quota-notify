@@ -39,6 +39,18 @@ class SettingsPageTest {
     }
 
     @Test
+    fun `on-demand removes alert settings and background permission controls`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("按需").performClick()
+        compose.onNodeWithText("仅在打开应用时更新额度，不发送提醒").assertIsDisplayed()
+        compose.onNodeWithText("提醒").assertDoesNotExist()
+        compose.onNodeWithText("系统设置").assertDoesNotExist()
+        compose.onNodeWithText("监控通知").assertDoesNotExist()
+    }
+    @Test
     fun `the reminder controls remain usable at twice the text size`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), accounts = emptyList())
         compose.setContent {

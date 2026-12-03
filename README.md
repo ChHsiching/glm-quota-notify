@@ -176,7 +176,7 @@ echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
 
 The shoot script starts the AVD headless on port 5580, installs the debug APK
 it is given, and for every argument
-`name=scenario[,theme=light|dark][,ts=1|2][,open=account|resets|settings][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
+`name=scenario[,theme=light|dark][,ts=1|2][,open=account|resets|settings][,sec=background][,mode=ondemand][,state=degraded][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
 sets the night mode and the font scale, starts the on-device runner with the
 scenario and the extras, waits for the screen to settle, and captures into
 `<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
@@ -191,7 +191,10 @@ Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
 for the oldest cycle, matching the prototype addresses. The `resetsoon`,
 `resetexp`, and `reset-list` scenarios reproduce the Reset scenes; use
 `open=resets` to open the Reset list. The reminder settings page uses
-`open=settings`.
+`open=settings`. Add `sec=background` for monitoring settings,
+`mode=ondemand` for On-demand, or `state=degraded` to simulate a background
+restriction. `notif=fgs` starts the real foreground service on the fake graph
+and captures the system notification surface.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
@@ -204,7 +207,7 @@ Pair the shots with the prototype's (`gqn-impl/tools/protoshot.py`,
 
 ### Notification examples
 
-The debug runner accepts `notif=low30|low15|pace|out|weeklow|weekout|resetsoon|recovered`.
+The debug runner accepts `notif=low30|low15|pace|out|weeklow|weekout|resetsoon|recovered|fgs`.
 It drives the corresponding `alert-*.json` scenario through the fake API,
 fixed clock and recording notifier, then posts that recorded content through
 the Android notification adapter. The low-allowance, forecast and exhausted
@@ -244,8 +247,18 @@ One Gradle module, `app`; the boundaries are packages under
   account in Samples and curves; no key is stored with them.
 - `plan` — `Plan` and `ResetPlan`: the algorithm's answer on a Reset in hand.
 - `notify` — `Notifier` and `GqnNotification` (channel, title, text, actions).
-- `service` — `MonitorService` and `MonitoringMode` (the specialUse
-  foreground service of ADR-0002 in its ticket).
+- `service` — `MonitorService`, `MonitoringMode`, the specialUse foreground
+  service, and a single Resident polling owner. Its silent channel is controlled
+  through Android's channel settings; hiding the channel does not stop the service.
+  On-demand has no service, background job or alerts. When a service start is
+  refused or a background restriction is observed, a network-constrained periodic
+  job attempts a poll every 15 minutes while the app is closed and the service is
+  not running; the open app keeps its normal cadence. Android can delay jobs or
+  block all background execution in the fully Restricted state. See [Android's
+  background restriction guidance](https://developer.android.com/topic/performance/background-optimization).
+  Boot, update,
+  sticky restart, and the watchdog belong to the survival ticket; the Setup and
+  Self-check destinations are staged for their own tickets.
 - `ui` — `App()` (takes the graph; owns `AppModel`, the two screens of ticket
   #4 and the formatter of the prototype's time and figure words), `PageHead`
   (every page's head), the icons copied as `ImageVector` from the prototype,
@@ -253,8 +266,8 @@ One Gradle module, `app`; the boundaries are packages under
   `GqnTheme`): every value from the design tokens, Material3 underneath, no
   Material default where a token defines a value.
 - `graph` — `GqnGraph`: the one object that wires them. Two factories: `real`
-  (what the phone ships — the Keystore-backed store and the real transport)
-  and `fake` (the seam's fakes, with the accounts the runner seeds). The
+  (a process-scoped graph shared by the activity and service, with the
+  Keystore-backed store and real transport) and `fake` (the seam's fakes, with the accounts the runner seeds). The
   transport is asked for by key (`apiFor`): the stored account's key for the
   monitor's polls, the typed one for a verification. The boundaries whose
   tickets have not landed stand in as `UnbuiltBoundary`, which refuses
@@ -288,6 +301,9 @@ named after the prototype's own address:
   the state a refused verification leaves (name 新账号, the demo key, the
   note `Key 无效`);
 - `open=resets` — opens the Reset list on the monitor;
+- `open=settings,sec=background`, `mode=ondemand`, and `state=degraded` —
+  monitoring settings, On-demand and the restricted-state notice;
+- `notif=fgs` — the native Resident notification on the fake graph;
 - `open=stats`, `ztab=record`, `zwaste=cycle|w12` — the records page
   and waste ledger, seeded by the shared `records` scenario.
 - `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and
