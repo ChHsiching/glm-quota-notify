@@ -37,7 +37,7 @@ internal fun HourBreakdown(distribution: HourlyDistribution?) {
     val max = values.filterNotNull().maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
     val plotHeight = 88 + 16 * (textScale - 1)
     Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
-        Text("时段分布", style = type.heading.copy(fontWeight = FontWeight(400)), color = colors.textPrimary)
+        Text("时段分布", style = type.heading, color = colors.textPrimary)
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.fillTile).padding(12.dp)) {
             Text("高峰时段", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,

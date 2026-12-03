@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -21,7 +23,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
@@ -42,8 +43,9 @@ internal fun ModelBreakdown(detail: UsageDetail?, tokens: Boolean) {
     val total = if (amounts.all { it != null }) amounts.filterNotNull().sum() else null
     val largest = amounts.filterNotNull().maxOrNull()?.coerceAtLeast(0.0) ?: 0.0
     Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
-        Text("按模型", style = type.heading.copy(fontWeight = FontWeight(400)), color = colors.textPrimary)
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(colors.card)) {
+        Text("按模型", style = type.heading, color = colors.textPrimary)
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+            .background(colors.card).border(1.dp, colors.cardEdge, RoundedCornerShape(12.dp))) {
             if (models.isEmpty()) {
                 Text("暂无", modifier = Modifier.padding(horizontal = 16.dp, vertical = (12 * spacing).dp),
                     style = type.body, color = colors.textSecondary)
@@ -55,7 +57,8 @@ internal fun ModelBreakdown(detail: UsageDetail?, tokens: Boolean) {
                 Column(Modifier.fillMaxWidth().drawBehind {
                     if (row > 0) drawLine(colors.rowRule, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
                 }.padding(horizontal = 16.dp, vertical = (12 * spacing).dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    Row(Modifier.widthIn(max = 320.dp).fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
                         Text(model.modelName ?: model.modelCode.orEmpty(), modifier = Modifier.weight(1f),
