@@ -183,6 +183,9 @@ scenario and the extras, waits for the screen to settle, and captures into
 touches `emulator-5554` (the owner's emulator). The optional `height=DP`
 sets a taller 400 dp-wide display for a full-page, 200% text comparison.
 The optional `scroll=tail` captures the bottom when the emulator caps that height.
+The optional `cur=week` taps the weekly curve selector before capture. The
+`curve-normal`, `curve-low`, `curve-pace`, and `curve-out` fake scenarios
+seed the prototype curve readings for chart comparisons.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \

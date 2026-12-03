@@ -156,6 +156,8 @@ class AppModel(
     private var monitoringStartedAt: Instant? = null
     var serverNow by mutableStateOf(graph.clock.now())
         private set
+    var recentSamples by mutableStateOf<List<Sample>>(emptyList())
+        private set
     var forecast by mutableStateOf<Forecast?>(null)
         private set
     var stale by mutableStateOf(false)
@@ -369,6 +371,7 @@ class AppModel(
 
     private suspend fun loadLastSample(current: Account) {
         forecast = null
+        recentSamples = emptyList()
         lastSuccessfulSample = graph.store.latestSuccessful(current)
         allowances = lastSuccessfulSample?.allowances
         refreshedAt = lastSuccessfulSample?.fetchedAt
@@ -438,6 +441,7 @@ class AppModel(
         } else if (sample.error is GlmError.KeyRefused) {
             refused = sample.error.message
         }
+        recentSamples = samples
         forecast = estimateForecast(samples, now)
         updateFreshness()
         if (screen == Screen.STATISTICS) requestRecordData()

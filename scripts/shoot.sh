@@ -92,6 +92,7 @@ run_inner() {
         fullh=""
         height=""
         scroll=""
+        curve=""
         IFS=',' read -r -a parts <<<"$rest"
         for part in "${parts[@]}"; do
             case "$part" in
@@ -109,6 +110,7 @@ run_inner() {
                 fullh=*) fullh="${part#fullh=}" ;;
                 height=*) height="${part#height=}" ;;
                 scroll=tail) scroll="tail" ;;
+                cur=week) curve="week" ;;
                 *) scenario="$part" ;;
             esac
         done
@@ -153,6 +155,12 @@ run_inner() {
         sleep 4
         "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null
         sleep 4
+        if [ "$curve" = "week" ]; then
+            "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/gqn-window.xml >/dev/null
+            coords=$("$ADB" -s "$SERIAL" shell cat /sdcard/gqn-window.xml | python -c 'import re,sys,xml.etree.ElementTree as E; r=E.fromstring(sys.stdin.buffer.read()); n=next(x for x in r.iter("node") if x.get("text") == "每周"); a=list(map(int,re.findall(r"\d+",n.get("bounds")))); print((a[0]+a[2])//2,(a[1]+a[3])//2)')
+            "$ADB" -s "$SERIAL" shell input tap $coords >/dev/null
+            sleep 2
+        fi
         if [ "$scroll" = "tail" ]; then
             swipe_start=$((${height:-869} * 3 - 150))
             if [ "$swipe_start" -gt 7500 ]; then swipe_start=7500; fi
