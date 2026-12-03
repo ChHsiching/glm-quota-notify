@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The key stays on the phone (ticket #4): the accounts' store file is
+     excluded from cloud backup and from device transfer even if backups
+     are ever turned on for the app. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="accounts.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="accounts.json" />
+    </device-transfer>
+</data-extraction-rules>

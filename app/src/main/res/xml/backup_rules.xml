@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The key stays on the phone (ticket #4): the accounts' store file is
+     excluded from the legacy full backup (API 29-30). -->
+<full-backup-content>
+    <exclude domain="file" path="accounts.json" />
+</full-backup-content>
