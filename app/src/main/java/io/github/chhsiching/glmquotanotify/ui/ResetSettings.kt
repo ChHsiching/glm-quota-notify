@@ -66,7 +66,9 @@ internal fun ResetSettings(model: AppModel) {
                     val scene = model.resetPlanScene
                     if (scene != null) {
                         val best = plan.winner
-                        val other = plan.ways.firstOrNull { it !== best && (it.key != best.key || it.segments != best.segments || it.waits != best.waits) }
+                        val other = plan.ways.firstOrNull {
+                            it !== best && (it.key != best.key || it.segments != best.segments || it.waits != best.waits)
+                        } ?: plan.chartAlternative?.takeIf { it.segments != best.segments || it.waits != best.waits }
                         val ways = listOfNotNull(best, other)
                         val titles = ways.map { planWayTitle(scene, it) }
                         ResetPlanChart(scene, ways, titles)

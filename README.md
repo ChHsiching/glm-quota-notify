@@ -8,27 +8,52 @@ decides locally, and posts local notifications; no cloud, no push channels.
 Every screen is drawn in ZCode's design language (ADR-0004), reproduced from
 the HTML prototype on the branch `prototype/ui`.
 
+## Install and use
+
+The app requires Android 10 (API 29) or newer and a personal GLM Coding Plan.
+Install a signed APK from [GitHub Releases](https://github.com/ChHsiching/glm-quota-notify/releases)
+when one is available. A debug APK is a separate application and is intended for
+local testing.
+
+1. Add an account with a name and its Coding Plan API key. The name is yours to
+   choose. The key stays on the phone, encrypted by Android Keystore, and is
+   sent only to the official GLM endpoints.
+2. For Resident monitoring, follow the app's background setup and allow the
+   requested system settings. Use Self-check to see the actual monitoring and
+   notification status. On-demand mode updates while the app is open and does
+   not send background alerts.
+3. The Monitor Page shows the current allowances and forecast. Statistics shows
+   usage and observed history. Settings controls alerts, accounts, monitoring
+   mode and the Reset Plan.
+4. A manual Reset asks for confirmation before it spends an available Reset.
+   Automatic Reset is off by default; enable its switch only if the Reset Plan
+   may execute its trigger without another confirmation.
+
+Android and device-specific battery restrictions can interrupt background
+monitoring even after setup. Self-check reports observed interruptions; the
+app does not promise uninterrupted delivery on every phone. App data is not
+backed up, so uninstalling removes accounts, settings and local history.
+
 ## Build and test
 
-You need JDK 17 (`JAVA_HOME`, on the owner's machine `C:\jdk17` — the Android
-Studio JDK's path contains parentheses and breaks the SDK's batch scripts) and
-the Android SDK (platform android-36, build-tools). `local.properties` points
-at the SDK and stays out of git.
+Install JDK 17 and the Android SDK with the Android 36 platform and build tools.
+Set `JAVA_HOME` to the JDK. Set `ANDROID_HOME` to the SDK or create a local,
+untracked `local.properties` file, for example:
 
-```bash
-./gradlew --no-daemon :app:testDebugUnitTest   # the whole suite
-./gradlew --no-daemon :app:assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
+```properties
+sdk.dir=C:/Users/you/AppData/Local/Android/Sdk
 ```
 
-On the owner's shared machine every Gradle command and every emulator session
-runs under the lock, one at a time:
+From the repository root, use the Gradle wrapper:
 
 ```bash
-bash /c/Users/Administrator/Git/gqn-impl/tools/heavy.sh "#2 build" -- ./gradlew --no-daemon :app:assembleDebug
+./gradlew --no-daemon :app:testDebugUnitTest
+./gradlew --no-daemon :app:assembleDebug
 ```
 
-Keep the heap sizes `gradle.properties` sets (the test tasks run with 1536m at
-most), and pass `--no-daemon` to every invocation.
+On Windows PowerShell use `./gradlew.bat` in place of `./gradlew`. The debug
+APK is `app/build/outputs/apk/debug/app-debug.apk`; its application ID ends in
+`.debug`. Tests use scripted fake API responses and do not contact GLM.
 
 CI (`.github/workflows/ci.yml`) runs the suite and builds the debug APK on
 every push and pull request, and keeps the APK as an artifact for 14 days.
@@ -141,8 +166,7 @@ that it did; with only some set it fails naming the ones missing.
   specialUse foreground service, Kotlin + Compose, ZCode's design language).
 - `docs/design/` — the reset decision and its reference model.
 - `docs/research/` — the research documents, among them the ZCode design
-  system and the GLM Coding Plan's UI facts that `notes/api-shapes.md`
-  condenses for the implementers.
+  system and the GLM Coding Plan API and UI facts.
 - The prototype (read-only, branch `prototype/ui`) is the reference every
   screen is compared with; none of its code is promoted into the app.
 
@@ -159,87 +183,67 @@ The backup rules exclude the file and the manifest switches backups off
 transport over a local mock server and proves that what is logged holds no
 key. No test ever calls the real GLM API: every test drives the seam's fakes.
 
-## Screenshots: the AVD and the shoot script
+## Reproduce a screen comparison
 
-The screenshot emulator is an AVD named `gqn_shot` (not committed; the first
-run creates it). It is the prototype's reference device: 400 x 869 dp at three
-pixels per dp, portrait, hardware keyboard on.
+The debug build includes `SeamActivity`, which runs the real Compose pages with
+scripted fixtures, a fixed clock and a recording notifier. It does not need an
+API key. The fixture JSON files are in `scenarios/`; they are shared by the
+unit tests and the debug runner.
+
+The reference is the self-contained `prototype/ui-prototype.html` on branch
+`prototype/ui`. For a fresh clone, obtain that branch and open the HTML from a
+separate checkout:
 
 ```bash
-export JAVA_HOME=C:/jdk17
+git fetch origin prototype/ui:refs/remotes/origin/prototype/ui
+git worktree add --detach ../glm-quota-prototype refs/remotes/origin/prototype/ui
+```
+
+Its `prototype/README.md` describes its URL parameters. For comparisons use
+`skin=zcode&bare=1&freeze=1`, set the theme and text scale, and check that both
+sides show the same state, selection and scroll position. Several controls
+such as the ledger range and selected chart point require actual clicks in the
+prototype. A full-page capture can include underlying pages, so check the
+visible pane before using it as evidence.
+
+On Windows, `scripts/shoot.sh` can capture the debug app on a dedicated AVD
+named `gqn_shot` at port 5580. Configure that AVD for 1200 x 2607 pixels at
+480 dpi (400 x 869 dp), Android 36, and set `ANDROID_SDK_ROOT` or
+`LOCALAPPDATA` to locate the SDK. The script starts and stops that AVD and
+refuses to reuse an existing emulator on its port. For example, with the SDK's
+command-line tools and the Android 36 Google APIs x86_64 image installed:
+
+```bash
 echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
   create avd -n gqn_shot -k "system-images;android-36;google_apis;x86_64" -d pixel_6
-# then set in %USERPROFILE%\.android\avd\gqn_shot.avd\config.ini:
-#   hw.lcd.width=1200   hw.lcd.height=2607   hw.lcd.density=480
-#   hw.ramSize=2048     hw.keyboard=yes      showDeviceFrame=no
 ```
 
-The shoot script starts the AVD headless on port 5580, installs the debug APK
-it is given, and for every argument
-`name=scenario[,theme=light|dark][,ts=1|2][,open=account|resets|settings][,sec=background][,mode=ondemand][,state=degraded][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
-sets the night mode and the font scale, starts the on-device runner with the
-scenario and the extras, waits for the screen to settle, and captures into
-`<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
-touches `emulator-5554` (the owner's emulator). The optional `height=DP`
-sets a taller 400 dp-wide display for a full-page, 200% text comparison.
-The optional `scroll=tail` captures the bottom when the emulator caps that height.
-The `auto-screen-settings`, `auto-screen-exp`, and `auto-screen-completed`
-previews reuse the synthetic `curve-normal` history for comparable charts.
-`notif=autoreset` drives the fake Reset flow and captures the native shade
-notification.
-The optional `cur=week` taps the weekly curve selector before capture. The
-`curve-normal`, `curve-low`, `curve-pace`, and `curve-out` fake scenarios
-seed the prototype curve readings for chart comparisons. `curve-week` adds
-prior weekend readings shaped by the prototype for the weekly comparison.
-Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
-for the oldest cycle, matching the prototype addresses. The `resetsoon`,
-`resetexp`, and `reset-list` scenarios reproduce the Reset scenes; use
-`open=resets` to open the Reset list. The reminder settings page uses
-`open=settings`. Add `sec=background` for monitoring settings,
-`mode=ondemand` for On-demand, or `state=degraded` to simulate a background
-restriction. `open=onboard` opens Setup; add `setup=pending` or
-`state=degraded` for the corresponding shared fixtures. The Setup differences
-from the prototype and the OS limitations are recorded in
-`docs/design/2026-12-03-resident-setup.md`. `notif=fgs` starts the real foreground service on the fake graph
-and captures the system notification surface. Self-check uses `open=health`; add
-`state=night`, `state=degraded`, or `mode=ondemand` for its shared fake scenarios.
-`notif=test` exercises its test reminder on the native alerts channel. See
-`docs/design/2026-12-04-self-check.md` for the observed-log semantics and
-prototype differences.
+Set `hw.lcd.width=1200`, `hw.lcd.height=2607`, `hw.lcd.density=480`,
+`hw.ramSize=2048`, `hw.keyboard=yes`, and `showDeviceFrame=no` in the AVD's
+`config.ini`. On an isolated machine
+where no other build or emulator session needs coordination:
 
 ```bash
-bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
-  /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
-  head-light=normal,theme=light head-dark=normal,theme=dark head-ts2=normal,theme=light,ts=2
+GQN_LOCK_HELD=1 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
+  ./shots head-light=curve-normal,theme=light head-dark=curve-normal,theme=dark \
+  head-ts2=curve-normal,theme=light,ts=2
 ```
 
-Pair the shots with the prototype's (`gqn-impl/tools/protoshot.py`,
-`gqn-impl/tools/pair.py`) and look at every pair.
+`GQN_LOCK_HELD=1` bypasses the script's machine-specific shared lock. On a
+shared machine, serialize Gradle and emulator sessions with your own lock
+instead. `open=settings,sec=alerts|resets|background|accounts`,
+`open=account,acc=empty|new|invalid|edit`, `open=onboard`, `open=health`,
+`open=stats`, `open=win,w=0`, `open=cyc,c=0`, and `open=resets` select common
+screens. `height=DP` requests a taller capture and `scroll=tail` captures the
+bottom of a long page. The script's header and `SeamActivity` list the runner
+options. Capture long pages in sections where a tall viewport changes layout.
 
-### Notification examples
+`notif=fgs|test|low30|low15|pace|out|weeklow|weekout|resetsoon|recovered|resetgot|resetexp|autoreset|peaksoon|peakend|failed|badkey`
+posts a fixture-backed notification through Android. The notification surface
+and first-tap behavior belong to the device's System UI; an AOSP emulator
+capture cannot verify how HyperOS displays or opens an alert.
 
-The debug runner accepts `notif=low30|low15|pace|out|weeklow|weekout|resetsoon|recovered|fgs`.
-It drives the corresponding `alert-*.json` scenario through the fake API,
-fixed clock and recording notifier, then posts that recorded content through
-the Android notification adapter. The low-allowance, forecast and exhausted examples use a fake available
-Reset and show the real `使用重置额度` action. Obtained and expiry examples
-show the real `使用` action. Actions open the account's matching confirmation;
-they never spend a Reset without a separate confirmation.
-
-The runner also accepts `notif=peaksoon|peakend|failed|badkey`. These use the
-shared fake scenarios, fixed clock, and recorded notification content; the
-failed example seeds a successful sample 12 minutes earlier and two failed
-polls. Retry and refused-key destinations are the same typed routes used by
-the app.
-
-The screenshot script expands Android's own notification surface; its layout
-and interaction depend on the emulator's System UI and differ from the
-HyperOS illustration in the prototype. `GQN_NOTIF_SHADE_HEADS=1` uses the
-expanded native shade for high-priority examples when a floating card is not
-shown on the emulator. The optional `GQN_NOTIF_DIAG=1` mode checks permission,
-channel records and the visible title on the dedicated AVD. The floating
-presentation on a HyperOS device remains unverified.
-## The packages, for the implementers of the later tickets
+## Architecture
 
 One Gradle module, `app`; the boundaries are packages under
 `io.github.chhsiching.glmquotanotify`, each an interface, wired by one object:
@@ -279,9 +283,8 @@ One Gradle module, `app`; the boundaries are packages under
   exposed to Setup. Android can refuse starts or suppress alarms entirely.
   Observed starts and completed-poll gaps are kept locally for Self-check; a
   completed night's significant interruption is shown once on the monitor.
-  Setup and Self-check destinations are staged for their own tickets.
-- `ui` — `App()` (takes the graph; owns `AppModel`, the two screens of ticket
-  #4 and the formatter of the prototype's time and figure words), `PageHead`
+  Setup and Self-check expose the settings and observed run history.
+- `ui` — `App()` owns the screens, `AppModel` and the time and figure formatter; `PageHead`
   (every page's head), the icons copied as `ImageVector` from the prototype,
   and `ui/theme` (`GqnColors`, `GqnType`, `GqnShapes`, `GqnDimens`,
   `GqnTheme`): every value from the design tokens, Material3 underneath, no
@@ -290,9 +293,7 @@ One Gradle module, `app`; the boundaries are packages under
   (a process-scoped graph shared by the activity and service, with the
   Keystore-backed store and real transport) and `fake` (the seam's fakes, with the accounts the runner seeds). The
   transport is asked for by key (`apiFor`): the stored account's key for the
-  monitor's polls, the typed one for a verification. The boundaries whose
-  tickets have not landed stand in as `UnbuiltBoundary`, which refuses
-  loudly on first use.
+  monitor's polls and the typed one for a verification.
 
 The expiry ledger uses successful Reset-list observations around the validity
 boundary. A disappearance or unavailable record before expiry, a changed

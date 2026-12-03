@@ -142,6 +142,8 @@ data class ResetPlan(
     val winner: PlanWay? = null,
     val ways: List<PlanWay> = emptyList(),
     val rankings: Map<ResetKind, List<PlanWay>> = emptyMap(),
+    /** A simulated comparison for the chart; it never participates in ranking or execution. */
+    val chartAlternative: PlanWay? = null,
 )
 
 interface Plan {
@@ -394,7 +396,8 @@ class ResetPlanner : Plan {
                 else -> PlanReason.WAIT_SHORT
             }
             return ResetPlan(kind, PlanAction.KEEP, reason = reason, key = shownKey,
-                figures = figures(best, never, s), alternative = figures(alternative, never, s), winner = best, ways = ranked, rankings = rankings)
+                figures = figures(best, never, s), alternative = figures(alternative, never, s), winner = best, ways = ranked,
+                rankings = rankings, chartAlternative = alternative.takeIf { it.spent > 0 && !it.stuck })
         }
         val first = best.firstSpend!!
         val trigger = when {
