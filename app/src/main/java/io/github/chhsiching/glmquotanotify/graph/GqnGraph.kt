@@ -13,6 +13,7 @@ import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
 import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
 import io.github.chhsiching.glmquotanotify.poller.AlertingPoller
 import io.github.chhsiching.glmquotanotify.plan.Plan
+import io.github.chhsiching.glmquotanotify.plan.ResetPlanner
 import io.github.chhsiching.glmquotanotify.reset.ResetManager
 import io.github.chhsiching.glmquotanotify.poller.DefaultPoller
 import io.github.chhsiching.glmquotanotify.poller.Poller
@@ -56,7 +57,7 @@ class GqnGraph(
                 notifier = notifier,
                 store = store,
                 poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier)),
-                plan = UnbuiltBoundary(),
+                plan = ResetPlanner(),
                 service = UnbuiltBoundary(),
                 apiFor = apiFor,
                 resets = resets,
@@ -112,7 +113,7 @@ class GqnGraph(
                 notifier = notifier,
                 store = store,
                 poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier)),
-                plan = UnbuiltBoundary(),
+                plan = ResetPlanner(),
                 service = UnbuiltBoundary(),
                 apiFor = apiFor,
                 resets = resets,
