@@ -98,12 +98,13 @@ class GqnGraph(
         fun fake(
             scenario: Scenario,
             accounts: List<Account> = listOf(Account(scenario.account.name, FakeGlmApi.DEFAULT_KEY)),
+            scenariosByKey: Map<String, Scenario> = emptyMap(),
         ): GqnGraph {
-            val apis = mutableMapOf<String, FakeGlmApi>()
+            val apis = java.util.concurrent.ConcurrentHashMap<String, FakeGlmApi>()
             val clock = FixedClock(scenario.now)
             val store = FakeStore(accounts, scenarioSamples(scenario, accounts))
             val apiFor: (String) -> GlmApi = { key ->
-                apis.getOrPut(key) { FakeGlmApi(scenario, key = key, serverNow = clock::phoneNow) }
+                apis.computeIfAbsent(key) { FakeGlmApi(scenariosByKey[it] ?: scenario, key = it, serverNow = clock::phoneNow) }
             }
             val notifier = RecordingNotifier()
             val resets = ResetManager(clock, store, apiFor, notifier)

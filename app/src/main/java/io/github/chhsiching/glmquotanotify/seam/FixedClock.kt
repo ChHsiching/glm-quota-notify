@@ -5,8 +5,8 @@ import java.time.Duration
 import java.time.Instant
 
 /** The fixed phone clock; tests advance it without waiting for real time. */
-class FixedClock(private var current: Instant) : Clock {
-    private var offset: Duration = Duration.ZERO
+class FixedClock(@Volatile private var current: Instant) : Clock {
+    @Volatile private var offset: Duration = Duration.ZERO
     override fun phoneNow(): Instant = current
     override fun now(): Instant = current.plus(offset)
     override fun adjustOffset(offset: Duration) { this.offset = offset }

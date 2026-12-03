@@ -54,6 +54,7 @@ class ResetManager(
 ) {
     private class Entry {
         val lock = Mutex()
+        val lifecycle = Mutex()
         val state = MutableStateFlow(ResetObservation())
         var lastAttempt: Instant? = null
         var acceptedRead: String? = null
@@ -69,11 +70,30 @@ class ResetManager(
     fun observation(account: Account): StateFlow<ResetObservation> = entry(account).state
     internal fun isActive(account: Account): Boolean = activeCalls.containsKey(accountId(account))
 
+    /** A deleted account loses cached observations but retains an unresolved POST gate. */
+    suspend fun removeAccount(account: Account) {
+        val old = entry(account)
+        old.lifecycle.withLock {
+            store.removeAccount(account)
+            entries.remove(accountId(account), old)
+        }
+    }
+
+    suspend fun replaceAccount(account: Account, name: String, key: String): Boolean {
+        val old = entry(account)
+        return old.lifecycle.withLock {
+            val changed = store.replaceAccount(account, name, key)
+            if (changed && account.key != key) entries.remove(accountId(account), old)
+            changed
+        }
+    }
+
     /** Poll observations may reconcile an unknown outcome but never repeat the POST. */
     fun onPoll(account: Account, allowances: Allowances? = null) {
         val e = entry(account)
         if (allowances != null) e.latestAllowance = allowances to clock.now()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (store.wasRemoved(account)) return@launch
             loadRead(account, e)
             var attempt = store.resetAttempt(account)
             e.state.update { it.copy(attempt = attempt) }
@@ -165,6 +185,7 @@ class ResetManager(
                     withContext(NonCancellable) { store.updateReset(account, requestId, accepted) }
                     e.state.update { it.copy(attempt = accepted) }
                     delay(2_000)
+                    if (store.wasRemoved(account)) return ResetUseResult.SENT
                     val refreshedList = e.lock.withLock {
                         e.acceptedRead = requestId
                         readLocked(account, e, force = true)
@@ -227,16 +248,21 @@ class ResetManager(
     }
 
     private suspend fun complete(account: Account, e: Entry, attempt: ResetAttempt, allowances: Allowances) = withContext(NonCancellable) {
-        if (!store.updateReset(account, attempt.request.requestId, null)) return@withContext
-        val sample = Sample(clock.now(), allowances, e.state.value.list.takeIf { e.state.value.trusted }, accountId(account))
-        store.add(account, sample)
-        val kind = if (attempt.request.resetType == ResetKind.FIVE_HOUR.name) "5 小时额度" else "每周额度"
-        val message = "${kind}已重置"
-        val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, kind, attempt.remainingBefore?.let { it <= 0 } == true)
-        e.state.update { it.copy(attempt = null, completedMessage = message, completedSample = sample, completionId = attempt.request.requestId) }
-        if (!alreadyPosted && store.alertSettings().allowsAlert(clock.now()) && notifier.canPost("alerts")) {
-            val prefix = if (store.accounts().size > 1) "${account.name} " else ""
-            notifier.post(GqnNotification("alerts", prefix + message, "新额度已可用", accountId = accountId(account)))
+        e.lifecycle.withLock {
+            if (store.wasRemoved(account)) return@withLock
+            if (!store.updateReset(account, attempt.request.requestId, null)) return@withLock
+            val sample = Sample(clock.now(), allowances, e.state.value.list.takeIf { e.state.value.trusted }, accountId(account))
+            store.add(account, sample)
+            val kind = if (attempt.request.resetType == ResetKind.FIVE_HOUR.name) "5 小时额度" else "每周额度"
+            val message = "${kind}已重置"
+            val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, kind, attempt.remainingBefore?.let { it <= 0 } == true)
+            e.state.update { it.copy(attempt = null, completedMessage = message, completedSample = sample, completionId = attempt.request.requestId) }
+            if (!alreadyPosted && store.alertSettings().allowsAlert(clock.now()) && notifier.canPost("alerts")) {
+                val accounts = store.accounts()
+                val displayName = accounts.firstOrNull { it.key == account.key }?.name ?: account.name
+                val prefix = if (accounts.size > 1) "$displayName " else ""
+                notifier.post(GqnNotification("alerts", prefix + message, "新额度已可用", accountId = accountId(account)))
+            }
         }
     }
 }

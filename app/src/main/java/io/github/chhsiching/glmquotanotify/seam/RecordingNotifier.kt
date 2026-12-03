@@ -9,9 +9,10 @@ import io.github.chhsiching.glmquotanotify.notify.Notifier
  */
 class RecordingNotifier : Notifier {
 
-    val recorded = mutableListOf<GqnNotification>()
+    private val notifications = java.util.Collections.synchronizedList(mutableListOf<GqnNotification>())
+    val recorded: List<GqnNotification> get() = synchronized(notifications) { notifications.toList() }
 
     override suspend fun post(notification: GqnNotification) {
-        recorded.add(notification)
+        notifications.add(notification)
     }
 }

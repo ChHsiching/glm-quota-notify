@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +59,9 @@ fun AccountPage(model: AppModel) {
     val textScale = LocalDensity.current.fontScale
     val spacing = 0.5f + 0.5f * textScale
     Column(Modifier.fillMaxSize()) {
-        PageHead(title = if (model.form.editing == null) "添加账号" else "账号", onBack = model::closeAccountPage)
+        PageHead(title = if (model.form.editing == null) "添加账号" else "账号", onBack = model::closeAccountPage,
+            titleStart = if (model.form.editing == null) 8.dp else 16.dp,
+            titleOverlap = if (model.form.editing == null) 0.dp else (-16 * spacing).dp)
         Column(
             Modifier
                 .fillMaxSize()
@@ -88,7 +92,7 @@ fun AccountPage(model: AppModel) {
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                if (model.form.editing == null) {
+                if (model.form.editing == null || model.form.replacingKey) {
                     FormField(
                         label = "API key",
                         value = model.form.key,
@@ -100,10 +104,14 @@ fun AccountPage(model: AppModel) {
                         trailing = { PasteButton(onPaste = model::pasteKey) },
                     )
                 } else {
-                    Column(Modifier.padding(top = 16.dp)) {
-                        Text("API key", style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textSoft)
-                        Text(maskedKey(model.form.editing!!.key), style = type.body, color = colors.textSecondary,
-                            modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("API key", style = type.body, color = colors.textSecondary)
+                        Text(maskedKey(model.form.editing!!.key), style = type.body, color = colors.textPrimary,
+                            modifier = Modifier.weight(1f).padding(start = 8.dp))
+                        Box(Modifier.clip(RoundedCornerShape(6.dp)).background(colors.fill)
+                            .clickable(role = Role.Button, onClick = model::replaceKey).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text("更换", style = type.body, color = colors.textPrimary)
+                        }
                     }
                 }
             }
@@ -130,13 +138,30 @@ fun AccountPage(model: AppModel) {
                     modifier = Modifier.padding(top = 12.dp),
                 )
             }
+            if (model.form.editing != null) {
+                Box(Modifier.fillMaxWidth().padding(top = 24.dp).heightIn(min = (44 * spacing).dp)
+                    .clickable(role = Role.Button, onClick = model::askToRemoveAccount),
+                    contentAlignment = Alignment.Center) {
+                    Text("移除账号", style = type.bodyRelaxed, color = colors.dangerText)
+                }
+            }
             PrimaryButton(
                 if (model.form.editing == null) "添加" else "保存",
                 onClick = model::submitAccount,
                 enabled = model.form.canSubmit,
-                modifier = Modifier.padding(top = 24.dp),
+                modifier = if (model.form.editing == null) Modifier.padding(top = 24.dp) else Modifier,
             )
         }
+    }
+    if (model.confirmingAccountRemoval) {
+        AlertDialog(
+            onDismissRequest = model::cancelAccountRemoval,
+            title = { Text("移除 ${model.form.editing?.name.orEmpty()}？") },
+            text = { Text("不再监控该账号\n移除后无法恢复") },
+            confirmButton = { TextButton(onClick = model::confirmAccountRemoval) { Text("移除", color = colors.dangerText) } },
+            dismissButton = { TextButton(onClick = model::cancelAccountRemoval) { Text("取消") } },
+            containerColor = colors.card,
+        )
     }
 }
 

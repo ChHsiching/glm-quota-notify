@@ -50,6 +50,7 @@ class FileAccountStore(
     private val file get() = File(dir, fileName)
     private val mutex = Mutex()
     private val usage = mutableMapOf<String, DailyUsage>()
+    private val removedAccounts = mutableSetOf<String>()
     private val json = Json { }
     private val sampleDb: SQLiteDatabase by lazy {
         dir.mkdirs()
@@ -81,6 +82,7 @@ class FileAccountStore(
     override suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
+        if (id in removedAccounts) return@withLock false
         db.beginTransaction()
         try {
             val old = readListRead(db, id)
@@ -94,6 +96,7 @@ class FileAccountStore(
     override suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
+        if (id in removedAccounts) return@withLock null
         db.beginTransaction()
         try {
             val old = readListRead(db, id)
@@ -123,6 +126,7 @@ class FileAccountStore(
     override suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
+        if (id in removedAccounts) return@withLock false
         db.beginTransaction()
         try {
             val previous = readResetAttempt(db, id)
@@ -196,6 +200,7 @@ class FileAccountStore(
     }
 
     override suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) = mutex.withLock {
+        if (accountId(account) in removedAccounts) return@withLock
         val values = ContentValues().apply {
             put("account", accountId(account))
             put("allowance", allowance)
@@ -218,6 +223,19 @@ class FileAccountStore(
         read()
     }
 
+    override suspend fun selectedAccountId(): String? = mutex.withLock {
+        File(dir, "selected-account").takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    override suspend fun saveSelectedAccountId(id: String?) = mutex.withLock {
+        val selection = File(dir, "selected-account")
+        if (id == null) selection.delete() else {
+            dir.mkdirs()
+            selection.writeText(id)
+        }
+        Unit
+    }
+
     override suspend fun addAccount(name: String, key: String) = mutex.withLock {
         val entry = JsonObject(
             mapOf(
@@ -226,6 +244,7 @@ class FileAccountStore(
                 "key" to JsonPrimitive(java.util.Base64.getEncoder().encodeToString(cipher.encrypt(key.toByteArray()))),
             ),
         )
+        removedAccounts.remove(accountId(Account(name, key)))
         val updated = JsonArray(readEntries() + entry)
         file.parentFile?.mkdirs()
         file.writeText(updated.toString())
@@ -245,15 +264,71 @@ class FileAccountStore(
         true
     }
 
+    override suspend fun replaceAccount(account: Account, name: String, key: String): Boolean = mutex.withLock {
+        val current = read()
+        val index = current.indexOfFirst { it.key == account.key }
+        if (index < 0 || current.any { it.key == key && it.key != account.key }) return@withLock false
+        val entries = readEntries().toMutableList()
+        val encrypted = java.util.Base64.getEncoder().encodeToString(cipher.encrypt(key.toByteArray()))
+        entries[index] = JsonObject(mapOf("name" to JsonPrimitive(name), "key" to JsonPrimitive(encrypted)))
+        file.writeText(JsonArray(entries).toString())
+        val oldId = accountId(account)
+        val newId = accountId(Account(name, key))
+        if (oldId != newId) removedAccounts.add(oldId)
+        removedAccounts.remove(newId)
+        val selection = File(dir, "selected-account")
+        if (selection.exists() && selection.readText().trim() == oldId) selection.writeText(newId)
+        true
+    }
+
+    override suspend fun wasRemoved(account: Account): Boolean = mutex.withLock { accountId(account) in removedAccounts }
+
+    override suspend fun removeAccount(account: Account) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val id = accountId(account)
+            removedAccounts.add(id)
+            val kept = readEntries().filterNot { element ->
+                val entry = element as? JsonObject ?: return@filterNot false
+                val encrypted = (entry["key"] as? JsonPrimitive)?.content ?: return@filterNot false
+                String(cipher.decrypt(java.util.Base64.getDecoder().decode(encrypted))) == account.key
+            }
+            val db = sampleDb
+            db.beginTransaction()
+            try {
+                val ids = mutableListOf<Long>()
+                db.rawQuery("SELECT id, data FROM samples", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (SampleCodec.decode(cursor.getString(1)).accountId == id) ids += cursor.getLong(0)
+                    }
+                }
+                ids.forEach { sampleId -> db.delete("samples", "id = ?", arrayOf(sampleId.toString())) }
+                db.delete("folded_points", "account = ?", arrayOf(id))
+                db.delete("alert_progress", "account = ?", arrayOf(id))
+                db.delete("reset_list_read", "account = ?", arrayOf(id))
+                val attempt = readResetAttempt(db, id)
+                if (attempt?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) {
+                    db.delete("reset_attempt", "account = ?", arrayOf(id))
+                }
+                file.parentFile?.mkdirs()
+                file.writeText(JsonArray(kept).toString())
+                usage.remove(id)
+                val selection = File(dir, "selected-account")
+                if (selection.exists() && selection.readText().trim() == id) selection.delete()
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+    }
+
     override suspend fun dailyUsage(account: Account): DailyUsage? = mutex.withLock { usage[accountId(account)] }
 
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) = mutex.withLock {
-        this.usage[accountId(account)] = usage
+        if (accountId(account) !in removedAccounts) this.usage[accountId(account)] = usage
     }
 
     override suspend fun add(sample: Sample) = withContext(Dispatchers.IO) { addSample(sample) }
 
     private suspend fun addSample(sample: Sample) = mutex.withLock {
+        if (sample.accountId in removedAccounts) return@withLock
         val db = sampleDb
         db.beginTransaction()
         try {

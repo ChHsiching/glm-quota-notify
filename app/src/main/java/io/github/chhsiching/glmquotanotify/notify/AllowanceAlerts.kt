@@ -47,10 +47,13 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
     private fun lock(account: Account): Mutex = locks.computeIfAbsent(accountId(account)) { Mutex() }
 
     private suspend fun acceptLocked(account: Account, sample: Sample) {
+        if (store.wasRemoved(account)) return
         val allowances = sample.allowances ?: return
         val settings = store.alertSettings()
         if (!settings.allowsAlert(sample.fetchedAt)) return
-        val prefix = if (store.accounts().size > 1) "${account.name} " else ""
+        val accounts = store.accounts()
+        val displayName = accounts.firstOrNull { it.key == account.key }?.name ?: account.name
+        val prefix = if (accounts.size > 1) "$displayName " else ""
         val history = store.history(account, sample.fetchedAt.minusSeconds(7 * 24 * 3600 + 1800)).first()
         val forecast = estimateForecast(history, sample.fetchedAt)
         check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,

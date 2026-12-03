@@ -61,6 +61,7 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -87,11 +88,14 @@ import kotlinx.coroutines.sync.withLock
  * runs when the activity starts, continues at the Poller cadence and stops
  * when the activity stops. The last Sample remains visible when stale.
  */
+data class AccountRoute(val accountId: String, val sequence: Long)
+
 @Composable
 fun App(
     graph: GqnGraph,
     darkTheme: Boolean = isSystemInDarkTheme(),
     modifier: Modifier = Modifier,
+    notificationRoute: AccountRoute? = null,
     /** The debug runner's hook: it hands the model to the caller before the
      *  first load, so a shot can open a screen the flow would need taps for. */
     onModel: (AppModel) -> Unit = {},
@@ -111,6 +115,9 @@ fun App(
                         model.close()
                     }
                 }
+            }
+            LaunchedEffect(model, notificationRoute) {
+                notificationRoute?.let { model.openNotification(it.accountId) }
             }
             val context = LocalContext.current
             val resetToast = model.resetToast
@@ -241,6 +248,7 @@ class AppModel(
         val name: String = "",
         val key: String = "",
         val editing: Account? = null,
+        val replacingKey: Boolean = false,
         val verifying: Boolean = false,
         /** the key checked out with the quota call: the action may add it */
         val verified: Boolean = false,
@@ -252,11 +260,14 @@ class AppModel(
     ) {
         val canSubmit: Boolean
             get() = name.isNotBlank() && !verifying &&
-                if (editing == null) verified else name != editing.name
+                if (editing == null || replacingKey) verified else name != editing.name
     }
 
     private var accountReturnScreen = Screen.MONITOR
+    var confirmingAccountRemoval by mutableStateOf(false)
+        private set
     private var submitJob: Job? = null
+    private var verificationJob: Job? = null
     private var refreshJob: Job? = null
     private var pollingJob: Job? = null
     private var freshnessJob: Job? = null
@@ -389,6 +400,12 @@ class AppModel(
         private set
     var accountSamples by mutableStateOf<Map<String, Sample>>(emptyMap())
         private set
+    var accountLatest by mutableStateOf<Map<String, Sample>>(emptyMap())
+        private set
+    var accountMenuOpen by mutableStateOf(false)
+        private set
+    private var selectionJob: Job? = null
+    private var pendingNotificationAccount: String? = null
 
     /** the account the monitor watches; null while none is stored */
     var account by mutableStateOf<Account?>(null)
@@ -628,7 +645,14 @@ class AppModel(
         accountSamples = accounts.mapNotNull { stored ->
             graph.store.latestSuccessful(stored)?.let { accountId(stored) to it }
         }.toMap()
-        val storedAccount = accounts.firstOrNull()
+        accountLatest = accounts.mapNotNull { stored ->
+            graph.store.history(stored).first().lastOrNull()?.let { accountId(stored) to it }
+        }.toMap()
+        val routed = pendingNotificationAccount
+        val selected = routed ?: account?.let(::accountId) ?: graph.store.selectedAccountId()
+        val storedAccount = accounts.firstOrNull { accountId(it) == selected } ?: accounts.firstOrNull()
+        if (routed != null && storedAccount?.let(::accountId) == routed) graph.store.saveSelectedAccountId(routed)
+        pendingNotificationAccount = null
         if (account != storedAccount) {
             clearRecordData()
             dailyJob?.cancel()
@@ -650,11 +674,7 @@ class AppModel(
             loadLastSample(account!!)
             watchResets(current)
             startFreshness()
-            poll()
-            graph.store.accounts().filter { accountId(it) != accountId(current) }.forEach { other ->
-                acceptSample(graph.poller.poll(other))
-            }
-            startPolling()
+            startPolling(pollOnStart = true)?.await()
             requestDailyUsage(force = true)
             if (screen == Screen.STATISTICS) {
                 if (statisticsRange != 0) {
@@ -669,7 +689,9 @@ class AppModel(
     private suspend fun loadLastSample(current: Account) {
         forecast = null
         recentSamples = emptyList()
-        lastSuccessfulSample = graph.store.latestSuccessful(current)
+        val last = graph.store.latestSuccessful(current)
+        if (account?.key != current.key) return
+        lastSuccessfulSample = last
         allowances = lastSuccessfulSample?.allowances
         refreshedAt = lastSuccessfulSample?.fetchedAt
         updateFreshness()
@@ -685,14 +707,24 @@ class AppModel(
         }
     }
 
-    private fun startPolling() {
+    private fun startPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
         pollingJob?.cancel()
         startFreshness()
-        if (account == null) return
+        val current = account ?: return null
+        val configured = accounts.toList()
+        if (configured.none { it.key == current.key }) return null
+        val selectedReady = CompletableDeferred<Unit>()
         pollingJob = scope.launch {
             coroutineScope {
-                graph.store.accounts().forEach { monitored ->
+                configured.forEach { monitored ->
                     launch {
+                        if (pollOnStart) {
+                            try {
+                                acceptSample(graph.poller.poll(monitored))
+                            } finally {
+                                if (monitored.key == current.key) selectedReady.complete(Unit)
+                            }
+                        }
                         val initial = graph.store.latestSuccessful(monitored)
                         graph.poller.monitor(monitored, initial, isRestricted).collect { sample ->
                             acceptSample(sample)
@@ -701,11 +733,14 @@ class AppModel(
                 }
             }
         }
+        pollingJob?.invokeOnCompletion { selectedReady.complete(Unit) }
+        return if (pollOnStart) selectedReady else null
     }
 
     fun close() {
         pollingJob?.cancel()
         freshnessJob?.cancel()
+        selectionJob?.cancel()
         resetObservationJob?.cancel()
         refreshJob?.cancel()
         submitJob?.cancel()
@@ -736,6 +771,8 @@ class AppModel(
     }
 
     private suspend fun acceptSample(sample: Sample) {
+        if (accounts.none { accountId(it) == sample.accountId }) return
+        accountLatest = accountLatest + (sample.accountId to sample)
         if (sample.allowances != null) accountSamples = accountSamples + (sample.accountId to sample)
         val current = account ?: return
         if (sample.accountId != accountId(current)) return
@@ -772,6 +809,58 @@ class AppModel(
         val since = last?.fetchedAt ?: monitoringStartedAt
         stale = since != null && !serverNow.isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
+    }
+
+    fun openNotification(id: String) {
+        pendingNotificationAccount = id
+        screen = Screen.MONITOR
+        accounts.firstOrNull { accountId(it) == id }?.let { target ->
+            pendingNotificationAccount = null
+            selectAccount(target)
+        }
+    }
+
+    fun toggleAccountMenu() { if (accounts.size > 1) accountMenuOpen = !accountMenuOpen }
+    fun closeAccountMenu() { accountMenuOpen = false }
+
+    /** Selects a view without stopping the other accounts' monitors. */
+    fun selectAccount(selected: Account) {
+        val target = accounts.firstOrNull { it.key == selected.key } ?: return
+        accountMenuOpen = false
+        screen = Screen.MONITOR
+        if (account?.key == target.key) return
+        selectionJob?.cancel()
+        dailyJob?.cancel()
+        periodJob?.cancel()
+        hourlyJob?.cancel()
+        activityJob?.cancel()
+        clearRecordData()
+        dailyUsage = null
+        periodUsage = null
+        hourlyUsage = null
+        activityUsage = null
+        resetObservationJob?.cancel()
+        resetObservation = ResetObservation()
+        cancelResetConfirmation()
+        resetListOpen = false
+        seenResetCompletion = null
+        account = target
+        lastSuccessfulSample = null
+        allowances = null
+        refused = null
+        lastError = null
+        refreshedAt = null
+        recentSamples = emptyList()
+        forecast = null
+        monitoringStartedAt = clock.now()
+        watchResets(target)
+        selectionJob = scope.launch {
+            graph.store.saveSelectedAccountId(accountId(target))
+            loadLastSample(target)
+            if (account?.key != target.key) return@launch
+            accountLatest[accountId(target)]?.let { acceptSample(it) }
+            requestDailyUsage(force = true)
+        }
     }
 
     fun openStatisticsPage() {
@@ -876,11 +965,70 @@ class AppModel(
     }
 
     fun closeAccountPage() {
+        verificationJob?.cancel()
+        confirmingAccountRemoval = false
         screen = accountReturnScreen
+    }
+
+    fun askToRemoveAccount() { if (form.editing != null) confirmingAccountRemoval = true }
+    fun cancelAccountRemoval() { confirmingAccountRemoval = false }
+
+    fun confirmAccountRemoval() {
+        val removed = form.editing ?: return
+        confirmingAccountRemoval = false
+        selectionJob?.cancel()
+        pollingJob?.cancel()
+        refreshJob?.cancel()
+        submitJob = scope.launch {
+            graph.poller.removeAccount(removed)
+            accounts = graph.store.accounts()
+            accountSamples = accountSamples - accountId(removed)
+            accountLatest = accountLatest - accountId(removed)
+            if (account?.key == removed.key) {
+                dailyJob?.cancel()
+                periodJob?.cancel()
+                hourlyJob?.cancel()
+                activityJob?.cancel()
+                clearRecordData()
+                dailyUsage = null
+                periodUsage = null
+                hourlyUsage = null
+                activityUsage = null
+                resetObservationJob?.cancel()
+                resetObservation = ResetObservation()
+                cancelResetConfirmation()
+                resetListOpen = false
+                account = accounts.firstOrNull()
+                refused = null
+                lastError = null
+                monitoringStartedAt = clock.now()
+                val next = account
+                graph.store.saveSelectedAccountId(next?.let(::accountId))
+                if (next != null) {
+                    loadLastSample(next)
+                    watchResets(next)
+                    accountLatest[accountId(next)]?.let { acceptSample(it) }
+                    requestDailyUsage(force = true)
+                } else {
+                    lastSuccessfulSample = null
+                    allowances = null
+                    refreshedAt = null
+                    recentSamples = emptyList()
+                    forecast = null
+                }
+            }
+            form = AccountForm()
+            screen = accountReturnScreen
+            if (account != null) startPolling()
+        }
     }
 
     fun editName(value: String) {
         form = form.copy(name = value.take(20))
+    }
+
+    fun replaceKey() {
+        if (form.editing != null) form = form.copy(replacingKey = true, key = "", verified = false, note = null)
     }
 
     /**
@@ -889,9 +1037,9 @@ class AppModel(
      * typed key that grows to the length of a real one is verified once.
      */
     fun editKey(value: String) {
-        val becameLongEnough = form.key.trim().length < KEY_MIN_LENGTH && value.trim().length >= KEY_MIN_LENGTH
-        form = form.copy(key = value, keyRefused = false, verified = false, planNote = null, note = null)
-        if (becameLongEnough) verify(value.trim())
+        verificationJob?.cancel()
+        form = form.copy(key = value, keyRefused = false, verified = false, verifying = false, planNote = null, note = null)
+        if (value.trim().length >= KEY_MIN_LENGTH) verify(value.trim(), delayMillis = 500)
     }
 
     /**
@@ -906,10 +1054,18 @@ class AppModel(
         verify(key)
     }
 
-    private fun verify(key: String) {
+    private fun verify(key: String, delayMillis: Long = 0) {
+        verificationJob?.cancel()
+        if (accounts.any { it.key == key && it.key != form.editing?.key }) {
+            form = form.copy(verifying = false, verified = false, note = FormNote.Warn("Key 已存在"))
+            return
+        }
         form = form.copy(verifying = true, note = FormNote.Plain("正在验证…"))
-        scope.launch {
-            when (val result = graph.apiFor(key).allowances()) {
+        verificationJob = scope.launch {
+            if (delayMillis > 0) delay(delayMillis)
+            val result = graph.apiFor(key).allowances()
+            if (form.key.trim() != key || screen != Screen.ACCOUNT) return@launch
+            when (result) {
                 is GlmResult.Ok -> {
                     val a = result.value
                     val five = a.fiveHour?.usage
@@ -944,10 +1100,36 @@ class AppModel(
         if (editing != null) {
             val name = form.name
             if (!form.canSubmit) return
+            if (form.replacingKey) {
+                val key = form.key.trim()
+                selectionJob?.cancel()
+                pollingJob?.cancel()
+                refreshJob?.cancel()
+                submitJob = scope.launch {
+                    if (graph.poller.replaceAccount(editing, name, key)) {
+                        accounts = graph.store.accounts()
+                        val replacement = accounts.first { it.key == key }
+                        val selected = account?.key == editing.key
+                        if (selected) {
+                            account = null
+                            selectAccount(replacement)
+                        }
+                        val sample = graph.poller.poll(replacement)
+                        acceptSample(sample)
+                        form = AccountForm()
+                        screen = accountReturnScreen
+                        startPolling()
+                    }
+                }
+                return
+            }
             submitJob = scope.launch {
                 if (graph.store.renameAccount(editing, name)) {
                     accounts = graph.store.accounts()
-                    if (account?.key == editing.key) account = accounts.firstOrNull { it.key == editing.key }
+                    if (account?.key == editing.key) {
+                        account = accounts.firstOrNull { it.key == editing.key }
+                        account?.let(::watchResets)
+                    }
                     form = AccountForm()
                     screen = accountReturnScreen
                 }
@@ -958,7 +1140,7 @@ class AppModel(
         val key = form.key.trim()
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
         form = AccountForm()
-        screen = Screen.MONITOR
+        screen = accountReturnScreen
         submitJob = scope.launch {
             graph.store.addAccount(name, key)
             accounts = graph.store.accounts()
@@ -974,6 +1156,7 @@ class AppModel(
             activityUsage = null
             clearRecordData()
             account = Account(name = name, key = key)
+            graph.store.saveSelectedAccountId(accountId(account!!))
             refused = null
             lastError = null
             monitoringStartedAt = clock.now()

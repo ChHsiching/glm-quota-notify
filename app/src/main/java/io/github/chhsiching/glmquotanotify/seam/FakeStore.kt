@@ -38,6 +38,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun saveServerOffsetMillis(offset: Long) { offsetMillis = offset }
 
     private val entries = initial.toMutableList()
+    private val removedAccounts = mutableSetOf<String>()
     private val sampleMutex = Mutex()
     private val samples = initialSamples.toMutableList()
     private val resetListReads = mutableMapOf<String, ResetListRead>()
@@ -45,7 +46,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = sampleMutex.withLock {
         val id = accountId(account)
         val old = resetListReads[id]
-        if (old != null && !old.mayStart(at, force)) false
+        if (id in removedAccounts || (old != null && !old.mayStart(at, force))) false
         else {
             resetListReads[id] = ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error)
             true
@@ -53,6 +54,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     }
     override suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = sampleMutex.withLock {
         val id = accountId(account)
+        if (id in removedAccounts) return@withLock null
         val old = resetListReads[id]
         if (old?.requestId != requestId) null else old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
             .also { resetListReads[id] = it }
@@ -62,7 +64,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = sampleMutex.withLock {
         val id = accountId(account)
         val previous = resetAttempts[id]
-        if (previous != null && previous.phase != ResetPhase.FAILED) false
+        if (id in removedAccounts || (previous != null && previous.phase != ResetPhase.FAILED)) false
         else { resetAttempts[id] = attempt; true }
     }
     override suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = sampleMutex.withLock {
@@ -75,13 +77,18 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? =
         sampleMutex.withLock { alertStates[accountId(account) to allowance] }
     override suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {
-        sampleMutex.withLock { alertStates[accountId(account) to allowance] = progress }
+        sampleMutex.withLock { if (accountId(account) !in removedAccounts) alertStates[accountId(account) to allowance] = progress }
     }
     private val usage = mutableMapOf<String, DailyUsage>()
 
-    override suspend fun accounts(): List<Account> = entries.toList()
+    override suspend fun accounts(): List<Account> = sampleMutex.withLock { entries.toList() }
 
-    override suspend fun addAccount(name: String, key: String) {
+    private var selectedId: String? = null
+    override suspend fun selectedAccountId(): String? = sampleMutex.withLock { selectedId }
+    override suspend fun saveSelectedAccountId(id: String?) { sampleMutex.withLock { selectedId = id } }
+
+    override suspend fun addAccount(name: String, key: String) = sampleMutex.withLock {
+        removedAccounts.remove(accountId(Account(name, key)))
         entries += Account(name = name, key = key)
     }
 
@@ -93,13 +100,41 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         }
     }
 
+    override suspend fun replaceAccount(account: Account, name: String, key: String): Boolean = sampleMutex.withLock {
+        val index = entries.indexOfFirst { it.key == account.key }
+        if (index < 0 || entries.any { it.key == key && it.key != account.key }) return@withLock false
+        val replacement = Account(name, key)
+        if (account.key != key) removedAccounts.add(accountId(account))
+        removedAccounts.remove(accountId(replacement))
+        entries[index] = replacement
+        if (selectedId == accountId(account)) selectedId = accountId(replacement)
+        true
+    }
+
+    override suspend fun wasRemoved(account: Account): Boolean = sampleMutex.withLock { accountId(account) in removedAccounts }
+
+    override suspend fun removeAccount(account: Account) = sampleMutex.withLock {
+        val id = accountId(account)
+        removedAccounts.add(id)
+        entries.removeAll { it.key == account.key }
+        if (selectedId == id) selectedId = null
+        samples.removeAll { it.accountId == id }
+        folded.keys.removeAll { it.first == id }
+        alertStates.keys.removeAll { it.first == id }
+        usage.remove(id)
+        resetListReads.remove(id)
+        if (resetAttempts[id]?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) resetAttempts.remove(id)
+        Unit
+    }
+
     override suspend fun dailyUsage(account: Account): DailyUsage? = usage[accountId(account)]
 
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) {
-        this.usage[accountId(account)] = usage
+        sampleMutex.withLock { if (accountId(account) !in removedAccounts) this.usage[accountId(account)] = usage }
     }
 
     override suspend fun add(sample: Sample) = sampleMutex.withLock {
+        if (sample.accountId in removedAccounts) return@withLock
         samples += sample
         val cutoff = samples.maxOf { it.fetchedAt }.minusSeconds(90L * 24 * 60 * 60)
         samples.filter { it.fetchedAt.isBefore(cutoff) }.forEach { old ->

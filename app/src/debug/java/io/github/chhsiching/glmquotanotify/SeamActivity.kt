@@ -17,6 +17,8 @@ import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
+import io.github.chhsiching.glmquotanotify.ui.SettingsSection
+import io.github.chhsiching.glmquotanotify.store.Account
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +54,8 @@ class SeamActivity : ComponentActivity() {
         val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.let { "alert-$it" } ?: "normal"
         val scenario = ScenarioReader.readAsset(assets, scenarioId)
         val open = intent.getStringExtra(EXTRA_OPEN)
+        val accountCount = intent.getStringExtra("accounts")?.toIntOrNull()?.coerceIn(1, 3)
+        val section = intent.getStringExtra("sec")
         val acc = intent.getStringExtra(EXTRA_ACC)
         val fail = intent.getStringExtra(EXTRA_FAIL)
         val measure = intent.getStringExtra("zm")
@@ -61,7 +65,21 @@ class SeamActivity : ComponentActivity() {
         val range = intent.getStringExtra("zrange")
         val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
-        val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
+        val graph = when {
+            firstRun -> GqnGraph.fake(scenario, accounts = emptyList())
+            accountCount != null -> {
+                val fixtures = listOf(
+                    Account("小明", "5f2c-fake-account-key-xR7t"),
+                    Account("138 0013 8000", "9d1e-fake-account-key-xk4Q"),
+                    Account("dev-key", "c07a-fake-account-key-xXz2"),
+                ).take(accountCount)
+                val readings = fixtures.associate { account ->
+                    account.key to ScenarioReader.readAsset(assets, "multi-account", account.name)
+                }
+                GqnGraph.fake(scenario, fixtures, readings)
+            }
+            else -> GqnGraph.fake(scenario)
+        }
         if (notification != null) {
             getSystemService(NotificationManager::class.java).cancelAll()
             if (notification == "recovered") {
@@ -81,6 +99,23 @@ class SeamActivity : ComponentActivity() {
             App(
                 graph,
                 onModel = { model ->
+                    if (accountCount != null) {
+                        runnerScope.launch {
+                            repeat(400) {
+                                val opened = when (open) {
+                                    "menu" -> model.accountMenuOpen
+                                    "account" -> model.screen == io.github.chhsiching.glmquotanotify.ui.AppModel.Screen.ACCOUNT
+                                    else -> true
+                                }
+                                if (model.accounts.size == accountCount && model.accountSamples.size == accountCount &&
+                                    model.dailyUsage != null && opened) {
+                                    Log.i("GqnPreview", "accounts-ready:$accountCount:${open.orEmpty()}")
+                                    return@launch
+                                }
+                                delay(100)
+                            }
+                        }
+                    }
                     if (notification != null) {
                         runnerScope.launch {
                             if (notification == "recovered") {
@@ -127,7 +162,22 @@ class SeamActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (open == "settings") model.openSettingsPage()
+                    if (open == "settings") {
+                        model.openSettingsPage()
+                        if (section == "accounts") model.selectSettingsSection(SettingsSection.ACCOUNTS)
+                    }
+                    if (open == "menu" || (open == "account" && acc == "edit")) {
+                        runnerScope.launch {
+                            repeat(100) {
+                                val current = model.account
+                                if (current != null && (open != "menu" || model.accounts.size > 1)) {
+                                    if (open == "menu") model.toggleAccountMenu() else model.editAccount(current)
+                                    return@launch
+                                }
+                                delay(50)
+                            }
+                        }
+                    }
                     if (open == "stats") {
                         model.configureStatistics(measure == "tokens", grouping == "type")
                         model.configureRecordStatistics(tab == "record", waste == "w12")
