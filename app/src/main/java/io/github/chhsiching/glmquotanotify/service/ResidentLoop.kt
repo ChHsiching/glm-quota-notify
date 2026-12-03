@@ -33,10 +33,14 @@ class ResidentSchedule {
 }
 
 /** One background recovery pass across the currently configured accounts. */
-internal suspend fun pollConfiguredOnce(store: Store, poller: Poller) = coroutineScope {
+internal suspend fun pollConfiguredOnce(
+    store: Store,
+    poller: Poller,
+    onSample: suspend (io.github.chhsiching.glmquotanotify.store.Account, io.github.chhsiching.glmquotanotify.poller.Sample) -> Unit = { _, _ -> },
+) = coroutineScope {
     store.accounts().forEach { account ->
         launch {
-            if (store.accounts().any { it.key == account.key }) poller.poll(account)
+            if (store.accounts().any { it.key == account.key }) onSample(account, poller.poll(account))
         }
     }
 }
@@ -59,7 +63,10 @@ class ResidentLoop(
                 if (account !in jobs) {
                     val last = store.latestSuccessful(account)
                     jobs[account] = launch {
-                        poller.monitor(account, last) { !schedule.appVisible && restricted() }.collect()
+                        poller.monitor(account, last) { !schedule.appVisible && restricted() }.collect { sample ->
+                            val interval = poller.interval(sample.allowances, !schedule.appVisible && restricted(), sample.resets)
+                            store.recordResidentPoll(account, sample.fetchedAt, interval)
+                        }
                     }
                 }
             }

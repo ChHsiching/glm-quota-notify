@@ -19,6 +19,7 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
+import io.github.chhsiching.glmquotanotify.seam.seedResetAttempt
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
 import io.github.chhsiching.glmquotanotify.ui.SettingsSection
@@ -100,6 +101,13 @@ class SeamActivity : ComponentActivity() {
                 fake.failAlways(GlmCall.ALLOWANCES, GlmError.KeyRefused("令牌已过期或验证不正确"))
             }
         }
+        if (state == "night") runBlocking {
+            val endDate = scenario.now.atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toLocalDate()
+            val first = endDate.atTime(1, 10).atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toInstant()
+            val account = graph.store.accounts().firstOrNull() ?: return@runBlocking
+            graph.store.recordResidentPoll(account, first, java.time.Duration.ofMinutes(1))
+            graph.store.recordResidentPoll(account, first.plus(java.time.Duration.ofHours(3).plusMinutes(12)), java.time.Duration.ofMinutes(1))
+        }
         if (notification != null) {
             getSystemService(NotificationManager::class.java).cancelAll()
             if (notification == "recovered") {
@@ -113,7 +121,11 @@ class SeamActivity : ComponentActivity() {
         }
         if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
         if (!firstRun && scenario.events.isNotEmpty()) {
-            runBlocking { scenario.seedSamples(graph.store, graph.store.accounts().first()) }
+            runBlocking {
+                val account = graph.store.accounts().first()
+                scenario.seedSamples(graph.store, account)
+                scenario.seedResetAttempt(graph.store, account)
+            }
         }
         if (notification == "fgs") {
             AndroidNotifier(applicationContext)

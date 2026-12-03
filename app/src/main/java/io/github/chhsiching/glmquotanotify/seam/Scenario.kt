@@ -137,3 +137,18 @@ suspend fun Scenario.seedSamples(
         ))
     }
 }
+
+/** Seed an unresolved fake Reset attempt for the same test and debug scenario. */
+suspend fun Scenario.seedResetAttempt(
+    store: io.github.chhsiching.glmquotanotify.store.Store,
+    account: io.github.chhsiching.glmquotanotify.store.Account,
+) {
+    val kind = events.firstNotNullOfOrNull { event ->
+        (event.change["resetInFlight"] as? JsonPrimitive)?.content
+    } ?: return
+    if (kind != "FIVE_HOUR" && kind != "WEEK") return
+    val request = io.github.chhsiching.glmquotanotify.api.ResetUseRequest("PERSONAL", kind, 1L, "fixture-attempt", "GLOBAL")
+    store.beginReset(account, io.github.chhsiching.glmquotanotify.reset.ResetAttempt(
+        request, now, 1, 0.0, io.github.chhsiching.glmquotanotify.reset.ResetPhase.IN_FLIGHT,
+    ))
+}
