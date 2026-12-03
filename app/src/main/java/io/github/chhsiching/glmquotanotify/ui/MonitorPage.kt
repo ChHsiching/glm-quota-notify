@@ -66,7 +66,8 @@ fun MonitorPage(model: AppModel) {
             .padding(horizontal = 16.dp, vertical = 0.dp)
             .padding(bottom = (24 * spacing).dp),
     ) {
-        model.refused?.let { RefusalBanner(it) }
+        if (model.refused != null) RefusalBanner(model.refused!!)
+        else if (model.stale) StaleBanner(model)
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, now = model.clock.now()) }
         PeakRow(now = model.clock.now())
@@ -78,6 +79,7 @@ fun MonitorPage(model: AppModel) {
 private val AppModel.stateWord: String
     get() = when {
         refused != null -> "无法获取额度"
+        stale -> "数据已过期"
         allowances != null -> "余量充足"
         else -> ""
     }
@@ -109,11 +111,13 @@ private fun MonitorHead(model: AppModel) {
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                Format.hms(model.refreshedAt ?: model.clock.now()) + " 更新",
-                style = type.body,
-                color = colors.textSecondary,
-            )
+            model.refreshedAt?.let { fetchedAt ->
+                Text(
+                    Format.hms(fetchedAt) + " 更新",
+                    style = type.body,
+                    color = colors.textSecondary,
+                )
+            }
             Box(Modifier.padding(start = 4.dp)) {
                 RefreshButton(onClick = model::refresh)
             }
@@ -188,6 +192,35 @@ private fun RefreshButton(onClick: () -> Unit) {
     }
 }
 
+/** The stale-data notice and its retry action, as drawn by the prototype. */
+@Composable
+private fun StaleBanner(model: AppModel) {
+    val colors = GqnTheme.colors
+    val type = GqnTheme.type
+    val textScale = LocalDensity.current.fontScale
+    val age = model.refreshedAt?.let { java.time.Duration.between(it, model.clock.now()).seconds.coerceAtLeast(0) }
+    val message = when {
+        model.lastError is io.github.chhsiching.glmquotanotify.api.GlmError.Network -> "网络连接失败"
+        age != null -> {
+            val ageText = if (age >= 3600) "${age / 3600} 小时前" else "${age / 60} 分钟前"
+            "最近一次更新在 $ageText"
+        }
+        else -> null
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+            .background(colors.fill).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(GqnIcons.Info, contentDescription = null, tint = colors.warning, modifier = Modifier.size((16 * textScale).dp))
+        Column(Modifier.weight(1f)) {
+            Text("无法更新额度", style = type.bodyRelaxed.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
+            message?.let { Text(it, style = type.bodyRelaxed, color = colors.textSecondary) }
+        }
+        SmallButton("重试", onClick = model::refresh)
+    }
+}
 /** The banner of a refused key: the sign red, the title, the server's sentence, the way to Settings. */
 @Composable
 private fun RefusalBanner(message: String) {
@@ -272,6 +305,8 @@ private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, 
     val cap = allowance.usage
     val remaining = Format.remaining(allowance)
     val fraction = if (remaining != null && cap != null && cap > 0) (remaining / cap).toFloat().coerceIn(0f, 1f) else 0f
+    val low = remaining != null && cap != null && cap > 0 && fraction <= 0.30f
+    val critical = low && fraction <= 0.15f
     Column(
         Modifier
             .fillMaxWidth()
@@ -307,7 +342,7 @@ private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, 
             Text(
                 Format.percentLeft(allowance),
                 style = type.figure,
-                color = colors.textPrimary,
+                color = if (critical) colors.dangerText else if (low) colors.warningText else colors.textPrimary,
                 modifier = Modifier.alignByBaseline(),
             )
             TileTime(allowance, weekly, now)?.let {
@@ -335,7 +370,7 @@ private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, 
                         .fillMaxWidth(fraction)
                         .fillMaxHeight()
                         .clip(GqnShapes.pill)
-                        .background(if (weekly) colors.series2 else colors.series1),
+                        .background(if (critical) colors.danger else if (low) colors.warning else if (weekly) colors.series2 else colors.series1),
                 )
             }
         }

@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.flowOf
  */
 class FakeStore(initial: List<Account> = emptyList()) : Store {
 
+    private var offsetMillis = 0L
+    override suspend fun serverOffsetMillis(): Long = offsetMillis
+    override suspend fun saveServerOffsetMillis(offset: Long) { offsetMillis = offset }
+
     private val entries = initial.toMutableList()
     private val samples = mutableListOf<Sample>()
 
@@ -25,7 +29,9 @@ class FakeStore(initial: List<Account> = emptyList()) : Store {
 
     override suspend fun add(sample: Sample) {
         samples += sample
+        val cutoff = samples.maxOf { it.fetchedAt }.minusSeconds(90L * 24 * 60 * 60)
+        samples.removeAll { it.fetchedAt.isBefore(cutoff) }
     }
 
-    override fun history(): Flow<List<Sample>> = flowOf(samples.toList())
+    override fun history(): Flow<List<Sample>> = flowOf(samples.sortedBy { it.fetchedAt })
 }

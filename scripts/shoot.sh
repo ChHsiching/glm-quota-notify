@@ -3,7 +3,7 @@
 # port 5580). The owner's emulator (emulator-5554) is another session's: this
 # script never addresses it, and every adb call names -s emulator-5580.
 #
-# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key] ...
+# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key][,height=DP] ...
 #   example:
 #     bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
 #       /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
@@ -38,6 +38,7 @@ run_inner() {
 
     cleanup() {
         echo "shoot: shutting the emulator down"
+        "$ADB" -s "$SERIAL" shell wm size reset >/dev/null 2>&1 || true
         "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
         wait "$emu_pid" 2>/dev/null || true
     }
@@ -74,6 +75,7 @@ run_inner() {
         open=""
         acc=""
         fail=""
+        height=""
         IFS=',' read -r -a parts <<<"$rest"
         for part in "${parts[@]}"; do
             case "$part" in
@@ -82,6 +84,7 @@ run_inner() {
                 open=*) open="${part#open=}" ;;
                 acc=*) acc="${part#acc=}" ;;
                 fail=*) fail="${part#fail=}" ;;
+                height=*) height="${part#height=}" ;;
                 *) scenario="$part" ;;
             esac
         done
@@ -90,6 +93,12 @@ run_inner() {
         [ "$theme" = "dark" ] && night="yes"
         scale="1.0"
         [ "$ts" = "2" ] && scale="2.0"
+        if [ -n "$height" ]; then
+            [[ "$height" =~ ^[0-9]+$ ]] || { echo "invalid height: $height" >&2; exit 1; }
+            "$ADB" -s "$SERIAL" shell wm size "1200x$((height * 3))" >/dev/null
+        else
+            "$ADB" -s "$SERIAL" shell wm size reset >/dev/null
+        fi
         "$ADB" -s "$SERIAL" shell cmd uimode night "$night" >/dev/null
         "$ADB" -s "$SERIAL" shell settings put system font_scale "$scale" >/dev/null
 
