@@ -134,6 +134,20 @@ private fun ResetPlanRow(model: AppModel) {
 
 @Composable
 private fun PaceLine(model: AppModel) {
+    val completion = model.lastAutomaticReset
+    val age = completion?.let { java.time.Duration.between(it.at, model.serverNow) }
+    if (completion != null && age != null && !age.isNegative && age < java.time.Duration.ofMinutes(10)) {
+        val seconds = age.seconds
+        val elapsed = when {
+            seconds < 5 -> "刚才"
+            seconds < 60 -> "$seconds 秒前"
+            else -> "${seconds / 60} 分钟前"
+        }
+        val kind = if (completion.kind == ResetKind.FIVE_HOUR) " 5 小时额度" else "每周额度"
+        Text("${elapsed}已自动重置$kind", style = GqnTheme.type.bodyRelaxed,
+            color = GqnTheme.colors.textSecondary, modifier = Modifier.padding(top = 12.dp))
+        return
+    }
     if (model.stale || model.refused != null || model.stateWord == "正在确认额度" ||
         model.stateWord == "未开始计时" || model.stateWord.startsWith("正在重置") || model.stateWord.endsWith("额度已用完")) return
     val expiring = expiringReset(model)
@@ -722,7 +736,8 @@ private fun PeakRow(model: AppModel) {
         }.heightIn(min = (44 * spacing).dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("自动重置", style = type.body, color = colors.textSecondary, modifier = Modifier.weight(1f))
-            Text("关闭", style = type.body, color = colors.textPrimary)
+            val rule = if (!model.automaticResetEnabled) "关闭" else model.resetPlan?.let { planTitle(model, it) } ?: "不使用重置额度"
+            Text(rule, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right)
             Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size((16 * scale).dp))
         }
     }

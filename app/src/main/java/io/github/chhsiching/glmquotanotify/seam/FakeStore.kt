@@ -7,6 +7,7 @@ import io.github.chhsiching.glmquotanotify.reset.ResetListRead
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.reset.failedTarget
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.PollAlertProgress
@@ -86,6 +87,23 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         if (old?.requestId != requestId) null else old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
             .also { resetListReads[id] = it }
     }
+    private val automaticCompletions = mutableMapOf<String, io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion>()
+    override suspend fun automaticResetCompletion(account: Account) = sampleMutex.withLock { automaticCompletions[accountId(account)] }
+    override suspend fun takeAutomaticResetToast(account: Account) = sampleMutex.withLock {
+        val id = accountId(account)
+        val previous = automaticCompletions[id]?.takeIf { it.toastPending }
+        if (previous != null) automaticCompletions[id] = previous.copy(toastPending = false)
+        previous
+    }
+    override suspend fun completeReset(account: Account, requestId: String,
+        completion: io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion?): Boolean = sampleMutex.withLock {
+        val id = accountId(account)
+        if (resetAttempts[id]?.request?.requestId != requestId) false else {
+            resetAttempts.remove(id)
+            if (completion != null) automaticCompletions[id] = completion
+            true
+        }
+    }
     private val resetAttempts = mutableMapOf<String, ResetAttempt>()
     override suspend fun resetAttempt(account: Account): ResetAttempt? = sampleMutex.withLock { resetAttempts[accountId(account)] }
     override suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = sampleMutex.withLock {
@@ -101,7 +119,8 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
             val previous = resetAttempts[id]
             if (id in removedAccounts || automaticReset[id] != true ||
                 (mode == MonitoringMode.ON_DEMAND && !permit.isOpen()) || !permit.valid() ||
-                (previous != null && previous.phase != ResetPhase.FAILED)) false
+                (previous != null && (previous.phase != ResetPhase.FAILED ||
+                    previous.failedTarget(attempt.request.resetType, attempt.request.recordId, attempt.request.grantType)))) false
             else { resetAttempts[id] = attempt; true }
         }
     }
@@ -150,6 +169,8 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         val replacement = Account(name, key)
         if (account.key != key) {
             removedAccounts.add(accountId(account))
+            automaticReset.remove(accountId(account))
+            automaticCompletions.remove(accountId(account))
             pollAlerts.remove(accountId(replacement))
         }
         removedAccounts.remove(accountId(replacement))
@@ -172,6 +193,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         pollAlerts.remove(id)
         usage.remove(id)
         automaticReset.remove(id)
+        automaticCompletions.remove(id)
         resetListReads.remove(id)
         if (resetAttempts[id]?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) resetAttempts.remove(id)
         Unit

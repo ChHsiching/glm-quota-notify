@@ -365,6 +365,8 @@ class AppModel(
         private set
     var resetToast by mutableStateOf<String?>(null)
         private set
+    var lastAutomaticReset by mutableStateOf<io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion?>(null)
+        private set
     var automaticResetEnabled by mutableStateOf(false)
         private set
 
@@ -374,27 +376,59 @@ class AppModel(
         graph.automatic.setEnabled(current, enabled)
     }
 
+    fun adoptAutomaticReset() {
+        val plan = resetPlan?.takeIf { it.action == io.github.chhsiching.glmquotanotify.plan.PlanAction.USE_LATER } ?: return
+        val at = plan.at?.let { Instant.ofEpochMilli(it.toLong()) } ?: return
+        val moment = Format.whenText(at, serverNow)
+        val suffix = when (plan.trigger) {
+            io.github.chhsiching.glmquotanotify.plan.PlanTrigger.AT_EXHAUSTION,
+            io.github.chhsiching.glmquotanotify.plan.PlanTrigger.AFTER_REFRESH_THEN_EXHAUSTION -> "用完后自动重置"
+            io.github.chhsiching.glmquotanotify.plan.PlanTrigger.BEFORE_EXPIRY -> "过期前自动重置"
+            else -> "自动重置"
+        }
+        pendingResetCompletion = null
+        resetToast = "$moment $suffix"
+        chooseAutomaticReset(true)
+    }
+
     private fun watchResets(current: Account) {
         resetObservationJob?.cancel()
         resetObservation = graph.resets.observation(current).value
         automaticResetEnabled = false
+        lastAutomaticReset = null
         resetObservationJob = scope.launch {
             val enabled = graph.automatic.load(current)
-            if (account == current) automaticResetEnabled = enabled
+            if (account == current) {
+                automaticResetEnabled = enabled
+                lastAutomaticReset = graph.store.automaticResetCompletion(current)
+                val pending = graph.store.takeAutomaticResetToast(current)
+                if (pending != null && account == current) resetToast = automaticToast(current, pending.kind)
+            }
             graph.resets.observation(current).collect { observed ->
                 if (account != current) return@collect
                 resetObservation = observed
                 updateResetPlan()
                 val sample = observed.completedSample
                 val completion = observed.completionId
-                if (sample != null && completion != null && completion != seenResetCompletion) {
+                if (completion != null && completion != seenResetCompletion) {
                     seenResetCompletion = completion
-                    acceptSample(sample)
+                    if (sample != null) acceptSample(sample)
                     pendingResetCompletion = current to completion
-                    resetToast = observed.completedMessage
+                    if (observed.completedOrigin == io.github.chhsiching.glmquotanotify.reset.ResetOrigin.AUTOMATIC) {
+                        lastAutomaticReset = graph.store.automaticResetCompletion(current)
+                        val pending = graph.store.takeAutomaticResetToast(current)
+                        if (pending != null) resetToast = automaticToast(current, pending.kind)
+                        else if (resetToast == null) graph.resets.acknowledgeCompletion(current, completion)
+                    } else resetToast = observed.completedMessage
                 }
             }
         }
+    }
+
+    private fun automaticToast(account: Account, kind: ResetKind): String {
+        val name = accounts.firstOrNull { it.key == account.key }?.name ?: account.name
+        val prefix = if (accounts.size > 1) "${name}的 " else ""
+        return prefix + if (kind == ResetKind.FIVE_HOUR) "5 小时额度已自动重置" else "每周额度已自动重置"
     }
 
     fun consumeResetToast() {
@@ -775,6 +809,7 @@ class AppModel(
         modeChangesJob = scope.launch {
             graph.service.modeChanges().collect { mode ->
                 monitoringMode = mode
+                graph.automatic.setMode(mode)
                 updateBackgroundStatus()
                 if (mode == MonitoringMode.ON_DEMAND && settingsSection == SettingsSection.ALERTS) {
                     settingsSection = SettingsSection.RESETS

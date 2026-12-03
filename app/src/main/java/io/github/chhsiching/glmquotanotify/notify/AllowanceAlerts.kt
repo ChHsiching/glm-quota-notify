@@ -10,6 +10,9 @@ import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
 import io.github.chhsiching.glmquotanotify.forecast.remainingAt
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.reset.ResetOrigin
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
@@ -141,6 +144,10 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         val tiers = previous?.sent?.toMutableSet() ?: mutableSetOf()
         val wasExhausted = previous?.share?.let { it <= 0 } == true
         val manualRecovery = MANUAL_RECOVERY in tiers
+        val pendingAutomatic = store.resetAttempt(account)?.let {
+            it.origin == ResetOrigin.AUTOMATIC && it.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED) &&
+                (if (label == "5 小时额度") it.request.resetType == ResetKind.FIVE_HOUR.name else it.request.resetType == ResetKind.WEEK.name)
+        } == true
         val newPeriod = previous != null && previous.resetTime != reset &&
             ((previous.resetTime != null && previous.resetTime <= now) || share > previous.share)
         if (newPeriod) tiers.clear()
@@ -164,7 +171,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         }
         if (wasExhausted) {
             tiers.clear()
-            if (!manualRecovery) tiers.add(RECOVERY_PENDING)
+            if (!manualRecovery && !pendingAutomatic) tiers.add(RECOVERY_PENDING)
         }
         if (RECOVERY_PENDING in tiers && notifier.canPost("alerts")) {
             notifier.post(notification("alerts", "${prefix}${label}已重置", "新额度已可用"))

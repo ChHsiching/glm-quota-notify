@@ -40,6 +40,7 @@ import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.reset.AvailableReset
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.plan.PlanReason
+import io.github.chhsiching.glmquotanotify.plan.PlanAction
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnShapes
@@ -84,17 +85,32 @@ internal fun expiringReset(model: AppModel): AvailableReset? = model.resetsInHan
 @Composable
 internal fun ResetActions(model: AppModel, preferred: ResetKind?) {
     val kinds = model.resetsInHand.map { it.kind }.distinct().filter { model.resetGain(it) > 0 }
-    if (kinds.isEmpty() || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh ||
+    val adopt = !model.automaticResetEnabled && model.resetPlan?.action == PlanAction.USE_LATER && model.resetPlan?.at != null
+    if ((kinds.isEmpty() && !adopt) || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh ||
         model.resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN) return
     val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
     if (LocalDensity.current.fontScale >= 1.4f) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             kinds.forEach { ResetAction(model, it, preferred == it, Modifier.fillMaxWidth()) }
+            if (adopt) AdoptResetAction(model, Modifier.fillMaxWidth())
         }
     } else {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             kinds.forEach { ResetAction(model, it, preferred == it, Modifier.weight(1f)) }
+            if (adopt) AdoptResetAction(model, Modifier.weight(1f))
         }
+    }
+}
+
+@Composable
+private fun AdoptResetAction(model: AppModel, modifier: Modifier) {
+    val colors = GqnTheme.colors
+    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
+    Box(modifier.heightIn(min = (44 * spacing).dp).clip(RoundedCornerShape(8.dp))
+        .border(1.dp, colors.line, RoundedCornerShape(8.dp))
+        .clickable(role = Role.Button, onClick = model::adoptAutomaticReset).padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center) {
+        Text("开启自动重置", style = GqnTheme.type.bodyRelaxed, color = colors.textPrimary, textAlign = TextAlign.Center)
     }
 }
 

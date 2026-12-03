@@ -3,27 +3,45 @@ package io.github.chhsiching.glmquotanotify
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.plan.PlanAction
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
+import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.App
 import io.github.chhsiching.glmquotanotify.ui.AppModel
 import io.github.chhsiching.glmquotanotify.ui.SettingsSection
+import io.github.chhsiching.glmquotanotify.store.Account
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(AndroidJUnit4::class)
 class AutomaticResetUiTest {
     @get:Rule val compose = createComposeRule()
+    private val worker = SupervisorJob()
+    private val automaticScope = CoroutineScope(worker + Dispatchers.Default)
+
+    @After fun stopExecutor() = runBlocking { worker.cancelAndJoin() }
 
     @Test
     fun `automatic reset is off on first use`() {
-        val graph = GqnGraph.fake(ScenarioReader.readResource("plan-resetq"))
+        val scenario = ScenarioReader.readResource("plan-resetq")
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, "automatic-off-fake")), automaticScope = automaticScope)
         var model: AppModel? = null
         compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
         compose.waitUntil(5000) { model?.resetPlanScene != null }
@@ -35,14 +53,54 @@ class AutomaticResetUiTest {
     }
     @Test
     fun `enabling an immediate plan sends its Reset once`() {
-        val graph = GqnGraph.fake(ScenarioReader.readResource("plan-weekout"))
-        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val scenario = ScenarioReader.readResource("plan-weekout")
+        val key = "automatic-now-fake"
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, key)), automaticScope = automaticScope)
+        val api = graph.apiFor(key) as FakeGlmApi
         var model: AppModel? = null
         compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
         compose.waitUntil(5000) { model?.resetPlan?.action == PlanAction.USE_NOW }
         compose.runOnIdle { model!!.chooseAutomaticReset(true) }
         compose.waitUntil(5000) { api.requests.any { it.call == GlmCall.RESET_USE } }
         assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+    }
+
+    @Test
+    fun `automatic completion shows its line and a single shade alert`() {
+        val scenario = ScenarioReader.readResource("plan-weekout")
+        val key = "automatic-completion-fake"
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, key)), automaticScope = automaticScope)
+        val api = graph.apiFor(key) as FakeGlmApi
+        val notifier = graph.notifier as RecordingNotifier
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitUntil(5000) { model?.resetPlan?.action == PlanAction.USE_NOW }
+        api.script(GlmCall.RESETS, scenario.account.payloads.getValue(GlmCall.RESETS).toString())
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
+        val refreshed = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"currentValue\":60000", "\"currentValue\":0")
+            .replace("\"remaining\":0", "\"remaining\":60000")
+        api.script(GlmCall.ALLOWANCES, refreshed)
+        compose.runOnIdle { model!!.chooseAutomaticReset(true) }
+        compose.waitUntil(8000) { notifier.recorded.any { it.title == "每周额度已自动重置" } }
+        val automatic = notifier.recorded.single { it.title == "每周额度已自动重置" }
+        assertThat(automatic.channel).isEqualTo("notices")
+        assertThat(automatic.text).isEqualTo("消耗 1 次重置额度")
+        compose.onNodeWithText("刚才已自动重置每周额度").assertExists()
+        assertThat(notifier.recorded.none { it.title == "每周额度已重置" }).isTrue()
+    }
+
+    @Test
+    fun `adopting a later plan names its scheduled moment`() {
+        val scenario = ScenarioReader.readResource("plan-resetq")
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, "automatic-adopt-fake")), automaticScope = automaticScope)
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitUntil(5000) { model?.resetPlan?.action == PlanAction.USE_LATER }
+        compose.onNodeWithText("开启自动重置").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(5000) { model?.automaticResetEnabled == true }
+        compose.waitForIdle()
+        assertThat(ShadowToast.getTextOfLatestToast()).isEqualTo("21:28 用完后自动重置")
     }
 
 }

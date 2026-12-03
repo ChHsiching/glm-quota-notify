@@ -109,17 +109,19 @@ class DefaultPoller(
             is GlmResult.Err -> result.meta?.serverDate
         }
         if (serverDate != null) updateServerTime(serverDate, resultReceivedAt)
-        val resetJob = resets.onPoll(account, (result as? GlmResult.Ok)?.value)
+        val observedAt = clock.now()
+        val resetJob = resets.onPoll(account, (result as? GlmResult.Ok)?.value, observedAt)
+        val revision = resets.observationRevision(account)
         val resetReading = resets.observation(account).value
         val sample = Sample(
-            fetchedAt = clock.now(),
+            fetchedAt = observedAt,
             allowances = (result as? GlmResult.Ok)?.value,
             resets = resetReading.list.takeIf { resetReading.trusted },
             accountId = accountId(account),
             error = (result as? GlmResult.Err)?.error,
         )
         store.add(account, sample)
-        automatic?.afterPoll(account, sample, resetJob)
+        automatic?.afterPoll(account, sample, resetJob, revision)
         updates.tryEmit(sample)
         sample
     }

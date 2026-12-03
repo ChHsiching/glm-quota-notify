@@ -60,6 +60,11 @@ interface Store {
     suspend fun beginAutomaticReset(account: Account, attempt: ResetAttempt,
         permit: io.github.chhsiching.glmquotanotify.reset.AutomaticResetPermit): Boolean = false
     suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = false
+    /** Completion and its pending feedback are recorded with the attempt's removal. */
+    suspend fun completeReset(account: Account, requestId: String,
+        completion: io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion?): Boolean = updateReset(account, requestId, null)
+    suspend fun automaticResetCompletion(account: Account): io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion? = null
+    suspend fun takeAutomaticResetToast(account: Account): io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion? = null
     /** Automatic Reset is an explicit, account-scoped authorization. */
     suspend fun automaticResetEnabled(account: Account): Boolean = false
     suspend fun saveAutomaticResetEnabled(account: Account, enabled: Boolean) {}

@@ -116,6 +116,7 @@ class GqnGraph(
             scenariosByKey: Map<String, Scenario> = emptyMap(),
             residentScope: CoroutineScope? = null,
             isRestricted: () -> Boolean = { false },
+            automaticScope: CoroutineScope? = null,
         ): GqnGraph {
             val apis = java.util.concurrent.ConcurrentHashMap<String, FakeGlmApi>()
             val clock = FixedClock(scenario.now)
@@ -126,7 +127,8 @@ class GqnGraph(
             val notifier = RecordingNotifier()
             val resets = ResetManager(clock, store, apiFor, notifier)
             val planner = ResetPlanner()
-            val automatic = io.github.chhsiching.glmquotanotify.reset.AutomaticReset(clock, store, resets, planner)
+            val automatic = automaticScope?.let { io.github.chhsiching.glmquotanotify.reset.AutomaticReset(clock, store, resets, planner, it) }
+                ?: io.github.chhsiching.glmquotanotify.reset.AutomaticReset(clock, store, resets, planner)
             val poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor, automatic), AllowanceAlerts(store, notifier))
             return GqnGraph(
                 clock = clock,

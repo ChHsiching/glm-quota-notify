@@ -33,41 +33,59 @@ import kotlinx.coroutines.sync.withLock
 object AutomaticResetGuard { val lock = Any() }
 
 class AutomaticResetPermit(
+    val fetchedAt: Instant,
     val isOpen: () -> Boolean,
     val valid: () -> Boolean,
 )
 
 /** Executes only the current account's published plan, through the Reset use gate. */
-class AutomaticReset(private val clock: Clock, private val store: Store, private val resets: ResetManager, private val planner: Plan) {
+class AutomaticReset(private val clock: Clock, private val store: Store, private val resets: ResetManager, private val planner: Plan,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
     private data class Shown(
         val plan: ResetPlan, val scene: PlanScene, val allowances: Allowances,
-        val fetchedAt: Instant, val record: AvailableReset,
+        val fetchedAt: Instant, val record: AvailableReset, val revision: Long,
     )
     private class Entry {
         val writes = Mutex()
         var enabled = false
         var version = 0L
+        var settingWritePending = false
         var shown: Shown? = null
+        var planVersion = 0L
+        var latestSample: Sample? = null
+        var latestRevision = 0L
+        var operation: Job? = null
         var lastFetchedAt: Instant? = null
         val keys = mutableMapOf<ResetKind, PlanKey>()
     }
     private val entries = ConcurrentHashMap<String, Entry>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var open = false
     private var mode = MonitoringMode.RESIDENT
     private var focusedId: String? = null
     private var focusedOnPlan = false
     private fun entry(account: Account) = entries.computeIfAbsent(accountId(account)) { Entry() }
 
-    fun setOpen(value: Boolean) = synchronized(AutomaticResetGuard.lock) { open = value }
-    fun setMode(value: MonitoringMode) = synchronized(AutomaticResetGuard.lock) { mode = value }
+    fun setOpen(value: Boolean) {
+        val cancel = synchronized(AutomaticResetGuard.lock) {
+            open = value
+            if (!value && mode == MonitoringMode.ON_DEMAND) entries.values.mapNotNull { it.operation } else emptyList()
+        }
+        cancel.forEach { it.cancel() }
+    }
+    fun setMode(value: MonitoringMode) {
+        val cancel = synchronized(AutomaticResetGuard.lock) {
+            mode = value
+            if (value == MonitoringMode.ON_DEMAND && !open) entries.values.mapNotNull { it.operation } else emptyList()
+        }
+        cancel.forEach { it.cancel() }
+    }
 
     suspend fun load(account: Account): Boolean {
         val e = entry(account)
         val version = synchronized(AutomaticResetGuard.lock) { e.version }
         val saved = store.automaticResetEnabled(account)
         return synchronized(AutomaticResetGuard.lock) {
-            if (e.version == version) e.enabled = saved
+            if (e.version == version && !e.settingWritePending) e.enabled = saved
             e.enabled
         }
     }
@@ -75,15 +93,22 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
     /** Turning off invalidates a pending preflight before the disk write suspends. */
     fun setEnabled(account: Account, enabled: Boolean) {
         val e = entry(account)
-        val version = synchronized(AutomaticResetGuard.lock) {
+        val (version, prior) = synchronized(AutomaticResetGuard.lock) {
             e.enabled = false
-            ++e.version
+            e.settingWritePending = true
+            ++e.version to e.operation
         }
+        prior?.cancel()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             e.writes.withLock {
                 if (synchronized(AutomaticResetGuard.lock) { e.version != version }) return@withLock
                 store.saveAutomaticResetEnabled(account, enabled)
-                synchronized(AutomaticResetGuard.lock) { if (e.version == version) e.enabled = enabled }
+                synchronized(AutomaticResetGuard.lock) {
+                    if (e.version == version) {
+                        e.enabled = enabled
+                        e.settingWritePending = false
+                    }
+                }
             }
             if (enabled) execute(account)
         }
@@ -95,37 +120,62 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
     }
 
     fun evaluate(account: Account, allowances: Allowances?, forecast: Forecast?, observation: ResetObservation,
-        now: Instant, fetchedAt: Instant?, stale: Boolean, present: Boolean): PlanView = synchronized(AutomaticResetGuard.lock) {
-        val e = entry(account)
-        val result = assemblePlan(planner, now, allowances, forecast, observation, stale, present, e.keys)
-        if (fetchedAt == null || e.lastFetchedAt == null || !fetchedAt.isBefore(e.lastFetchedAt)) {
-            val plan = result.plan
-            val scene = result.scene
-            val record = observation.list?.available(now)?.firstOrNull { it.kind == plan.kind }
-            e.shown = if (plan.key != null && scene != null && allowances != null && fetchedAt != null &&
-                record != null && plan.winner?.firstSpend?.recordId == record.record.recordId.toString())
-                Shown(plan, scene, allowances, fetchedAt, record) else null
-            if (fetchedAt != null) e.lastFetchedAt = fetchedAt
+        now: Instant, fetchedAt: Instant?, stale: Boolean, present: Boolean, expectedRevision: Long? = null): PlanView =
+        synchronized(AutomaticResetGuard.lock) {
+            val e = entry(account)
+            val revision = resets.observationRevision(account)
+            val latest = e.latestSample
+            val matchesLatest = latest == null || (e.latestRevision == revision && latest.fetchedAt == fetchedAt && latest.allowances == allowances)
+            val eligible = matchesLatest && (expectedRevision == null || expectedRevision == revision)
+            val result = assemblePlan(planner, now, allowances, forecast, observation, stale, present,
+                if (eligible) e.keys else e.keys.toMutableMap())
+            if (eligible && (fetchedAt == null || e.lastFetchedAt == null || !fetchedAt.isBefore(e.lastFetchedAt))) {
+                val plan = result.plan
+                val scene = result.scene
+                val record = observation.list?.available(now)?.firstOrNull { it.kind == plan.kind }
+                val shown = if (plan.key != null && scene != null && allowances != null && fetchedAt != null &&
+                    record != null && plan.winner?.firstSpend?.recordId == record.record.recordId.toString())
+                    Shown(plan, scene, allowances, fetchedAt, record, revision) else null
+                if (e.shown?.plan?.key != shown?.plan?.key || e.shown?.record != shown?.record) e.planVersion++
+                e.shown = shown
+                if (fetchedAt != null) e.lastFetchedAt = fetchedAt
+            }
+            result
         }
-        result
-    }
 
-    /** Called after the existing poll and its Reset observation, without starting a poll. */
-    fun afterPoll(account: Account, sample: Sample, observationJob: Job) {
+    /** Reuse the newest poll when an older Reset-list read finishes late. */
+    fun afterPoll(account: Account, sample: Sample, observationJob: Job, revision: Long) {
+        val e = entry(account)
+        synchronized(AutomaticResetGuard.lock) {
+            if (revision >= e.latestRevision) {
+                e.latestRevision = revision
+                e.latestSample = sample
+                e.shown = null
+                e.planVersion++
+            }
+        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             observationJob.join()
-            if (sample.allowances == null || store.wasRemoved(account)) return@launch
-            if (store.latestSuccessful(account) != sample) return@launch
+            val latest = synchronized(AutomaticResetGuard.lock) {
+                e.latestSample?.let { it to e.latestRevision }
+            } ?: return@launch
+            val current = latest.first
+            val currentRevision = latest.second
+            if (resets.observationRevision(account) != currentRevision || store.wasRemoved(account)) return@launch
+            if (current.allowances == null) return@launch
             load(account)
             val now = clock.now()
             val history = store.history(account, now.minusSeconds(7 * 24 * 3600 + 1800)).first()
-            if (store.latestSuccessful(account) != sample) return@launch
+            val stillCurrent = synchronized(AutomaticResetGuard.lock) {
+                e.latestRevision == currentRevision && resets.observationRevision(account) == currentRevision
+            }
+            if (!stillCurrent) return@launch
             val present = synchronized(AutomaticResetGuard.lock) {
                 open && focusedId == accountId(account) && focusedOnPlan
             }
-            val stale = now.isBefore(sample.fetchedAt) || !now.isBefore(sample.fetchedAt.plusSeconds(120))
-            evaluate(account, sample.allowances, estimateForecast(history, now), resets.observation(account).value,
-                now, sample.fetchedAt, stale, present)
+            val stale = now.isBefore(current.fetchedAt) || !now.isBefore(current.fetchedAt.plusSeconds(120))
+            evaluate(account, current.allowances, estimateForecast(history, now), resets.observation(account).value,
+                now, current.fetchedAt, stale, present, expectedRevision = currentRevision)
             execute(account)
         }
     }
@@ -162,20 +212,35 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
 
     fun execute(account: Account) {
         val e = entry(account)
-        val expected = synchronized(AutomaticResetGuard.lock) {
+        val captured = synchronized(AutomaticResetGuard.lock) {
             e.shown?.takeIf { e.enabled && (mode == MonitoringMode.RESIDENT || open) && due(it) }
+                ?.let { Triple(it, e.version, e.planVersion) }
         } ?: return
+        val expected = captured.first
         val permit = AutomaticResetPermit(
+            fetchedAt = expected.fetchedAt,
             isOpen = { open },
             valid = {
                 val current = e.shown
-                e.enabled && (mode == MonitoringMode.RESIDENT || open) && current != null &&
+                e.enabled && e.version == captured.second && e.planVersion == captured.third &&
+                    resets.observationRevision(account) == expected.revision &&
+                    (mode == MonitoringMode.RESIDENT || open) && current != null &&
                     current.plan.key == expected.plan.key && current.record == expected.record &&
                     current.allowances == expected.allowances && current.fetchedAt == expected.fetchedAt && due(current)
             },
         )
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             resets.use(account, expected.record.kind, expected.allowances, expected = expected.record, automatic = permit)
         }
+        val installed = synchronized(AutomaticResetGuard.lock) {
+            if (e.operation?.isCompleted == false || !permit.valid()) false else {
+                e.operation = job
+                true
+            }
+        }
+        job.invokeOnCompletion {
+            synchronized(AutomaticResetGuard.lock) { if (e.operation === job) e.operation = null }
+        }
+        if (installed) job.start() else job.cancel()
     }
 }
