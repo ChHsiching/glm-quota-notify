@@ -4,7 +4,10 @@ import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.GlmApi
 import io.github.chhsiching.glmquotanotify.api.GlmResult
+import io.github.chhsiching.glmquotanotify.api.ResetList
+import io.github.chhsiching.glmquotanotify.reset.available
 import io.github.chhsiching.glmquotanotify.clock.Clock
+import io.github.chhsiching.glmquotanotify.reset.ResetManager
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
 import io.github.chhsiching.glmquotanotify.store.accountId
@@ -13,18 +16,21 @@ import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** The cadence is a pure decision over the last reading and server time. */
-fun pollCadence(allowances: Allowances?, now: Instant, restricted: Boolean): Duration {
+fun pollCadence(allowances: Allowances?, now: Instant, restricted: Boolean, resets: ResetList? = null): Duration {
     if (restricted) return Duration.ofMinutes(15)
     val rows = listOfNotNull(allowances?.fiveHour, allowances?.weekly)
     val low = rows.any { it.isAtStake() }
     val soon = rows.mapNotNull { it.resetTime }
         .any { !it.isBefore(now) && !it.isAfter(now.plusSeconds(600)) }
-    return if (low || soon) Duration.ofSeconds(10) else Duration.ofSeconds(60)
+    val resetSoon = resets?.available(now)?.any { !it.expiresAt.isAfter(now.plusSeconds(600)) } == true
+    return if (low || soon || resetSoon) Duration.ofSeconds(10) else Duration.ofSeconds(60)
 }
 
 private fun Allowance.isAtStake(): Boolean {
@@ -36,8 +42,14 @@ private fun Allowance.isAtStake(): Boolean {
 class DefaultPoller(
     private val clock: Clock,
     private val store: Store,
+    private val resets: ResetManager,
     private val apiFor: (String) -> GlmApi,
 ) : Poller {
+    constructor(clock: Clock, store: Store, apiFor: (String) -> GlmApi) :
+        this(clock, store, ResetManager(clock, store, apiFor, object : io.github.chhsiching.glmquotanotify.notify.Notifier {
+            override suspend fun post(notification: io.github.chhsiching.glmquotanotify.notify.GqnNotification) = Unit
+        }), apiFor)
+
     private val lock = Mutex()
     private val offsets = ArrayDeque<Long>()
     private val updates = MutableSharedFlow<Sample>(extraBufferCapacity = 16)
@@ -46,14 +58,27 @@ class DefaultPoller(
     override suspend fun restoreClock() = clock.adjustOffset(Duration.ofMillis(store.serverOffsetMillis()))
     override fun interval(allowances: Allowances?, restricted: Boolean): Duration =
         pollCadence(allowances, clock.now(), restricted)
+    override fun interval(allowances: Allowances?, restricted: Boolean, resets: ResetList?): Duration =
+        pollCadence(allowances, clock.now(), restricted, resets)
 
     override fun monitor(account: Account, initial: Sample?, restricted: () -> Boolean): Flow<Sample> = flow {
         var last = initial
+        val observed = resets.observation(account)
+        fun cadence(): Duration {
+            val reading = observed.value
+            return pollCadence(last?.allowances, clock.now(), restricted(), reading.list.takeIf { reading.trusted })
+        }
+        var due = clock.now().plus(cadence())
         while (true) {
-            delay(interval(last?.allowances, restricted()).toMillis())
+            val state = observed.value
+            due = minOf(due, clock.now().plus(cadence()))
+            val wait = Duration.between(clock.now(), due).toMillis()
+            val changed = if (wait > 0) withTimeoutOrNull(wait) { observed.first { it != state } } else null
+            if (changed != null) continue
             val sample = poll(account)
             if (sample.allowances != null) last = sample
             emit(sample)
+            due = clock.now().plus(cadence())
         }
     }
 
@@ -66,10 +91,12 @@ class DefaultPoller(
             is GlmResult.Err -> result.meta?.serverDate
         }
         if (serverDate != null) updateServerTime(serverDate, resultReceivedAt)
+        resets.onPoll(account, (result as? GlmResult.Ok)?.value)
+        val resetReading = resets.observation(account).value
         val sample = Sample(
             fetchedAt = clock.now(),
             allowances = (result as? GlmResult.Ok)?.value,
-            resets = null,
+            resets = resetReading.list.takeIf { resetReading.trusted },
             accountId = accountId(account),
             error = (result as? GlmResult.Err)?.error,
         )

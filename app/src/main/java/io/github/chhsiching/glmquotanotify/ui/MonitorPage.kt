@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.PlanTier
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.forecast.RateSource
 import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
 import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
@@ -75,9 +77,19 @@ fun MonitorPage(model: AppModel) {
     ) {
         if (model.refused != null) RefusalBanner(model.refused!!)
         else if (model.stale) StaleBanner(model)
+        else ResetFailureBanner(model)
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, model) }
         PaceLine(model)
+        val preferred = expiringReset(model)?.kind ?: when {
+            model.stateWord == "每周额度已用完" -> ResetKind.WEEK
+            model.stateWord == "5 小时额度已用完" -> ResetKind.FIVE_HOUR
+            model.stateWord == "每周余量紧张" && lowLevel(model.allowances?.weekly) == 1 -> ResetKind.WEEK
+            model.stateWord == "5 小时余量紧张" && lowLevel(model.allowances?.fiveHour) == 1 -> ResetKind.FIVE_HOUR
+            model.stateWord == "重置前将用完" -> if (model.weekIsCause()) ResetKind.WEEK else ResetKind.FIVE_HOUR
+            else -> null
+        }
+        ResetActions(model, preferred)
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
         PeakRow(now = model.serverNow)
     }
@@ -87,6 +99,16 @@ fun MonitorPage(model: AppModel) {
 private fun PaceLine(model: AppModel) {
     if (model.stale || model.refused != null || model.stateWord == "正在确认额度" ||
         model.stateWord == "未开始计时" || model.stateWord.endsWith("额度已用完")) return
+    val expiring = expiringReset(model)
+    if (model.stateWord == "余量充足" && expiring != null) {
+        Text(
+            "重置额度 ${resetCountdown(java.time.Duration.between(model.serverNow, expiring.expiresAt))}后过期，可恢复 ${Format.num(model.resetGain(expiring.kind))} 积分",
+            style = GqnTheme.type.bodyRelaxed,
+            color = GqnTheme.colors.warningText,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        return
+    }
     val forecast = model.forecast ?: return
     if (forecast.recentActivity == RecentActivity.NO_REQUESTS) {
         Text(
@@ -128,6 +150,9 @@ private val AppModel.stateWord: String
     get() = when {
         refused != null -> "无法获取额度"
         stale -> "数据已过期"
+        resetObservation.attempt?.phase == ResetPhase.IN_FLIGHT -> "正在确认额度"
+        resetObservation.attempt?.phase == ResetPhase.ACCEPTED ->
+            if (resetObservation.attempt?.request?.resetType == ResetKind.FIVE_HOUR.name) "正在重置 5 小时额度…" else "正在重置每周额度…"
         listOfNotNull(allowances?.fiveHour, allowances?.weekly).any { waitingForRefresh(it, serverNow, refreshedAt) } -> "正在确认额度"
         allowances?.weekly?.let { Format.remaining(it)?.let { left -> left <= 0 } } == true -> "每周额度已用完"
         allowances?.fiveHour?.let { Format.remaining(it)?.let { left -> left <= 0 } } == true -> "5 小时额度已用完"
@@ -185,6 +210,7 @@ private fun lowLevel(allowance: Allowance?): Int = when {
     else -> 3
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MonitorHead(model: AppModel) {
     val colors = GqnTheme.colors
@@ -198,10 +224,11 @@ private fun MonitorHead(model: AppModel) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
+            FlowRow(
                 Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 val level = if (model.stateWord == "每周余量紧张") {
                     model.allowances?.weekly?.let(::lowFraction)
@@ -215,6 +242,7 @@ private fun MonitorHead(model: AppModel) {
                 }
                 Text(model.stateWord, style = type.heading, color = stateColor)
                 model.allowances?.tier?.let { PlanPill(it) }
+                ResetGiftPill(model)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)

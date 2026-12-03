@@ -9,11 +9,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import okhttp3.Authenticator
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import okhttp3.Response
 
 /**
@@ -31,6 +34,14 @@ class OkHttpGlmApi(
 ) : GlmApi {
 
     private val base = host.toHttpUrl()
+    // A Reset spends an irreplaceable resource: no transport follow-up may resend it.
+    private val resetClient = client.newBuilder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .authenticator(Authenticator.NONE)
+        .proxyAuthenticator(Authenticator.NONE)
+        .build()
 
     companion object {
         private const val TIMEOUT_SECONDS = 15L
@@ -124,10 +135,18 @@ class OkHttpGlmApi(
             .header("Accept-Language", "zh-CN")
             .header("Content-Type", "application/json")
             .apply {
-                if (body != null) post(body.toRequestBody("application/json".toMediaType()))
+                if (body != null) {
+                    val delegate = body.toRequestBody("application/json".toMediaType())
+                    post(object : RequestBody() {
+                        override fun contentType() = delegate.contentType()
+                        override fun contentLength() = delegate.contentLength()
+                        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+                        override fun isOneShot() = true
+                    })
+                }
             }
             .build()
-        val requestCall = client.newCall(request)
+        val requestCall = (if (body == null) client else resetClient).newCall(request)
         coroutineScope {
             val pending = async {
                 val response: Response = try {
@@ -153,6 +172,11 @@ class OkHttpGlmApi(
                             if (r.isSuccessful) GlmError.Malformed(e.message ?: "bad payload") else GlmError.Network(text.take(200)),
                             meta,
                         )
+                    }
+                    if (body != null && r.code != 200) {
+                        val error = GlmJson.envelopeError(envelope)
+                        val refused = error is GlmError.KeyRefused || (error is GlmError.Malformed && error.definiteRefusal)
+                        return@use GlmResult.Err(if (refused) error else GlmError.Network("HTTP ${r.code}"), meta)
                     }
                     val data = GlmJson.envelopeData(envelope, strictSuccess, requireData)
                         ?: return@use GlmResult.Err(GlmJson.envelopeError(envelope), meta)

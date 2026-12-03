@@ -115,6 +115,18 @@ class SeamActivity : ComponentActivity() {
                             Log.e("GqnPreview", "no matching notification: $notification")
                         }
                     }
+                    if (open == "resets" || open == "alert") {
+                        runnerScope.launch {
+                            repeat(100) {
+                                if (model.hasAccount && model.resetObservation.trusted) {
+                                    model.openResetList()
+                                    if (open == "alert") model.resetsInHand.firstOrNull()?.let { model.openResetConfirmation(it.kind) }
+                                    return@launch
+                                }
+                                delay(50)
+                            }
+                        }
+                    }
                     if (open == "stats") {
                         model.configureStatistics(measure == "tokens", grouping == "type")
                         model.configureRecordStatistics(tab == "record", waste == "w12")

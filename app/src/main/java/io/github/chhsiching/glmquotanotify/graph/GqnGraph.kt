@@ -13,6 +13,7 @@ import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
 import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
 import io.github.chhsiching.glmquotanotify.poller.AlertingPoller
 import io.github.chhsiching.glmquotanotify.plan.Plan
+import io.github.chhsiching.glmquotanotify.reset.ResetManager
 import io.github.chhsiching.glmquotanotify.poller.DefaultPoller
 import io.github.chhsiching.glmquotanotify.poller.Poller
 import io.github.chhsiching.glmquotanotify.poller.Sample
@@ -40,6 +41,7 @@ class GqnGraph(
     val service: MonitorService,
     val apiFor: (String) -> GlmApi,
     val isBackgroundRestricted: () -> Boolean = { false },
+    val resets: ResetManager = ResetManager(clock, store, apiFor, notifier),
 ) {
     companion object {
         fun real(context: Context): GqnGraph {
@@ -48,14 +50,16 @@ class GqnGraph(
             val notifier = AndroidNotifier(context.applicationContext)
             val apis = java.util.concurrent.ConcurrentHashMap<String, GlmApi>()
             val apiFor: (String) -> GlmApi = { key -> apis.computeIfAbsent(key) { OkHttpGlmApi(key = it) } }
+            val resets = ResetManager(clock, store, apiFor, notifier)
             return GqnGraph(
                 clock = clock,
                 notifier = notifier,
                 store = store,
-                poller = AlertingPoller(DefaultPoller(clock, store, apiFor), AllowanceAlerts(store, notifier)),
+                poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier)),
                 plan = UnbuiltBoundary(),
                 service = UnbuiltBoundary(),
                 apiFor = apiFor,
+                resets = resets,
                 isBackgroundRestricted = {
                     (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted
                 },
@@ -102,14 +106,16 @@ class GqnGraph(
                 apis.getOrPut(key) { FakeGlmApi(scenario, key = key, serverNow = clock::phoneNow) }
             }
             val notifier = RecordingNotifier()
+            val resets = ResetManager(clock, store, apiFor, notifier)
             return GqnGraph(
                 clock = clock,
                 notifier = notifier,
                 store = store,
-                poller = AlertingPoller(DefaultPoller(clock, store, apiFor), AllowanceAlerts(store, notifier)),
+                poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier)),
                 plan = UnbuiltBoundary(),
                 service = UnbuiltBoundary(),
                 apiFor = apiFor,
+                resets = resets,
             )
         }
     }

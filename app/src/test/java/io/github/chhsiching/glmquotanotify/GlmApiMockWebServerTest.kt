@@ -229,6 +229,22 @@ class GlmApiMockWebServerTest {
         assertThat(error).isInstanceOf(GlmError.Malformed::class.java)
     }
 
+    @Test
+    fun `a reset use is never repeated by the HTTP transport`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
+        server.enqueue(ok("""{"code":200,"success":true}"""))
+        api.useReset(ResetUseRequest("PERSONAL", "FIVE_HOUR", 10, "one-action", "GLOBAL"))
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `a non-success HTTP status cannot prove a Reset succeeded`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"code":200,"success":true}"""))
+        val result = api.useReset(ResetUseRequest("PERSONAL", "FIVE_HOUR", 10, "u", "GLOBAL"))
+        assertThat(result).isInstanceOf(GlmResult.Err::class.java)
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
     companion object {
         val RECORDED_PRO_BODY = """
             {"code":200,"msg":"操作成功","data":{"limits":[

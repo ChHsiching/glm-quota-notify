@@ -2,6 +2,7 @@ package io.github.chhsiching.glmquotanotify.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
@@ -15,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -41,6 +44,12 @@ import io.github.chhsiching.glmquotanotify.statistics.HourlyDay
 import io.github.chhsiching.glmquotanotify.statistics.HourlyDistribution
 import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.reset.ResetObservation
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.reset.AvailableReset
+import io.github.chhsiching.glmquotanotify.reset.available
+import io.github.chhsiching.glmquotanotify.reset.resetGain
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
@@ -98,13 +107,25 @@ fun App(
                     }
                 }
             }
-            // the drawn status bar is the system's; every page clears its inset
-            Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
-                when (model.screen) {
-                    AppModel.Screen.MONITOR -> MonitorPage(model)
-                    AppModel.Screen.ACCOUNT -> AccountPage(model)
-                    AppModel.Screen.STATISTICS -> StatisticsPage(model)
+            val context = LocalContext.current
+            val resetToast = model.resetToast
+            LaunchedEffect(resetToast) {
+                if (resetToast != null) {
+                    Toast.makeText(context, resetToast, Toast.LENGTH_SHORT).show()
+                    model.consumeResetToast()
                 }
+            }
+            Box(Modifier.fillMaxSize()) {
+                // The status bar is the system's; pages clear its inset.
+                Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                    when (model.screen) {
+                        AppModel.Screen.MONITOR -> MonitorPage(model)
+                        AppModel.Screen.ACCOUNT -> AccountPage(model)
+                        AppModel.Screen.STATISTICS -> StatisticsPage(model)
+                    }
+                }
+                if (model.resetListOpen) ResetListOverlay(model)
+                if (model.resetConfirmation != null) ResetConfirmationOverlay(model)
             }
         }
     }
@@ -152,6 +173,8 @@ class AppModel(
     private var refreshJob: Job? = null
     private var pollingJob: Job? = null
     private var freshnessJob: Job? = null
+    private var resetObservationJob: Job? = null
+    private var seenResetCompletion: String? = null
     private var dailyJob: Job? = null
     private var recordJob: Job? = null
     private var recordDetailJob: Job? = null
@@ -162,6 +185,72 @@ class AppModel(
     private var activityJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
+    var resetObservation by mutableStateOf(ResetObservation())
+        private set
+    var resetToast by mutableStateOf<String?>(null)
+        private set
+
+    private fun watchResets(current: Account) {
+        resetObservationJob?.cancel()
+        resetObservation = graph.resets.observation(current).value
+        resetObservationJob = scope.launch {
+            graph.resets.observation(current).collect { observed ->
+                if (account != current) return@collect
+                resetObservation = observed
+                val sample = observed.completedSample
+                val completion = observed.completionId
+                if (sample != null && completion != null && completion != seenResetCompletion) {
+                    seenResetCompletion = completion
+                    acceptSample(sample)
+                    resetToast = observed.completedMessage
+                }
+            }
+        }
+    }
+
+    fun consumeResetToast() { resetToast = null }
+
+    var resetListOpen by mutableStateOf(false)
+        private set
+    var resetConfirmation by mutableStateOf<ResetKind?>(null)
+        private set
+
+    val resetsInHand: List<AvailableReset>
+        get() = if (resetObservation.trusted) resetObservation.list?.available(serverNow).orEmpty() else emptyList()
+    val resetInFlight: Boolean
+        get() = resetObservation.attempt?.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)
+
+    fun resetGain(kind: ResetKind): Double = allowances?.resetGain(kind) ?: 0.0
+
+    fun openResetList() { resetListOpen = true }
+    fun closeResetList() { resetListOpen = false }
+
+    /** Shared confirmation entry for the Monitor Page and later alert actions. */
+    fun openResetConfirmation(kind: ResetKind) {
+        if (stale || refused != null || resetInFlight || !resetObservation.trusted || resetGain(kind) <= 0) return
+        if (resetsInHand.none { it.kind == kind }) return
+        resetConfirmation = kind
+    }
+
+    fun cancelResetConfirmation() { resetConfirmation = null }
+
+    fun confirmReset() {
+        val current = account ?: return
+        val kind = resetConfirmation ?: return
+        val data = allowances ?: return
+        if (stale || refused != null || resetInFlight || !resetObservation.trusted || resetGain(kind) <= 0) return
+        resetConfirmation = null
+        resetListOpen = false
+        scope.launch { graph.resets.use(current, kind, data) }
+    }
+
+    fun retryReset() {
+        val kind = resetObservation.attempt?.request?.resetType?.let { name ->
+            ResetKind.entries.firstOrNull { it.name == name }
+        } ?: return
+        openResetConfirmation(kind)
+    }
+
     var serverNow by mutableStateOf(graph.clock.now())
         private set
     var forecast by mutableStateOf<Forecast?>(null)
@@ -430,6 +519,7 @@ class AppModel(
             }
             if (monitoringStartedAt == null) monitoringStartedAt = clock.now()
             loadLastSample(account!!)
+            watchResets(current)
             startFreshness()
             poll()
             startPolling()
@@ -476,6 +566,7 @@ class AppModel(
     fun close() {
         pollingJob?.cancel()
         freshnessJob?.cancel()
+        resetObservationJob?.cancel()
         refreshJob?.cancel()
         submitJob?.cancel()
         dailyJob?.cancel()
@@ -489,9 +580,11 @@ class AppModel(
     /** The refresh action: poll again with the account's key. */
     fun refresh() {
         refreshJob?.cancel()
+        val wasPolling = pollingJob?.isActive == true
+        pollingJob?.cancel()
         refreshJob = scope.launch {
             poll()
-            if (pollingJob?.isActive == true) startPolling()
+            if (wasPolling) startPolling()
         }
         requestDailyUsage(force = true)
         if (screen == Screen.STATISTICS && statisticsRange != 0) requestHourlyUsage()
@@ -721,6 +814,7 @@ class AppModel(
             lastError = null
             monitoringStartedAt = clock.now()
             loadLastSample(account!!)
+            watchResets(account!!)
             startFreshness()
             poll()
             startPolling()
