@@ -131,6 +131,7 @@ fun StatisticsPage(model: AppModel) {
                     } else if (range == 0) null else model.hourlyUsage
                     HourBreakdown(hours)
                 }
+                ActivityBreakdown(model.activityUsage, model.clock.now().atZone(DISPLAY_ZONE).toLocalDate())
             }
         }
     }
@@ -151,20 +152,20 @@ private fun StatisticsTab(label: String, icon: ImageVector, selected: Boolean, o
     }
 }
 
-private data class Figure(val value: String, val label: String, val change: String?)
+internal data class Figure(val value: String, val label: String, val change: String?)
 
 @Composable
-private fun FigureTile(figure: Figure, modifier: Modifier, spacing: Float) {
+internal fun FigureTile(figure: Figure, modifier: Modifier, spacing: Float, contentSpacing: androidx.compose.ui.unit.Dp = 0.dp) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     Column(modifier.clip(RoundedCornerShape(12.dp)).background(colors.fillTile)
         .padding(horizontal = 16.dp, vertical = (16 * spacing).dp)) {
         Text(figure.value, style = type.figure, color = colors.textPrimary)
-        Text(figure.label, style = type.body, color = colors.textSecondary)
+        Text(figure.label, modifier = Modifier.padding(top = contentSpacing), style = type.body, color = colors.textSecondary)
         figure.change?.let {
             val tone = if (figure.label == "Cache 命中率" && it.contains("−")) colors.dangerText
                 else if (figure.label == "Cache 命中率" && it.contains("+")) colors.successText else colors.textSecondary
-            Text(it, style = type.micro.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(400)), color = tone)
+            Text(it, modifier = Modifier.padding(top = contentSpacing), style = type.micro.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(400)), color = tone)
         }
     }
 }

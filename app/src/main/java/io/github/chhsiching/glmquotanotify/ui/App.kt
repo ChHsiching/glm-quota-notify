@@ -29,6 +29,8 @@ import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.forecast.Forecast
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.statistics.ActivityUsage
+import io.github.chhsiching.glmquotanotify.statistics.activityUsage
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
@@ -157,6 +159,7 @@ class AppModel(
     private var recordAccount: Account? = null
     private var periodJob: Job? = null
     private var hourlyJob: Job? = null
+    private var activityJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
     var serverNow by mutableStateOf(graph.clock.now())
@@ -264,6 +267,8 @@ class AppModel(
         private set
     var periodUsage by mutableStateOf<PeriodUsage?>(null)
         private set
+    var activityUsage by mutableStateOf<ActivityUsage?>(null)
+        private set
     var hourlyUsage by mutableStateOf<HourlyDistribution?>(null)
         private set
 
@@ -368,6 +373,22 @@ class AppModel(
         }
     }
 
+    private fun requestActivity() {
+        activityJob?.cancel()
+        activityUsage = null
+        val current = account ?: return
+        val now = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDateTime()
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        activityJob = scope.launch {
+            val report = graph.apiFor(current.key).activity(
+                now.toLocalDate().minusDays(364).atStartOfDay().format(fmt), now.format(fmt)
+            ).valueOrNull()
+            if (account == current && screen == Screen.STATISTICS) {
+                activityUsage = activityUsage(report, now.toLocalDate())
+            }
+        }
+    }
+
     var statisticsTokens by mutableStateOf(false)
         private set
     var statisticsByType by mutableStateOf(false)
@@ -397,9 +418,11 @@ class AppModel(
             dailyJob?.cancel()
             periodJob?.cancel()
             hourlyJob?.cancel()
+            activityJob?.cancel()
             dailyUsage = null
             periodUsage = null
             hourlyUsage = null
+            activityUsage = null
         }
         account = storedAccount
         if (account != null) {
@@ -413,9 +436,12 @@ class AppModel(
             poll()
             startPolling()
             requestDailyUsage(force = true)
-            if (screen == Screen.STATISTICS && statisticsRange != 0) {
-                ensurePeriodUsage()
-                if (hourlyUsage == null) requestHourlyUsage()
+            if (screen == Screen.STATISTICS) {
+                if (statisticsRange != 0) {
+                    ensurePeriodUsage()
+                    if (hourlyUsage == null) requestHourlyUsage()
+                }
+                requestActivity()
             }
         }
     }
@@ -460,6 +486,7 @@ class AppModel(
         recordDetailJob?.cancel()
         periodJob?.cancel()
         hourlyJob?.cancel()
+        activityJob?.cancel()
     }
 
     /** The refresh action: poll again with the account's key. */
@@ -498,6 +525,9 @@ class AppModel(
         updateFreshness()
         if (screen == Screen.STATISTICS) {
             requestRecordData()
+            if (activityUsage?.end != now.atZone(DISPLAY_ZONE).toLocalDate() && activityJob?.isActive != true) {
+                requestActivity()
+            }
             if (sample.allowances != null && selectedRecord?.let { it.kind == PeriodKind.FIVE_HOUR && it.inProgress } == true &&
                 recordDetailJob?.isActive != true && recordUsageAskedAt?.let { !now.isBefore(it.plusSeconds(60)) } == true) {
                 requestRecordUsage(clear = false)
@@ -521,6 +551,7 @@ class AppModel(
                 if (hourlyUsage == null) requestHourlyUsage()
             }
             requestRecordData()
+            requestActivity()
         }
     }
 
@@ -595,7 +626,9 @@ class AppModel(
         recordUsageAskedAt = null
         recordUsage = null
         hourlyJob?.cancel()
+        activityJob?.cancel()
         hourlyUsage = null
+        activityUsage = null
         screen = Screen.MONITOR
     }
 
@@ -681,9 +714,11 @@ class AppModel(
             dailyJob?.cancel()
             periodJob?.cancel()
             hourlyJob?.cancel()
+            activityJob?.cancel()
             periodUsage = null
             dailyUsage = null
             hourlyUsage = null
+            activityUsage = null
             clearRecordData()
             account = Account(name = name, key = key)
             refused = null
