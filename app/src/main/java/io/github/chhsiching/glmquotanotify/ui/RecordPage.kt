@@ -71,7 +71,7 @@ internal fun RecordPage(model: AppModel) {
         }
 
         Spacer(Modifier.height(24.dp))
-        SectionHeading("浪费的积分", listOf("本周期", "近 12 周"), range, top = 0) { range = it }
+        SectionHeading("浪费的积分", listOf("本周期", "近 12 周"), range, top = 0, bottom = 8) { range = it }
         val waste = if (range == 0) model.currentWaste else model.twelveWeekWaste
         WasteLedger(waste, range == 1)
         if (model.allowances?.tier == PlanTier.PRO) {
@@ -110,15 +110,15 @@ internal fun RecordPage(model: AppModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SectionHeading(title: String, labels: List<String>, selected: Int, top: Int = 16, onSelect: (Int) -> Unit) {
+private fun SectionHeading(title: String, labels: List<String>, selected: Int, top: Int = 27, bottom: Int = 5, onSelect: (Int) -> Unit) {
     val heading = GqnTheme.type.heading.copy(fontWeight = FontWeight.Normal)
     if (title == "浪费的积分" && LocalDensity.current.fontScale >= 1.4f) {
-        Column(Modifier.fillMaxWidth().padding(top = top.dp, bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = top.dp, bottom = bottom.dp)) {
             Text(title, style = heading, color = GqnTheme.colors.textPrimary)
             Box(Modifier.padding(top = 8.dp)) { TrendSegment(labels, selected, onSelect) }
         }
     } else {
-        FlowRow(Modifier.fillMaxWidth().padding(top = top.dp, bottom = 8.dp),
+        FlowRow(Modifier.fillMaxWidth().padding(top = top.dp, bottom = bottom.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = heading, color = GqnTheme.colors.textPrimary)
             TrendSegment(labels, selected, onSelect)
