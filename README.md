@@ -242,7 +242,11 @@ is a JSON file in `scenarios/` at the repository root — `id`, `now` (+08:00),
 drives the JVM tests and the on-device runner. `scenarios/normal.json`
 reproduces the prototype's `state=normal`; `scenarios/badkey.json` holds the
 `state=badkey` numbers (the key's refusal itself is what the runner's `fail`
-extra stages). `scenarios/stale.json` supplies the stale-state values and the
+extra stages). `forecast-normal`, `forecast-low`,
+`forecast-crit`, `forecast-pace`, `forecast-out`, and `forecast-idle` carry
+the monitor states of ticket #6. A negative event with `windowRemaining` and
+optional `weeklyRemaining` seeds an earlier Sample for that scenario's own
+account; the current response is still fetched through the fake API. `scenarios/stale.json` supplies the stale-state values and the
 debug runner stages twelve minutes without an answer. The debug build
 (`applicationId` with the `.debug` suffix)
 adds `SeamActivity`: the activity shows the same `App()` on the fake graph,

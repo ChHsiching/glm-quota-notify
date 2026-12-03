@@ -17,8 +17,8 @@ import kotlinx.serialization.json.jsonObject
  * Shape: `id`, `now` (ISO 8601 with the +08:00 offset), `accounts[]` with
  * `name`, `plan` and the payloads per call (the literal response bodies of
  * the seven calls), and optional `events[]` (a time offset and the change)
- * for the tests of later tickets — held untyped here until one names its
- * fields.
+ * for the tests of later tickets. A negative event with `windowRemaining`
+ * and optional `weeklyRemaining` seeds an earlier Sample for this account.
  */
 data class Scenario(
     val id: String,

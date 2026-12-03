@@ -14,14 +14,14 @@ import kotlinx.coroutines.flow.flowOf
  * to a disk. The real store encrypts at rest; this fake exists so the tests
  * can read what the owner's flow stored.
  */
-class FakeStore(initial: List<Account> = emptyList()) : Store {
+class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
 
     private var offsetMillis = 0L
     override suspend fun serverOffsetMillis(): Long = offsetMillis
     override suspend fun saveServerOffsetMillis(offset: Long) { offsetMillis = offset }
 
     private val entries = initial.toMutableList()
-    private val samples = mutableListOf<Sample>()
+    private val samples = initialSamples.toMutableList()
     private val usage = mutableMapOf<String, DailyUsage>()
 
     override suspend fun accounts(): List<Account> = entries.toList()

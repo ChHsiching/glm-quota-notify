@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
+import java.time.Instant
 
 /**
  * One account of the owner (GLOSSARY: Account): the name he typed — never
@@ -51,6 +52,11 @@ interface Store {
     fun history(): Flow<List<Sample>>
     fun history(account: Account): Flow<List<Sample>> = history().map { samples ->
         samples.filter { it.accountId == accountId(account) }
+    }
+
+    /** Samples of this account from the inclusive time boundary, oldest first. */
+    fun history(account: Account, from: Instant): Flow<List<Sample>> = history(account).map { samples ->
+        samples.filter { !it.fetchedAt.isBefore(from) }
     }
 
     suspend fun latestSuccessful(account: Account): Sample? =

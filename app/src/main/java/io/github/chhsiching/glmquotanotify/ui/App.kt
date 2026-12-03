@@ -30,6 +30,7 @@ import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -135,6 +136,8 @@ class AppModel(
     private var dailyJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
+    var serverNow by mutableStateOf(graph.clock.now())
+        private set
     var forecast by mutableStateOf<Forecast?>(null)
         private set
     var stale by mutableStateOf(false)
@@ -205,6 +208,7 @@ class AppModel(
     }
 
     private suspend fun loadLastSample(current: Account) {
+        forecast = null
         lastSuccessfulSample = graph.store.latestSuccessful(current)
         allowances = lastSuccessfulSample?.allowances
         refreshedAt = lastSuccessfulSample?.fetchedAt
@@ -256,6 +260,11 @@ class AppModel(
     }
 
     private suspend fun acceptSample(sample: Sample) {
+        val current = account ?: return
+        if (sample.accountId != accountId(current)) return
+        val now = clock.now()
+        val samples = graph.store.history(current, now.minusSeconds(7 * 24 * 3600 + 1800)).first()
+        if (account != current) return
         lastError = sample.error
         if (sample.allowances != null) {
             lastSuccessfulSample = sample
@@ -265,14 +274,15 @@ class AppModel(
         } else if (sample.error is GlmError.KeyRefused) {
             refused = sample.error.message
         }
-        account?.let { forecast = estimateForecast(graph.store.history(it).first(), clock.now()) }
+        forecast = estimateForecast(samples, now)
         updateFreshness()
     }
 
     private fun updateFreshness() {
+        serverNow = clock.now()
         val last = lastSuccessfulSample
         val since = last?.fetchedAt ?: monitoringStartedAt
-        stale = since != null && !clock.now().isBefore(since.plusSeconds(120))
+        stale = since != null && !serverNow.isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
     }
 

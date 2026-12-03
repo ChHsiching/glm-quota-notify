@@ -232,4 +232,223 @@ class MonitorPageTest {
         text("5 小时余量紧张").assertIsDisplayed()
     }
 
+
+    @Test
+    fun `an exhausted Weekly Cycle takes precedence when both allowances are exhausted`() {
+        val graph = GqnGraph.fake(scenario)
+        fakeOf(graph).script(GlmCall.ALLOWANCES,
+            scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+                .replace("\"remaining\":7440", "\"remaining\":0")
+                .replace("\"remaining\":28200", "\"remaining\":0"))
+        setContent(graph)
+
+        text("每周额度已用完").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `a measured pace is stated once under the tiles`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        clock.set(scenario.now.minusSeconds(600))
+        fakeOf(graph).script(GlmCall.ALLOWANCES,
+            scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+                .replace("\"remaining\":7440", "\"remaining\":7898.333333333333"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        setContent(graph)
+
+        text("按当前速度，重置时剩 31%").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `an observed quiet half hour explains the flat forecast`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        clock.set(scenario.now.minusSeconds(1800))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        setContent(graph)
+
+        text("近 30 分钟无请求").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `the pace line names the exhaustion time and the lead to refresh`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        clock.set(scenario.now.minusSeconds(600))
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body.replace("\"remaining\":7440", "\"remaining\":1380"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body.replace("\"remaining\":7440", "\"remaining\":1080"))
+        setContent(graph)
+
+        text("按当前速度，预计 16:56 用完，比重置早 45 分钟").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `the state follows an idle window then the more severe allowance`() {
+        val graph = GqnGraph.fake(scenario)
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body
+            .replace("\"remaining\":7440", "\"remaining\":12000")
+            .replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":null"))
+        setContent(graph)
+        text("未开始计时").assertIsDisplayed()
+
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body
+            .replace("\"remaining\":7440", "\"remaining\":3360")
+            .replace("\"remaining\":28200", "\"remaining\":6000"))
+        compose.onNodeWithContentDescription("刷新额度").performClick()
+        compose.waitForIdle()
+        text("每周余量紧张").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `a fast pace warns before either allowance is low`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        clock.set(scenario.now.minusSeconds(600))
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body.replace("\"remaining\":7440", "\"remaining\":10266.666666666666"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body.replace("\"remaining\":7440", "\"remaining\":6600"))
+        setContent(graph)
+
+        text("重置前将用完").assertIsDisplayed()
+        text("按当前速度，预计 16:38 用完，比重置早 1 小时 3 分钟").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `a refresh that has passed without a new Sample waits for confirmation`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        clock.set(scenario.now.minusSeconds(60))
+        fakeOf(graph).script(GlmCall.ALLOWANCES,
+            scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+                .replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":1795681177000"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        fakeOf(graph).failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        setContent(graph)
+
+        text("正在确认额度").assertIsDisplayed()
+        text("正在更新额度").assertIsDisplayed()
+        text("62%").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `equal severity selects the allowance that will run out first`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        clock.set(scenario.now.minusSeconds(600))
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body
+            .replace("\"remaining\":7440", "\"remaining\":1380")
+            .replace("\"remaining\":28200", "\"remaining\":900"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body
+            .replace("\"remaining\":7440", "\"remaining\":1080")
+            .replace("\"remaining\":28200", "\"remaining\":600"))
+        setContent(graph)
+
+        text("每周余量紧张").assertIsDisplayed()
+        text("按当前速度，预计 16:40 用完").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `the shared forecast scenario reproduces the measured pace`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("forecast-normal"))
+        setContent(graph)
+
+        text("62%").assertIsDisplayed()
+        text("按当前速度，重置时剩 31%").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `the state updates when server time crosses a refresh without a new poll`() {
+        val graph = GqnGraph.fake(scenario)
+        fakeOf(graph).script(GlmCall.ALLOWANCES,
+            scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+                .replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":1795681237000"))
+        setContent(graph)
+        text("余量充足").assertIsDisplayed()
+
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(31))
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.waitForIdle()
+        text("正在确认额度").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `a separately threatened week shows its exhaustion in the weekly tile`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("forecast-pace"))
+        setContent(graph)
+
+        text("17:37 用完").assertIsDisplayed()
+        text("还可用 2 个 5 小时窗口").assertDoesNotExist()
+        text("按当前速度，预计 16:38 用完，比重置早 1 小时 3 分钟").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `a historical pace is identified when recent activity is unknown`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        clock.set(scenario.now.minusSeconds(7200))
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body.replace("\"remaining\":7440", "\"remaining\":8040"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now.minusSeconds(5400))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        setContent(graph)
+
+        text("按近期速度，重置时剩 48%").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun `an idle window does not display a quiet pace line`() {
+        val idle = ScenarioReader.readResource("forecast-idle")
+        val graph = GqnGraph.fake(idle)
+        val clock = graph.clock as FixedClock
+        clock.set(idle.now.minusSeconds(1800))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(idle.now)
+        setContent(graph)
+
+        text("未开始计时").assertIsDisplayed()
+        text("近 30 分钟无请求").assertDoesNotExist()
+    }
+
+
+    @Test
+    fun `a percentage-only allowance still identifies a critical window`() {
+        val graph = GqnGraph.fake(scenario)
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"usage\":12000,", "")
+            .replace("\"currentValue\":4560,", "")
+            .replace("\"remaining\":7440,", "")
+            .replace("\"percentage\":38", "\"percentage\":85")
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body)
+        setContent(graph)
+
+        text("15%").assertIsDisplayed()
+        text("5 小时余量紧张").assertIsDisplayed()
+    }
+
 }

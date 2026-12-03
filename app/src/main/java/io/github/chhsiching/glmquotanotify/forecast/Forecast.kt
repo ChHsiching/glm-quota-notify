@@ -1,5 +1,6 @@
 package io.github.chhsiching.glmquotanotify.forecast
 
+import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import java.time.Duration
@@ -51,15 +52,44 @@ private fun splitPrices(interval: Interval): List<Interval> {
     return pieces
 }
 
+/** Remaining credits at a constant standard-price rate and the prices ahead. */
+fun remainingAt(remaining: Double, rate: Double, from: Instant, until: Instant): Double {
+    if (until <= from || rate <= 0) return remaining
+    val pricedSeconds = splitPrices(Interval(from, until, 0.0)).sumOf { it.seconds * creditPrice(it.start) }
+    return (remaining - rate * pricedSeconds / 3600.0).coerceAtLeast(0.0)
+}
+
+/** The exhaustion instant at a standard-price rate, respecting future price changes. */
+fun exhaustionAt(remaining: Double, rate: Double, from: Instant, until: Instant): Instant? {
+    if (remaining <= 0) return from
+    if (rate <= 0 || until <= from) return null
+    var at = from
+    var left = remaining
+    while (at < until) {
+        val end = minOf(nextPriceChange(at), until)
+        val seconds = Duration.between(at, end).toMillis() / 1000.0
+        val perSecond = rate * creditPrice(at) / 3600.0
+        val spent = seconds * perSecond
+        if (left <= spent) return at.plusMillis(Math.round(left / perSecond * 1000))
+        left -= spent
+        at = end
+    }
+    return null
+}
+
+private fun Allowance.observedRemaining(): Double? =
+    remaining ?: if (usage != null && used != null) usage - used else null
+
 fun estimateForecast(samples: List<Sample>, now: Instant): Forecast {
-    val readings = samples.filter { it.allowances?.fiveHour?.remaining != null && !it.fetchedAt.isAfter(now) }
+    val readings = samples.filter { it.allowances?.fiveHour?.observedRemaining() != null && !it.fetchedAt.isAfter(now) }
         .sortedBy { it.fetchedAt }
     val latest = readings.lastOrNull()
     val intervals = readings.zipWithNext().mapNotNull { (a, b) ->
         val before = a.allowances!!.fiveHour!!
         val after = b.allowances!!.fiveHour!!
-        val spent = before.remaining!! - after.remaining!!
-        if (!b.fetchedAt.isAfter(a.fetchedAt) || before.resetTime != after.resetTime || spent < 0) null
+        val spent = before.observedRemaining()!! - after.observedRemaining()!!
+        if (!b.fetchedAt.isAfter(a.fetchedAt) || Duration.between(a.fetchedAt, b.fetchedAt) > Duration.ofMinutes(30) ||
+            before.resetTime != after.resetTime || spent < 0) null
         else Interval(a.fetchedAt, b.fetchedAt, spent).after(now.minusSeconds(7 * 24 * 3600))
     }
     val asOf = latest?.fetchedAt ?: now
@@ -81,7 +111,7 @@ fun estimateForecast(samples: List<Sample>, now: Instant): Forecast {
     val window = mutableListOf<ForecastPoint>()
     val allowance = latest?.allowances?.fiveHour
     val reset = allowance?.resetTime
-    val remaining = allowance?.remaining
+    val remaining = allowance?.observedRemaining()
     if (activity != RecentActivity.UNKNOWN && reset != null && reset > now && remaining != null) {
         var at = now
         var left: Double = remaining

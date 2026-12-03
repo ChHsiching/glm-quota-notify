@@ -9,6 +9,8 @@ import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.AppModel
 import java.time.Duration
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Test
 
 class BurnRateTest {
@@ -98,6 +100,74 @@ class BurnRateTest {
             java.time.Instant.parse("2026-11-26T10:15:00Z"),
             java.time.Instant.parse("2026-11-26T10:25:00Z"),
         ).inOrder()
+    }
+
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `switching accounts clears the previous account forecast while the new poll waits`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        clock.set(scenario.now.minusSeconds(600))
+        api.script(GlmCall.ALLOWANCES, scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"remaining\":7440", "\"remaining\":8000"))
+        graph.poller.poll(graph.store.accounts().single())
+        clock.set(scenario.now)
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        assertThat(model.forecast?.burnRate).isNotNull()
+
+        model.openAccountPage()
+        model.editName("second")
+        model.pasteKey("second-fake-key")
+        runCurrent()
+        (graph.apiFor("second-fake-key") as FakeGlmApi).delayNext(GlmCall.ALLOWANCES, 120_000)
+        model.submitAccount()
+        runCurrent()
+
+        assertThat(model.account?.key).isEqualTo("second-fake-key")
+        assertThat(model.forecast).isNull()
+        model.close()
+    }
+
+
+    @Test
+    fun `a long unobserved gap is not treated as a quiet half hour`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        clock.set(scenario.now.minusSeconds(7200))
+        graph.poller.poll(graph.store.accounts().single())
+        clock.set(scenario.now)
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+
+        assertThat(model.forecast?.recentActivity?.name).isEqualTo("UNKNOWN")
+        assertThat(model.forecast?.burnRate).isNull()
+        assertThat(model.forecast?.window).isEmpty()
+    }
+
+
+    @Test
+    fun `credits spent and the cap establish the pace when remaining is absent`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"remaining\":7440,", "")
+        api.script(GlmCall.ALLOWANCES, body.replace("\"currentValue\":4560", "\"currentValue\":4000"))
+        graph.poller.poll(graph.store.accounts().single())
+        (graph.clock as FixedClock).advance(Duration.ofMinutes(30))
+        api.script(GlmCall.ALLOWANCES, body)
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+
+        assertThat(model.forecast?.burnRate?.creditsPerHour).isWithin(0.001).of(1120.0)
+        assertThat(model.forecast?.burnRate?.source?.name).isEqualTo("RECENT")
+        assertThat(model.forecast?.window?.first()?.remaining).isEqualTo(7440.0)
     }
 
 }
