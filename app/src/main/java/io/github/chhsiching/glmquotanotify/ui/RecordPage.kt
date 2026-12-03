@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -208,9 +210,15 @@ private fun WasteLedger(waste: WastedCredits, twelveWeeks: Boolean) {
                 Text(if (twelveWeeks) "利用率 ${if (waste.granted > 0) (waste.used / waste.granted * 100).roundToInt() else 0}%"
                     else "周期结束后结算", style = type.body, color = colors.textSecondary)
             }
-            Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(8.dp).clip(CircleShape).background(colors.fillHover)) {
-                val used = if (waste.granted > 0) (waste.used / waste.granted).coerceIn(0.0, 1.0) else 0.0
-                val lost = if (waste.granted > 0) (waste.total / waste.granted).coerceIn(0.0, 1.0 - used) else 0.0
+            val scale = maxOf(waste.granted, waste.used + waste.total)
+            val complete = waste.unknownExpiredResets == 0
+            val chartDescription = if (complete)
+                "已使用 ${Format.num(waste.used)} 积分，浪费 ${Format.num(waste.total)} 积分，图表上限 ${Format.num(scale)} 积分"
+            else "已使用 ${Format.num(waste.used)} 积分，浪费 暂无"
+            Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(8.dp).clip(CircleShape)
+                .background(colors.fillHover).semantics { contentDescription = chartDescription }) {
+                val used = if (complete && scale > 0) waste.used / scale else 0.0
+                val lost = if (complete && scale > 0) waste.total / scale else 0.0
                 Row(Modifier.fillMaxWidth()) {
                     Box(Modifier.fillMaxWidth(used.toFloat()).height(8.dp).background(colors.series1))
                     if (used < 1.0) Box(Modifier.fillMaxWidth((lost / (1.0 - used)).toFloat()).height(8.dp).background(colors.danger))
@@ -226,9 +234,9 @@ private fun WasteLedger(waste: WastedCredits, twelveWeeks: Boolean) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(color))
                     Text(label, style = type.body, color = colors.textPrimary)
-                    Meter(if (waste.granted > 0) value / waste.granted else 0.0, color, Modifier.weight(1f))
-                    val unknown = label == "重置额度过期未用" && waste.unknownExpiredResets > 0
-                    Text(if (unknown) "暂无" else "${if (waste.granted > 0) (value / waste.granted * 100).roundToInt() else 0}%",
+                    Meter(if (complete && scale > 0) value / scale else 0.0, color, Modifier.weight(1f))
+                    val unknown = !complete
+                    Text(if (unknown) "暂无" else "${if (scale > 0) (value / scale * 100).roundToInt() else 0}%",
                         Modifier.width((44 * LocalDensity.current.fontScale).dp), textAlign = TextAlign.Right,
                         style = type.body, color = colors.textSecondary)
                 }
