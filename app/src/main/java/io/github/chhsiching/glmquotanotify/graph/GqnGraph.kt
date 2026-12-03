@@ -25,6 +25,7 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.seam.Scenario
 import io.github.chhsiching.glmquotanotify.service.MonitorService
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.service.InMemoryMonitorService
 import io.github.chhsiching.glmquotanotify.service.AndroidMonitorService
 import kotlinx.coroutines.CoroutineScope
@@ -108,14 +109,15 @@ class GqnGraph(
         fun fake(
             scenario: Scenario,
             accounts: List<Account> = listOf(Account(scenario.account.name, FakeGlmApi.DEFAULT_KEY)),
+            scenariosByKey: Map<String, Scenario> = emptyMap(),
             residentScope: CoroutineScope? = null,
             isRestricted: () -> Boolean = { false },
         ): GqnGraph {
-            val apis = mutableMapOf<String, FakeGlmApi>()
+            val apis = java.util.concurrent.ConcurrentHashMap<String, FakeGlmApi>()
             val clock = FixedClock(scenario.now)
             val store = FakeStore(accounts, scenarioSamples(scenario, accounts))
             val apiFor: (String) -> GlmApi = { key ->
-                apis.getOrPut(key) { FakeGlmApi(scenario, key = key, serverNow = clock::phoneNow) }
+                apis.computeIfAbsent(key) { FakeGlmApi(scenariosByKey[it] ?: scenario, key = it, serverNow = clock::phoneNow) }
             }
             val notifier = RecordingNotifier()
             val resets = ResetManager(clock, store, apiFor, notifier)
@@ -126,7 +128,11 @@ class GqnGraph(
                 store = store,
                 poller = poller,
                 plan = ResetPlanner(),
-                service = residentScope?.let { InMemoryMonitorService(it, store, poller, isRestricted) } ?: UnbuiltBoundary(),
+                service = residentScope?.let { InMemoryMonitorService(it, store, poller, isRestricted) }
+                    ?: object : MonitorService {
+                        override fun start(mode: MonitoringMode) {}
+                        override fun stop() {}
+                    },
                 apiFor = apiFor,
                 isBackgroundRestricted = isRestricted,
                 resets = resets,

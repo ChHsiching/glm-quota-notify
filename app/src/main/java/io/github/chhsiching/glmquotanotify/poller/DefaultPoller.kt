@@ -14,6 +14,7 @@ import io.github.chhsiching.glmquotanotify.store.Store
 import io.github.chhsiching.glmquotanotify.store.accountId
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -51,12 +52,14 @@ class DefaultPoller(
             override suspend fun post(notification: io.github.chhsiching.glmquotanotify.notify.GqnNotification) = Unit
         }), apiFor)
 
-    private val lock = Mutex()
+    private val accountLocks = ConcurrentHashMap<String, Mutex>()
+    private val clockLock = Mutex()
+    private fun lock(account: Account): Mutex = accountLocks.computeIfAbsent(accountId(account)) { Mutex() }
     private val offsets = ArrayDeque<Long>()
     private val updates = MutableSharedFlow<Sample>(extraBufferCapacity = 16)
 
     override fun samples(): Flow<Sample> = updates
-    override suspend fun restoreClock() = clock.adjustOffset(Duration.ofMillis(store.serverOffsetMillis()))
+    override suspend fun restoreClock() = clockLock.withLock { clock.adjustOffset(Duration.ofMillis(store.serverOffsetMillis())) }
     override fun interval(allowances: Allowances?, restricted: Boolean): Duration =
         pollCadence(allowances, clock.now(), restricted)
     override fun interval(allowances: Allowances?, restricted: Boolean, resets: ResetList?): Duration =
@@ -88,7 +91,15 @@ class DefaultPoller(
         }
     }
 
-    override suspend fun poll(account: Account): Sample = lock.withLock {
+    override suspend fun removeAccount(account: Account) = lock(account).withLock {
+        resets.removeAccount(account)
+    }
+    override suspend fun replaceAccount(account: Account, name: String, key: String): Boolean = lock(account).withLock {
+        resets.replaceAccount(account, name, key)
+    }
+
+    override suspend fun poll(account: Account): Sample = lock(account).withLock {
+        if (store.wasRemoved(account)) return@withLock Sample(clock.now(), null, null, accountId(account))
         val api = apiFor(account.key)
         val result = api.allowances()
         val resultReceivedAt = clock.phoneNow()
@@ -111,7 +122,7 @@ class DefaultPoller(
         sample
     }
 
-    private suspend fun updateServerTime(date: Instant, receivedAt: Instant) {
+    private suspend fun updateServerTime(date: Instant, receivedAt: Instant) = clockLock.withLock {
         offsets.addLast(Duration.between(receivedAt, date).toMillis())
         if (offsets.size > 5) offsets.removeFirst()
         val sorted = offsets.sorted()

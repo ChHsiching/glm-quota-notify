@@ -13,6 +13,8 @@ import io.github.chhsiching.glmquotanotify.api.ResetUseRequest
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -39,19 +41,19 @@ class FakeGlmApi(
         val body: String?,
     )
 
-    private val dates = mutableMapOf<GlmCall, ArrayDeque<java.time.Instant>>()
-    private val scripted = mutableMapOf<GlmCall, ArrayDeque<String>>()
-    private val delays = mutableMapOf<GlmCall, Long>()
-    private val failures = mutableMapOf<GlmCall, GlmError>()
-    private val alwaysFailures = mutableMapOf<GlmCall, GlmError>()
-    private val _requests = mutableListOf<RecordedRequest>()
+    private val dates = ConcurrentHashMap<GlmCall, ConcurrentLinkedQueue<java.time.Instant>>()
+    private val scripted = ConcurrentHashMap<GlmCall, ConcurrentLinkedQueue<String>>()
+    private val delays = ConcurrentHashMap<GlmCall, Long>()
+    private val failures = ConcurrentHashMap<GlmCall, GlmError>()
+    private val alwaysFailures = ConcurrentHashMap<GlmCall, GlmError>()
+    private val _requests = java.util.Collections.synchronizedList(mutableListOf<RecordedRequest>())
 
     /** Every request this fake received, in order. */
-    val requests: List<RecordedRequest> get() = _requests.toList()
+    val requests: List<RecordedRequest> get() = synchronized(_requests) { _requests.toList() }
 
     /** Adds one raw body to the front of the call's answer queue. */
     fun script(call: GlmCall, body: String) {
-        scripted.getOrPut(call) { ArrayDeque() }.addLast(body)
+        scripted.computeIfAbsent(call) { ConcurrentLinkedQueue() }.add(body)
     }
 
     /** Delays one response while the test advances its fixed phone clock. */
@@ -59,7 +61,7 @@ class FakeGlmApi(
 
     /** Queues the HTTP Date header for one response. */
     fun scriptDate(call: GlmCall, date: java.time.Instant) {
-        dates.getOrPut(call) { ArrayDeque() }.addLast(date)
+        dates.computeIfAbsent(call) { ConcurrentLinkedQueue() }.add(date)
     }
 
     /** The next call of this kind fails with this error instead of answering. */
@@ -123,10 +125,10 @@ class FakeGlmApi(
             ),
         )
         delays.remove(call)?.let { delay(it) }
-        val meta = GlmMeta(httpCode = 200, serverDate = dates[call]?.removeFirstOrNull() ?: serverNow())
+        val meta = GlmMeta(httpCode = 200, serverDate = dates[call]?.poll() ?: serverNow())
         failures.remove(call)?.let { return GlmResult.Err(it, if (it is GlmError.Network) null else meta) }
         alwaysFailures[call]?.let { return GlmResult.Err(it, if (it is GlmError.Network) null else meta) }
-        val body = scripted[call]?.removeFirstOrNull() ?: scenarioBody(call, range)
+        val body = scripted[call]?.poll() ?: scenarioBody(call, range)
         val envelope = try {
             GlmJson.readEnvelope(body)
         } catch (e: GlmJson.GlmPayloadException) {
