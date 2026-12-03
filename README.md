@@ -193,7 +193,10 @@ for the oldest cycle, matching the prototype addresses. The `resetsoon`,
 `open=resets` to open the Reset list. The reminder settings page uses
 `open=settings`. Add `sec=background` for monitoring settings,
 `mode=ondemand` for On-demand, or `state=degraded` to simulate a background
-restriction. `notif=fgs` starts the real foreground service on the fake graph
+restriction. `open=onboard` opens Setup; add `setup=pending` or
+`state=degraded` for the corresponding shared fixtures. The Setup differences
+from the prototype and the OS limitations are recorded in
+`docs/design/2026-12-03-resident-setup.md`. `notif=fgs` starts the real foreground service on the fake graph
 and captures the system notification surface.
 
 ```bash

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +23,7 @@ import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.App
+import io.github.chhsiching.glmquotanotify.store.Store
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -62,10 +64,10 @@ class FirstRunTest {
 
     private fun text(value: String) = compose.onNodeWithText(value)
 
-    private fun paste() {
+    private fun paste(value: String = key) {
         val context: android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("key", key))
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("key", value))
         text("粘贴").performClick()
         compose.waitForIdle()
     }
@@ -157,12 +159,60 @@ class FirstRunTest {
         assertThat(stored[0].name).isEqualTo("小明的作业机")
         assertThat(stored[0].name).isNotEqualTo("Pro")
 
+        // Setup follows the first account; the monitor remains available after completion.
+        text("后台运行").assertIsDisplayed()
+        text("后台提醒所需的系统设置").assertIsDisplayed()
+        text("完成").performClick()
+        compose.waitForIdle()
+
         // the monitor shows the account's allowances
         text("余量充足").assertIsDisplayed()
         text("62%").assertIsDisplayed()
 
         // nothing in the log carries the key
         assertThat(ShadowLog.getLogs().any { it.msg?.contains(key) == true }).isFalse()
+    }
+
+    @Test
+    fun `adding accounts from Settings returns there and only the first opens Setup`() {
+        val graph = emptyGraph()
+        setContent(graph)
+        compose.onNodeWithContentDescription("设置").performClick()
+        text("账号").performClick()
+        text("添加账号").performClick()
+        compose.onNodeWithContentDescription("名称").performTextInput("工作机")
+        paste()
+        text("添加").performClick()
+        text("后台提醒所需的系统设置").assertIsDisplayed()
+        text("完成").performScrollTo().performClick()
+        text("工作机").assertIsDisplayed()
+
+        text("添加账号").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("名称").performTextInput("家里电脑")
+        paste("another-fake-account-key-123456")
+        text("添加").performClick()
+        compose.waitForIdle()
+        text("家里电脑").assertIsDisplayed()
+        text("后台提醒所需的系统设置").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a failed account write stays on the form and never opens Setup`() {
+        val base = emptyGraph()
+        val failedStore = object : Store by base.store {
+            override suspend fun addAccount(name: String, key: String) { throw java.io.IOException("test failure") }
+        }
+        val graph = GqnGraph(base.clock, base.notifier, failedStore, base.poller, base.plan, base.service, base.apiFor, resets = base.resets)
+        setContent(graph)
+        text("添加账号").performClick()
+        compose.onNodeWithContentDescription("名称").performTextInput("工作机")
+        paste()
+        text("添加").performClick()
+        compose.waitForIdle()
+        text("保存失败").assertIsDisplayed()
+        text("添加").assertIsEnabled()
+        text("后台提醒所需的系统设置").assertDoesNotExist()
+        assertThat(runBlocking { graph.store.accounts() }).isEmpty()
     }
 
     @Test
