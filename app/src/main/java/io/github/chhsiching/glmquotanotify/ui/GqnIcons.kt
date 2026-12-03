@@ -89,6 +89,11 @@ object GqnIcons {
         "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5",
     )
 
+    /** The gift and arrow of the Reset surfaces. */
+    val Gift: ImageVector = vector("GqnGift", "M4 8h16a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z M12 8v13 M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7 M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5")
+    val ArrowRight: ImageVector = vector("GqnArrowRight", "M5 12h14 M12 5l7 7-7 7")
+    val Close: ImageVector = vector("GqnClose", "M6 6l12 12 M18 6L6 18")
+
     /** `info` (J 91): the sign of the monitor's banner. */
     val Info: ImageVector = vector(
         "GqnInfo",

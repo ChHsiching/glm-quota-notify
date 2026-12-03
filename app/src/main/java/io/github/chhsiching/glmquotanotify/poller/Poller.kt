@@ -25,6 +25,7 @@ interface Poller {
     suspend fun restoreClock()
     suspend fun poll(account: Account): Sample
     fun interval(allowances: Allowances?, restricted: Boolean): Duration
+    fun interval(allowances: Allowances?, restricted: Boolean, resets: ResetList?): Duration = interval(allowances, restricted)
     /** Polls on the adaptive cadence until the collecting coroutine is cancelled. */
     fun monitor(account: Account, initial: Sample?, restricted: () -> Boolean): Flow<Sample>
 }
