@@ -124,6 +124,14 @@ class SeamActivity : ComponentActivity() {
             graph.store.recordResidentPoll(account, first, java.time.Duration.ofMinutes(1))
             graph.store.recordResidentPoll(account, first.plus(java.time.Duration.ofHours(3).plusMinutes(12)), java.time.Duration.ofMinutes(1))
         }
+        if (notification == "resetgot") {
+            val fake = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+            val clock = graph.clock as FixedClock
+            clock.set(scenario.now.minusSeconds(61))
+            fake.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
+            runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+            clock.set(scenario.now)
+        }
         if (notification != null) {
             getSystemService(NotificationManager::class.java).cancelAll()
             if (notification == "recovered") {
@@ -195,6 +203,8 @@ class SeamActivity : ComponentActivity() {
                                 "weeklow" -> "alerts" to "每周额度剩余 6%"
                                 "weekout" -> "alerts" to "每周额度已用完"
                                 "resetsoon" -> "notices" to "5 小时额度 25 分钟后重置"
+                                "resetgot" -> "alerts" to "获得 1 次重置额度"
+                                "resetexp" -> "alerts" to "重置额度 42 分钟后过期"
                                 "recovered" -> "alerts" to "5 小时额度已重置"
                                 "peaksoon" -> "notices" to "10 分钟后进入高峰时段"
                                 "peakend" -> "notices" to "高峰时段已结束"
@@ -206,11 +216,8 @@ class SeamActivity : ComponentActivity() {
                             repeat(100) {
                                 val found = recorded.recorded.firstOrNull { it.channel == target.first && it.title == target.second }
                                 if (found != null) {
-                                    // These previews exercise the native expanded action which the Reset ticket will activate.
-                                    val actions = if (notification in setOf("low15", "pace", "out", "weeklow", "weekout"))
-                                        listOf(io.github.chhsiching.glmquotanotify.notify.NotificationAction("使用重置额度", io.github.chhsiching.glmquotanotify.notify.NotificationDestination.Monitor)) else found.actions
                                     delay(1_500)
-                                    AndroidNotifier(applicationContext).post(found.copy(actions = actions))
+                                    AndroidNotifier(applicationContext).post(found)
                                     Log.i("GqnPreview", "posted:$notification")
                                     return@launch
                                 }

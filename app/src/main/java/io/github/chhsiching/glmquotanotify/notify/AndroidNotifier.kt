@@ -46,6 +46,12 @@ class AndroidNotifier(private val context: Context) : Notifier {
             )
             notification.accountId?.let { intent.putExtra(EXTRA_ACCOUNT_ID, it) }
             intent.putExtra(EXTRA_DESTINATION, destination.wireName())
+            if (destination is NotificationDestination.ResetConfirmation) {
+                intent.putExtra(EXTRA_RESET_KIND, destination.kind.name)
+                intent.putExtra(EXTRA_RESET_RECORD, destination.recordId)
+                intent.putExtra(EXTRA_RESET_GRANT, destination.grantType)
+                intent.putExtra(EXTRA_RESET_EXPIRY, destination.expiresAt.toEpochMilli())
+            }
             return PendingIntent.getActivity(context, nextId.incrementAndGet(), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
@@ -65,6 +71,10 @@ class AndroidNotifier(private val context: Context) : Notifier {
     companion object {
         const val EXTRA_ACCOUNT_ID = "io.github.chhsiching.glmquotanotify.ACCOUNT_ID"
         const val EXTRA_DESTINATION = "io.github.chhsiching.glmquotanotify.DESTINATION"
+        const val EXTRA_RESET_KIND = "io.github.chhsiching.glmquotanotify.RESET_KIND"
+        const val EXTRA_RESET_RECORD = "io.github.chhsiching.glmquotanotify.RESET_RECORD"
+        const val EXTRA_RESET_GRANT = "io.github.chhsiching.glmquotanotify.RESET_GRANT"
+        const val EXTRA_RESET_EXPIRY = "io.github.chhsiching.glmquotanotify.RESET_EXPIRY"
         const val ALERTS = "alerts"
         const val NOTICES = "notices"
         const val SERVICE = "resident"
@@ -76,10 +86,28 @@ fun NotificationDestination.wireName(): String = when (this) {
     NotificationDestination.Monitor -> "monitor"
     NotificationDestination.Retry -> "retry"
     NotificationDestination.EditAccount -> "edit-account"
+    is NotificationDestination.ResetConfirmation -> "reset-confirmation"
 }
 
 fun notificationDestination(value: String?): NotificationDestination = when (value) {
     "retry" -> NotificationDestination.Retry
     "edit-account" -> NotificationDestination.EditAccount
     else -> NotificationDestination.Monitor
+}
+
+/** Malformed or incomplete targets safely fall back to the Monitor Page. */
+fun notificationDestination(intent: Intent?): NotificationDestination {
+    if (intent?.getStringExtra(AndroidNotifier.EXTRA_DESTINATION) != "reset-confirmation") {
+        return notificationDestination(intent?.getStringExtra(AndroidNotifier.EXTRA_DESTINATION))
+    }
+    val kind = runCatching { io.github.chhsiching.glmquotanotify.reset.ResetKind.valueOf(
+        intent.getStringExtra(AndroidNotifier.EXTRA_RESET_KIND) ?: return NotificationDestination.Monitor,
+    ) }.getOrNull() ?: return NotificationDestination.Monitor
+    val grant = intent.getStringExtra(AndroidNotifier.EXTRA_RESET_GRANT) ?: return NotificationDestination.Monitor
+    if (!intent.hasExtra(AndroidNotifier.EXTRA_RESET_RECORD) || !intent.hasExtra(AndroidNotifier.EXTRA_RESET_EXPIRY)) {
+        return NotificationDestination.Monitor
+    }
+    val expiry = runCatching { java.time.Instant.ofEpochMilli(intent.getLongExtra(AndroidNotifier.EXTRA_RESET_EXPIRY, 0L)) }
+        .getOrNull() ?: return NotificationDestination.Monitor
+    return NotificationDestination.ResetConfirmation(kind, intent.getLongExtra(AndroidNotifier.EXTRA_RESET_RECORD, 0L), grant, expiry)
 }

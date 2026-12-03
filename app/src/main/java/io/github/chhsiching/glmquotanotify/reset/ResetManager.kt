@@ -10,6 +10,7 @@ import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.notify.GqnNotification
 import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
 import io.github.chhsiching.glmquotanotify.notify.Notifier
+import io.github.chhsiching.glmquotanotify.notify.ResetAlerts
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.Account
@@ -66,6 +67,7 @@ class ResetManager(
         private val activeCalls = ConcurrentHashMap<String, String>()
     }
     private val entries = ConcurrentHashMap<String, Entry>()
+    private val resetAlerts = ResetAlerts(store, notifier)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private fun entry(account: Account): Entry = entries.computeIfAbsent(accountId(account)) { Entry() }
     fun observation(account: Account): StateFlow<ResetObservation> = entry(account).state
@@ -108,6 +110,7 @@ class ResetManager(
             e.state.update { it.copy(attempt = attempt) }
             if (!isActive(account) && attempt?.phase == ResetPhase.IN_FLIGHT && allowances != null && allowanceRose(attempt, allowances) &&
                 !clock.now().isBefore(attempt.submittedAt.plusSeconds(2))) {
+                markReconciledUse(account, attempt)
                 if (store.updateReset(account, attempt.request.requestId, null)) {
                     e.state.update { it.copy(attempt = null) }
                     attempt = null
@@ -121,14 +124,23 @@ class ResetManager(
                 }
                 val forceAccepted = accepted != null && e.acceptedRead != accepted.request.requestId
                 val due = e.lastAttempt?.let { Duration.between(it, now) >= Duration.ofMinutes(1) } ?: true
-                if (!due && !forceAccepted) return@launch
+                if (!due && !forceAccepted) {
+                    val current = e.state.value
+                    if (current.trusted && current.list != null) {
+                        resetAlerts.observe(account, current.list, current.list, now, freshAllowance(e, now), isActive(account))
+                    }
+                    return@launch
+                }
                 if (forceAccepted) e.acceptedRead = accepted!!.request.requestId
                 val list = readLocked(account, e, force = forceAccepted)
                 val current = store.resetAttempt(account)
                 if (!isActive(account) && current?.phase == ResetPhase.IN_FLIGHT && list != null &&
                     list.available(now).count { it.kind.name == current.request.resetType } < current.availableCount &&
                     !now.isBefore(current.submittedAt.plusSeconds(2))) {
-                    if (store.updateReset(account, current.request.requestId, null)) e.state.update { it.copy(attempt = null) }
+                    markReconciledUse(account, current)
+                    if (store.updateReset(account, current.request.requestId, null)) {
+                        e.state.update { it.copy(attempt = null) }
+                    }
                 } else if (!isActive(account) && current?.phase == ResetPhase.ACCEPTED && allowances != null && list != null &&
                     current.acceptedAt?.plusSeconds(2)?.let { !now.isBefore(it) } == true) {
                     complete(account, e, current, allowances)
@@ -224,12 +236,17 @@ class ResetManager(
             return null
         }
         e.lastAttempt = now
+        val previous = store.resetListRead(account)?.list
         e.state.update { it.copy(trusted = false) }
         return when (val result = apiFor(account.key).resets()) {
             is GlmResult.Ok -> {
-                val read = store.finishResetListRead(account, id, result.value, null)
+                val observedAt = clock.now()
+                val seeds = resetAlerts.seeds(previous, result.value, observedAt)
+                val read = store.finishResetListRead(account, id, result.value, null, seeds)
                 if (read != null) {
                     e.state.update { it.copy(list = read.list, trusted = true, error = null) }
+                    val alertAt = clock.now()
+                    resetAlerts.observe(account, previous, result.value, alertAt, freshAllowance(e, alertAt), isActive(account))
                     result.value
                 } else null
             }
@@ -239,6 +256,16 @@ class ResetManager(
                 null
             }
         }
+    }
+
+    private suspend fun markReconciledUse(account: Account, attempt: ResetAttempt) {
+        val kind = ResetKind.entries.firstOrNull { it.name == attempt.request.resetType } ?: return
+        resetAlerts.used(account, kind, attempt.request.recordId)
+    }
+
+    private fun freshAllowance(e: Entry, now: Instant): Allowances? = e.latestAllowance?.let { (data, at) ->
+        val age = Duration.between(at, now)
+        data.takeIf { !age.isNegative && age < Duration.ofMinutes(2) }
     }
 
     private fun matchesConfirmation(e: Entry, allowances: Allowances): Boolean {
@@ -259,6 +286,8 @@ class ResetManager(
     private suspend fun complete(account: Account, e: Entry, attempt: ResetAttempt, allowances: Allowances) = withContext(NonCancellable) {
         e.lifecycle.withLock {
             if (store.wasRemoved(account)) return@withLock
+            if (store.resetAttempt(account)?.request?.requestId != attempt.request.requestId) return@withLock
+            markReconciledUse(account, attempt)
             if (!store.updateReset(account, attempt.request.requestId, null)) return@withLock
             val sample = Sample(clock.now(), allowances, e.state.value.list.takeIf { e.state.value.trusted }, accountId(account))
             store.add(account, sample)
