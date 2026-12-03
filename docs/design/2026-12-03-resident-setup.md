@@ -26,3 +26,10 @@ first account fails, `保存失败` remains on the form instead of advancing.
 The Android 16 emulator uses its native system bars, font metrics and
 nonlinear font scaling. In the 200% captures its larger text therefore does
 not scale linearly like the HTML reference; it remains native and readable.
+
+When Android restricts background execution or refuses a service start, the
+app attempts a network-constrained poll on a 15-minute JobScheduler cadence.
+This is an attempted minimum interval rather than a delivery guarantee: Android
+may defer jobs or prevent background execution in the Restricted state. The
+open app retains its ordinary polling cadence, and Self-check reports observed
+attempts and completions rather than invented scheduled times.

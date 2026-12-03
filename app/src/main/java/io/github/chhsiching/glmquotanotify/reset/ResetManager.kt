@@ -10,6 +10,7 @@ import io.github.chhsiching.glmquotanotify.api.ResetUseRequest
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.notify.GqnNotification
 import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
+import io.github.chhsiching.glmquotanotify.notify.AllowanceAlert
 import io.github.chhsiching.glmquotanotify.notify.Notifier
 import io.github.chhsiching.glmquotanotify.notify.ResetAlerts
 import io.github.chhsiching.glmquotanotify.poller.Sample
@@ -59,6 +60,8 @@ class ResetManager(
     private val apiFor: (String) -> GlmApi,
     private val notifier: Notifier,
 ) {
+    private data class ListObservation(val list: ResetList, val observedAt: Instant)
+
     private class Entry {
         val lock = Mutex()
         val lifecycle = Mutex()
@@ -121,8 +124,9 @@ class ResetManager(
             if (store.wasRemoved(account)) return@launch
             loadRead(account, e)
             var attempt = store.resetAttempt(account)
+            if (!isActive(account) && attempt != null) attempt = restoreLegacyTarget(account, attempt)
             update(e) { it.copy(attempt = attempt) }
-            if (!isActive(account) && attempt?.phase == ResetPhase.IN_FLIGHT && allowances != null && allowanceRose(attempt, allowances) &&
+            if (!isActive(account) && attempt?.phase == ResetPhase.IN_FLIGHT && allowances != null && allowanceRose(attempt, allowances, observedAt) &&
                 !clock.now().isBefore(attempt.submittedAt.plusSeconds(2))) {
                 if (attempt.origin == ResetOrigin.AUTOMATIC) {
                     complete(account, e, attempt, allowances)
@@ -151,18 +155,19 @@ class ResetManager(
                     return@launch
                 }
                 if (forceAccepted) e.acceptedRead = accepted!!.request.requestId
-                val list = readLocked(account, e, force = forceAccepted)
+                val read = readLocked(account, e, force = forceAccepted)
                 val current = store.resetAttempt(account)
-                if (!isActive(account) && current?.phase == ResetPhase.IN_FLIGHT && list != null &&
-                    list.available(now).count { it.kind.name == current.request.resetType } < current.availableCount &&
-                    !now.isBefore(current.submittedAt.plusSeconds(2))) {
+                if (!isActive(account) && current?.phase == ResetPhase.IN_FLIGHT && read != null &&
+                    targetSpent(current, read.list, read.observedAt) &&
+                    !read.observedAt.isBefore(current.submittedAt.plusSeconds(2))) {
                     if (current.origin == ResetOrigin.AUTOMATIC) complete(account, e, current, allowances)
                     else {
                         markReconciledUse(account, current)
                         if (store.updateReset(account, current.request.requestId, null)) update(e) { it.copy(attempt = null) }
                     }
-                } else if (!isActive(account) && current?.phase == ResetPhase.ACCEPTED && allowances != null && list != null &&
-                    current.acceptedAt?.plusSeconds(2)?.let { !now.isBefore(it) } == true) {
+                } else if (!isActive(account) && current?.phase == ResetPhase.ACCEPTED && allowances != null && read != null &&
+                    current.acceptedAt?.plusSeconds(2)?.let { !now.isBefore(it) } == true &&
+                    (allowanceRose(current, allowances, observedAt) || targetSpent(current, read.list, read.observedAt))) {
                     complete(account, e, current, allowances)
                 }
             } finally { e.lock.unlock() }
@@ -193,7 +198,7 @@ class ResetManager(
             if (old != null && old.phase != ResetPhase.FAILED) return ResetUseResult.NOT_SENT
             if (automatic != null && old?.failedTarget(kind.name, displayed.record.recordId, displayed.record.grantType) == true)
                 return ResetUseResult.NOT_SENT
-            val list = e.lock.withLock { readLocked(account, e, force = true, preserveTrust = automatic != null) } ?: return ResetUseResult.NOT_SENT
+            val list = e.lock.withLock { readLocked(account, e, force = true, preserveTrust = automatic != null)?.list } ?: return ResetUseResult.NOT_SENT
             if (!matchesConfirmation(e, allowances)) return ResetUseResult.CONFIRM_AGAIN
             val available = list.available(clock.now())
             val chosen = available.firstOrNull { it.kind == kind } ?: return ResetUseResult.CONFIRM_AGAIN
@@ -203,9 +208,12 @@ class ResetManager(
                     it.request.recordId == chosen.record.recordId && it.request.grantType == chosen.record.grantType
             }?.request?.requestId ?: UUID.randomUUID().toString()
             val request = ResetUseRequest("PERSONAL", kind.name, chosen.record.recordId, requestId, chosen.record.grantType)
-            val row = if (kind == ResetKind.FIVE_HOUR) allowances.fiveHour else allowances.weekly
+            val row = allowances.forReset(kind)
             val attempt = ResetAttempt(request, clock.now(), available.count { it.kind == kind }, row?.remainingCredits(), ResetPhase.IN_FLIGHT,
-                origin = if (automatic == null) ResetOrigin.MANUAL else ResetOrigin.AUTOMATIC)
+                origin = if (automatic == null) ResetOrigin.MANUAL else ResetOrigin.AUTOMATIC, naturalRefreshAt = row?.resetTime?.let { deadline ->
+                    if (kind == ResetKind.FIVE_HOUR) listOfNotNull(deadline, allowances.weekly?.resetTime).minOrNull() else deadline
+                },
+                targetExpiresAt = chosen.expiresAt, capacityBefore = row?.usage)
             val started = withContext(NonCancellable) {
                 if (automatic == null) store.beginReset(account, attempt)
                 else store.beginAutomaticReset(account, attempt, AutomaticResetPermit(automatic.fetchedAt, automatic.isOpen) {
@@ -242,7 +250,9 @@ class ResetManager(
                         readLocked(account, e, force = true)
                     }
                     val refreshedAllowance = apiFor(account.key).allowances()
-                    if (refreshedList != null && refreshedAllowance is GlmResult.Ok)
+                    if (refreshedList != null && refreshedAllowance is GlmResult.Ok &&
+                        (allowanceRose(accepted, refreshedAllowance.value, clock.now()) ||
+                            targetSpent(accepted, refreshedList.list, refreshedList.observedAt)))
                         complete(account, e, accepted, refreshedAllowance.value)
                 }
             }
@@ -252,13 +262,27 @@ class ResetManager(
         }
     }
 
+    /** Recover only the exact target from a trusted list read no later than submission. */
+    private suspend fun restoreLegacyTarget(account: Account, attempt: ResetAttempt): ResetAttempt? {
+        if (attempt.targetExpiresAt != null || attempt.phase == ResetPhase.FAILED) return attempt
+        val read = store.resetListRead(account) ?: return attempt
+        val observedAt = read.lastSuccessAt ?: return attempt
+        if (!read.trusted || read.reading || observedAt.isAfter(attempt.submittedAt)) return attempt
+        val target = read.list?.available(attempt.submittedAt)?.singleOrNull {
+            it.kind.name == attempt.request.resetType && it.record.recordId == attempt.request.recordId &&
+                it.record.grantType == attempt.request.grantType
+        } ?: return attempt
+        val restored = attempt.copy(targetExpiresAt = target.expiresAt)
+        return if (store.updateReset(account, attempt.request.requestId, restored)) restored else store.resetAttempt(account)
+    }
+
     private suspend fun loadRead(account: Account, e: Entry) {
         val previous = store.resetListRead(account) ?: return
         e.lastAttempt = previous.startedAt
         update(e) { it.copy(list = previous.list, trusted = previous.trusted && !previous.reading, error = previous.error) }
     }
 
-    private suspend fun readLocked(account: Account, e: Entry, force: Boolean = false, preserveTrust: Boolean = false): ResetList? {
+    private suspend fun readLocked(account: Account, e: Entry, force: Boolean = false, preserveTrust: Boolean = false): ListObservation? {
         val now = clock.now()
         val id = UUID.randomUUID().toString()
         if (!store.beginResetListRead(account, now, id, force)) {
@@ -282,7 +306,7 @@ class ResetManager(
                         update(e) { it.copy(list = read.list, trusted = true, error = null) }
                         val alertAt = clock.now()
                         resetAlerts.observe(account, previous, result.value, alertAt, freshAllowance(e, alertAt), isActive(account))
-                        result.value
+                        ListObservation(result.value, observedAt)
                     } else null
                 }
                 is GlmResult.Err -> {
@@ -309,6 +333,16 @@ class ResetManager(
     ): List<ResetFate> {
         val old = previous?.list ?: return emptyList()
         val seenAt = previous.lastSuccessAt ?: return emptyList()
+        fun stableLastUse(kind: ResetKind): Boolean {
+            val before = if (kind == ResetKind.FIVE_HOUR) old.lastFiveHourResetTime else old.lastWeekResetTime
+            val after = if (kind == ResetKind.FIVE_HOUR) current.lastFiveHourResetTime else current.lastWeekResetTime
+            if (before == null || before != after) return false
+            val at = runCatching {
+                java.time.LocalDateTime.parse(before, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                    .atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toInstant()
+            }.getOrNull() ?: return false
+            return !at.isAfter(seenAt)
+        }
         val candidates = old.available(seenAt).mapNotNull { reset ->
             val records = if (reset.kind == ResetKind.FIVE_HOUR) current.fiveHourResets else current.weekResets
             val present = records.firstOrNull { it.recordId == reset.record.recordId }
@@ -319,7 +353,8 @@ class ResetManager(
                 !seenAt.isBefore(reset.expiresAt.minusSeconds(60)) && !now.isAfter(reset.expiresAt.plusSeconds(60))
             val sameRecord = present == null ||
                 (present.expireTime == reset.record.expireTime && present.grantType == reset.record.grantType)
-            val expiredUnused = sameRecord && nearBoundary && lastResetBefore == lastResetAfter
+            val expiredUnused = sameRecord && !now.isBefore(reset.expiresAt) &&
+                (nearBoundary || stableLastUse(reset.kind)) && lastResetBefore == lastResetAfter
             ResetFate(reset.kind, reset.record.recordId, reset.expiresAt,
                 if (expiredUnused) ResetFateKind.EXPIRED_UNUSED else ResetFateKind.BLOCKED)
         }
@@ -334,9 +369,12 @@ class ResetManager(
         }
         fun observedFate(reset: ResetFate): ResetFate {
             val (data, at) = latest
-            if (at.isBefore(reset.expiresAt) || at.isAfter(reset.expiresAt.plusSeconds(60)) || at.isAfter(now)) return reset
+            val stable = stableLastUse(reset.kind)
+            if (at.isBefore(reset.expiresAt) || at.isAfter(now) ||
+                (!stable && at.isAfter(reset.expiresAt.plusSeconds(60)))) return reset
             val before = history.asSequence().filter {
-                it.fetchedAt.isBefore(reset.expiresAt) && !it.fetchedAt.isBefore(reset.expiresAt.minusSeconds(120)) &&
+                it.fetchedAt.isBefore(reset.expiresAt) &&
+                    !it.fetchedAt.isBefore(if (stable) seenAt else reset.expiresAt.minusSeconds(120)) &&
                     row(it.allowances, reset.kind) != null
             }.maxByOrNull { it.fetchedAt } ?: return reset
             val a = row(before.allowances, reset.kind) ?: return reset
@@ -355,7 +393,7 @@ class ResetManager(
                 return reset.copy(outcome = ResetFateKind.BLOCKED)
             }
             if (aUsed == null || bUsed == null || scheduled == null || scheduled != b.resetTime ||
-                !scheduled.isAfter(reset.expiresAt) || bUsed < aUsed) return reset
+                !scheduled.isAfter(at) || bUsed < aUsed) return reset
             return reset.copy(credits = bUsed.takeIf { at == reset.expiresAt || aUsed == bUsed })
         }
         return candidates.map { fate ->
@@ -382,10 +420,32 @@ class ResetManager(
         return latest == allowances && !age.isNegative && age < Duration.ofMinutes(2) && !refreshDue
     }
 
-    private fun allowanceRose(attempt: ResetAttempt, allowances: Allowances): Boolean {
-        val row = if (attempt.request.resetType == ResetKind.FIVE_HOUR.name) allowances.fiveHour else allowances.weekly
+    private fun targetSpent(attempt: ResetAttempt, list: ResetList, observedAt: Instant): Boolean {
+        val expiresAt = attempt.targetExpiresAt ?: return false
+        if (!observedAt.isBefore(expiresAt)) return false
+        val rows = when (attempt.request.resetType) {
+            ResetKind.FIVE_HOUR.name -> list.fiveHourResets
+            ResetKind.WEEK.name -> list.weekResets
+            else -> return false
+        }
+        val target = rows.firstOrNull { it.recordId == attempt.request.recordId } ?: return true
+        val actualExpiry = runCatching {
+            java.time.LocalDateTime.parse(target.expireTime, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                .atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toInstant()
+        }.getOrNull()
+        return target.grantType == attempt.request.grantType && actualExpiry == expiresAt && !target.available
+    }
+
+    private fun allowanceRose(attempt: ResetAttempt, allowances: Allowances, observedAt: Instant): Boolean {
+        val kind = ResetKind.entries.firstOrNull { it.name == attempt.request.resetType } ?: return false
+        val row = allowances.forReset(kind)
+        val deadline = attempt.naturalRefreshAt ?: return false
+        if (observedAt.isBefore(attempt.submittedAt.plusSeconds(2)) || !observedAt.isBefore(deadline)) return false
         val before = attempt.remainingBefore ?: return false
-        return row?.remainingCredits()?.let { it > before } == true
+        val capacity = attempt.capacityBefore ?: return false
+        val after = row?.remainingCredits() ?: return false
+        return capacity.isFinite() && capacity > 0 && row.usage == capacity &&
+            before.isFinite() && before in 0.0..capacity && after.isFinite() && after in 0.0..capacity && after > before
     }
 
     private suspend fun complete(account: Account, e: Entry, attempt: ResetAttempt, allowances: Allowances?) = withContext(NonCancellable) {
@@ -394,9 +454,10 @@ class ResetManager(
             if (store.resetAttempt(account)?.request?.requestId != attempt.request.requestId) return@withLock
             markReconciledUse(account, attempt)
             val resetKind = if (attempt.request.resetType == ResetKind.FIVE_HOUR.name) ResetKind.FIVE_HOUR else ResetKind.WEEK
-            val kind = if (resetKind == ResetKind.FIVE_HOUR) "5 小时额度" else "每周额度"
+            val identity = AllowanceAlert.forKind(resetKind)
+            val kind = identity.label
             val automatic = attempt.origin == ResetOrigin.AUTOMATIC
-            val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, kind, attempt.remainingBefore?.let { it <= 0 } == true)
+            val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, identity, attempt.remainingBefore?.let { it <= 0 } == true)
             val completedAt = clock.now()
             val completion = if (automatic) AutomaticResetCompletion(attempt.request.requestId, resetKind, completedAt) else null
             if (!store.completeReset(account, attempt.request.requestId, completion)) return@withLock

@@ -297,10 +297,19 @@ One Gradle module, `app`; the boundaries are packages under
 
 The expiry ledger uses successful Reset-list observations around the validity
 boundary. A disappearance or unavailable record before expiry, a changed
-Reset timestamp, or an unresolved use cannot prove an unused expiry. Its value
-comes from a boundary Sample, or equal readings on both sides in the same
-allowance period. If no reading supports a value, the ledger keeps it unknown;
-when monitoring misses the boundary, it does not invent an expiry.
+Reset timestamp, or an unresolved use cannot prove an unused expiry. Across a
+longer gap, a valid unchanged server last-use time can establish an unused
+expiry. Its value comes from a boundary Sample, or equal readings on both sides
+in the same allowance period. If no reading supports a value, it stays unknown.
+
+Older pending requests that lack the target expiry can recover it only from a
+still-trusted matching list read no later than submission. Without that evidence
+the request stays unresolved and is not replayed. Old `BLOCKED` fate markers
+used the submission instant for a completed use and the expiry instant for an
+ambiguous fate; a marker earlier than the currently available record's expiry
+therefore blocks a repeat. An old marker equal to that expiry is indistinguishable
+from an ambiguous fate and remains eligible, while a reused record ID with a later
+expiry can be conservatively blocked by an earlier old marker.
 
 The seam (package `seam`) is what every test drives: `FakeGlmApi` (scripted
 from a scenario, a queue of answers per call when one must change over time,

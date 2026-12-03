@@ -3,6 +3,7 @@ package io.github.chhsiching.glmquotanotify.notify
 import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import io.github.chhsiching.glmquotanotify.clock.PeakHours
 import io.github.chhsiching.glmquotanotify.forecast.BurnRate
 import io.github.chhsiching.glmquotanotify.forecast.RateSource
 import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
@@ -22,11 +23,20 @@ import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.Format
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalTime
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
+
+/** The stored aliases are kept for existing alert deduplication data. */
+enum class AllowanceAlert(val kind: ResetKind, val storedKey: String, val label: String) {
+    FIVE_HOUR(ResetKind.FIVE_HOUR, "5 小时额度", "5 小时额度"),
+    WEEK(ResetKind.WEEK, "每周额度", "每周额度");
+
+    companion object {
+        fun forKind(kind: ResetKind): AllowanceAlert = entries.first { it.kind == kind }
+    }
+}
 
 /** The last observation and sent tiers for one account and allowance. */
 data class AlertProgress(val resetTime: Instant?, val share: Double, val sent: Set<Int>)
@@ -47,16 +57,16 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
     }
 
     /** Coalesces a manual success with the same allowance's recovery transition. */
-    suspend fun markManualReset(account: Account, label: String, wasExhausted: Boolean): Boolean = lock(account).withLock {
-        val previous = store.alertProgress(account, label) ?: return@withLock false
+    suspend fun markManualReset(account: Account, identity: AllowanceAlert, wasExhausted: Boolean): Boolean = lock(account).withLock {
+        val previous = store.alertProgress(account, identity.storedKey) ?: return@withLock false
         if (previous.share <= 0) {
-            store.saveAlertProgress(account, label, previous.copy(sent = previous.sent + MANUAL_RECOVERY))
+            store.saveAlertProgress(account, identity.storedKey, previous.copy(sent = previous.sent + MANUAL_RECOVERY))
             false
         } else if (wasExhausted && RECOVERY_EMITTED in previous.sent) {
             true
         } else {
             if (wasExhausted && RECOVERY_PENDING in previous.sent) {
-                store.saveAlertProgress(account, label, previous.copy(sent = previous.sent - RECOVERY_PENDING + RECOVERY_EMITTED))
+                store.saveAlertProgress(account, identity.storedKey, previous.copy(sent = previous.sent - RECOVERY_PENDING + RECOVERY_EMITTED))
             }
             false
         }
@@ -88,9 +98,9 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             val reset = available.firstOrNull { it.kind == kind } ?: return emptyList()
             return listOf(NotificationAction("使用重置额度", NotificationDestination.ResetConfirmation(reset)))
         }
-        check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,
+        check(account, AllowanceAlert.FIVE_HOUR, allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,
             forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS, settings = settings, resetAction = action(ResetKind.FIVE_HOUR))
-        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate,
+        check(account, AllowanceAlert.WEEK, allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate,
             forecastEndEnabled = true, settings = settings, resetAction = action(ResetKind.WEEK))
     }
 
@@ -128,16 +138,16 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             PeakHoursAlert.OFF -> return
         }
         val local = now.atZone(DISPLAY_ZONE)
-        if (local.dayOfWeek.value > 5 || !notifier.canPost("notices")) return
+        if (!PeakHours.isWeekday(local.toLocalDate()) || !notifier.canPost("notices")) return
         val day = local.toLocalDate().toString()
         val time = local.toLocalTime()
         val progress = store.pollAlertProgress(account)
         when {
-            !time.isBefore(LocalTime.of(14, 0).minusMinutes(lead)) && time.isBefore(LocalTime.of(14, 0)) && (progress.peakStartDay == null || day > progress.peakStartDay) -> {
+            !time.isBefore(PeakHours.START.minusMinutes(lead)) && time.isBefore(PeakHours.START) && (progress.peakStartDay == null || day > progress.peakStartDay) -> {
                 notifier.post(GqnNotification("notices", "${prefix}${lead} 分钟后进入高峰时段", "按标准积分消耗，持续到 18:00", accountId = accountId(account)))
                 store.savePollAlertProgress(account, progress.copy(peakStartDay = day))
             }
-            !time.isBefore(LocalTime.of(18, 0)) && (progress.peakEndDay == null || day > progress.peakEndDay) -> {
+            !time.isBefore(PeakHours.END) && !time.isAfter(PeakHours.END.plusMinutes(1)) && (progress.peakEndDay == null || day > progress.peakEndDay) -> {
                 notifier.post(GqnNotification("notices", "${prefix}高峰时段已结束", "非高峰时段积分消耗 50%", accountId = accountId(account)))
                 store.savePollAlertProgress(account, progress.copy(peakEndDay = day))
             }
@@ -145,23 +155,24 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
     }
 
     private suspend fun check(
-        account: Account, label: String, allowance: Allowance?, prefix: String,
+        account: Account, identity: AllowanceAlert, allowance: Allowance?, prefix: String,
         now: Instant, rate: BurnRate?, forecastEndEnabled: Boolean, settings: AlertSettings,
         resetAction: List<NotificationAction>,
     ) {
         allowance ?: return
+        val label = identity.label
         val remaining = Format.remaining(allowance)
         val cap = allowance.usage?.takeIf { it > 0 }
         val share = if (remaining != null && cap != null) remaining / cap
             else allowance.percentageUsed?.let { (100 - it) / 100 } ?: return
         val reset = allowance.resetTime
-        val previous = store.alertProgress(account, label)
+        val previous = store.alertProgress(account, identity.storedKey)
         val tiers = previous?.sent?.toMutableSet() ?: mutableSetOf()
         val wasExhausted = previous?.share?.let { it <= 0 } == true
         val manualRecovery = MANUAL_RECOVERY in tiers
         val pendingAutomatic = store.resetAttempt(account)?.let {
             it.origin == ResetOrigin.AUTOMATIC && it.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED) &&
-                (if (label == "5 小时额度") it.request.resetType == ResetKind.FIVE_HOUR.name else it.request.resetType == ResetKind.WEEK.name)
+                it.request.resetType == identity.kind.name
         } == true
         val newPeriod = previous != null && previous.resetTime != reset &&
             ((previous.resetTime != null && previous.resetTime <= now) || share > previous.share)
@@ -181,7 +192,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             val text = reset?.takeIf { it > now }
                 ?.let { Format.dur(Duration.between(now, it), ceil = true) + "后重置" }.orEmpty()
             postOnce(EXHAUSTED, notification("alerts", "${prefix}${label}已用完", text, resetAction))
-            store.saveAlertProgress(account, label, AlertProgress(reset, share, tiers))
+            store.saveAlertProgress(account, identity.storedKey, AlertProgress(reset, share, tiers))
             return
         }
         if (wasExhausted) {
@@ -208,7 +219,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
                 "$basis，重置时剩 ${Math.round(left / cap * 100)}%"
             } else {
                 "$basis，预计 ${Format.whenText(end, now)} 用完" +
-                    if (label == "每周额度") "" else "，比重置早 ${Format.dur(Duration.between(end, reset))}"
+                    if (identity == AllowanceAlert.WEEK) "" else "，比重置早 ${Format.dur(Duration.between(end, reset))}"
             }
         }
         if (forecastEndEnabled && end != null && reset != null && end > now && end < reset &&
@@ -233,7 +244,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
                 else postOnce(percentTier, notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
             }
         }
-        store.saveAlertProgress(account, label, AlertProgress(reset, share, tiers))
+        store.saveAlertProgress(account, identity.storedKey, AlertProgress(reset, share, tiers))
     }
 
     private companion object {

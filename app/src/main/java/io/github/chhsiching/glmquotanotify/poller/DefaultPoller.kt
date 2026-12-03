@@ -6,6 +6,7 @@ import io.github.chhsiching.glmquotanotify.api.GlmApi
 import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.reset.available
+import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.reset.ResetManager
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
@@ -36,7 +37,7 @@ fun pollCadence(allowances: Allowances?, now: Instant, restricted: Boolean, rese
 }
 
 private fun Allowance.isAtStake(): Boolean {
-    val left = remaining ?: if (usage != null && used != null) usage - used else null
+    val left = remainingCredits()
     return if (usage != null && usage > 0 && left != null) left <= usage * 0.30
     else percentageUsed?.let { it >= 70.0 } == true
 }

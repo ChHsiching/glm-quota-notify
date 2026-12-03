@@ -83,7 +83,7 @@ internal fun ModelBreakdown(detail: UsageDetail?, tokens: Boolean) {
                         horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("${compact(model.totalTokens)} Token", style = type.label, color = colors.textSecondary)
                         Text("${number(model.totalCredits)} 积分", style = type.label, color = colors.textSecondary)
-                        Text("暂无 次调用", style = type.label, color = colors.textSecondary)
+                        Text("调用次数暂无", style = type.label, color = colors.textSecondary)
                     }
                 }
             }

@@ -39,6 +39,21 @@ import java.time.Instant
 import java.time.LocalTime
 import java.util.Locale
 
+private enum class SelfCheckVerdict(val text: String) {
+    ON_DEMAND("按需模式，仅打开应用时更新"),
+    ALERTS_UNAVAILABLE("无法发送提醒"),
+    BATTERY_NOT_EXEMPT("电池优化未设置"),
+    ALARM_UNAVAILABLE("精确闹钟未设置"),
+    RESTRICTED("监控正被系统限制"),
+    STOPPED("监控未运行"),
+    WATCHDOG_UNAVAILABLE("监控无法自动恢复"),
+    CLOCK_OFFSET("时钟偏差超过 10 秒"),
+    UPDATE_FAILED("无法更新额度"),
+    NIGHT_INTERRUPTED("昨夜监控中断"),
+    UNCONFIRMED("监控状态未确认"),
+    HEALTHY("监控在后台正常运行"),
+}
+
 private data class SelfCheckPeriod(val runs: List<ResidentRun>, val now: Instant) {
     private val gapGroups: List<List<ResidentRun>> get() {
         val missing = runs.filter {
@@ -132,38 +147,38 @@ fun SelfCheckPage(model: AppModel) {
         "更新间隔 $text"
     }
     val verdict = when {
-        model.monitoringMode == MonitoringMode.ON_DEMAND -> "按需模式，仅打开应用时更新"
-        !status.notificationsAllowed || !model.selfCheckAlertsAvailable -> "无法发送提醒"
-        !status.batteryExempt -> "电池优化未设置"
-        !status.exactAlarmAllowed -> "精确闹钟未设置"
-        model.selfCheckRestricted -> "监控正被系统限制"
-        !model.selfCheckServiceRunning -> "监控未运行"
-        !model.selfCheckWatchdogArmed -> "监控无法自动恢复"
-        offset != null && (offset > 10_000 || offset < -10_000) -> "时钟偏差超过 10 秒"
-        model.accountLatest.values.any { it.error != null } || model.lastError != null -> "无法更新额度"
-        nightInterruption != null -> "昨夜监控中断"
-        offset == null || model.accountLatest.isEmpty() -> "监控状态未确认"
-        else -> "监控在后台正常运行"
+        model.monitoringMode == MonitoringMode.ON_DEMAND -> SelfCheckVerdict.ON_DEMAND
+        !status.notificationsAllowed || !model.selfCheckAlertsAvailable -> SelfCheckVerdict.ALERTS_UNAVAILABLE
+        !status.batteryExempt -> SelfCheckVerdict.BATTERY_NOT_EXEMPT
+        !status.exactAlarmAllowed -> SelfCheckVerdict.ALARM_UNAVAILABLE
+        model.selfCheckRestricted -> SelfCheckVerdict.RESTRICTED
+        !model.selfCheckServiceRunning -> SelfCheckVerdict.STOPPED
+        !model.selfCheckWatchdogArmed -> SelfCheckVerdict.WATCHDOG_UNAVAILABLE
+        offset != null && (offset > 10_000 || offset < -10_000) -> SelfCheckVerdict.CLOCK_OFFSET
+        model.accountLatest.values.any { it.error != null } || model.lastError != null -> SelfCheckVerdict.UPDATE_FAILED
+        nightInterruption != null -> SelfCheckVerdict.NIGHT_INTERRUPTED
+        offset == null || model.accountLatest.isEmpty() -> SelfCheckVerdict.UNCONFIRMED
+        else -> SelfCheckVerdict.HEALTHY
     }
     val caption = when (verdict) {
-        "按需模式，仅打开应用时更新" -> "不在后台运行，不发送提醒"
-        "无法发送提醒" -> if (!status.notificationsAllowed) "通知权限未开启" else "提醒通道未开启"
-        "电池优化未设置", "精确闹钟未设置" -> "系统会限制后台运行"
-        "监控正被系统限制" -> listOfNotNull(runtime, interval).joinToString("，").ifEmpty { "暂无运行记录" }
-        "时钟偏差超过 10 秒" -> "已按服务器校时"
-        "监控无法自动恢复" -> "系统会限制后台运行"
-        "监控未运行" -> "未运行"
-        "监控状态未确认" -> "暂无"
-        "无法更新额度" -> if (model.lastError is GlmError.Network) "网络连接失败" else "暂无"
-        "昨夜监控中断" -> "当前运行正常"
-        else -> runtime ?: "当前运行正常"
+        SelfCheckVerdict.ON_DEMAND -> "不在后台运行，不发送提醒"
+        SelfCheckVerdict.ALERTS_UNAVAILABLE -> if (!status.notificationsAllowed) "通知权限未开启" else "提醒通道未开启"
+        SelfCheckVerdict.BATTERY_NOT_EXEMPT, SelfCheckVerdict.ALARM_UNAVAILABLE,
+        SelfCheckVerdict.WATCHDOG_UNAVAILABLE -> "系统会限制后台运行"
+        SelfCheckVerdict.RESTRICTED -> listOfNotNull(runtime, interval).joinToString("，").ifEmpty { "暂无运行记录" }
+        SelfCheckVerdict.CLOCK_OFFSET -> "已按服务器校时"
+        SelfCheckVerdict.STOPPED -> "未运行"
+        SelfCheckVerdict.UNCONFIRMED -> "暂无"
+        SelfCheckVerdict.UPDATE_FAILED -> if (model.lastError is GlmError.Network) "网络连接失败" else "暂无"
+        SelfCheckVerdict.NIGHT_INTERRUPTED -> "当前运行正常"
+        SelfCheckVerdict.HEALTHY -> runtime ?: "当前运行正常"
     }
-    val healthy = verdict == "监控在后台正常运行"
-    val neutral = model.monitoringMode == MonitoringMode.ON_DEMAND
+    val healthy = verdict == SelfCheckVerdict.HEALTHY
+    val neutral = verdict == SelfCheckVerdict.ON_DEMAND
     val accent = when {
         healthy -> colors.successText
         neutral -> colors.textSecondary
-        verdict == "无法发送提醒" -> colors.dangerText
+        verdict == SelfCheckVerdict.ALERTS_UNAVAILABLE -> colors.dangerText
         else -> colors.warningText
     }
     val local = now.atZone(DISPLAY_ZONE)
@@ -199,9 +214,9 @@ fun SelfCheckPage(model: AppModel) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = (24 * spacing).dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(if (healthy) GqnIcons.Check else if (verdict == "无法发送提醒") GqnIcons.Close else GqnIcons.Info,
+                Icon(if (healthy) GqnIcons.Check else if (verdict == SelfCheckVerdict.ALERTS_UNAVAILABLE) GqnIcons.Close else GqnIcons.Info,
                     contentDescription = null, tint = accent, modifier = Modifier.size((12 * scale).dp))
-                Text(verdict, style = type.body, color = if (healthy || neutral) colors.textPrimary else accent)
+                Text(verdict.text, style = type.body, color = if (healthy || neutral) colors.textPrimary else accent)
             }
             Text(caption, Modifier.padding(top = 4.dp), style = type.bodyRelaxed, color = colors.textSecondary)
             Text("运行记录", Modifier.padding(top = 24.dp, bottom = 8.dp),
@@ -266,7 +281,7 @@ fun SelfCheckPage(model: AppModel) {
                     }) { SelfCheckValue(offset?.let { "${kotlin.math.abs(it / 1_000)} 秒" } ?: "暂无") }
                 }
             }
-            if (model.selfCheckNotificationFailure && verdict != "无法发送提醒") {
+            if (model.selfCheckNotificationFailure && verdict != SelfCheckVerdict.ALERTS_UNAVAILABLE) {
                 Text("无法发送提醒", Modifier.padding(top = 8.dp), style = type.body, color = colors.dangerText)
             }
             if (model.monitoringMode == MonitoringMode.RESIDENT) {

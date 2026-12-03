@@ -2,7 +2,7 @@ package io.github.chhsiching.glmquotanotify.plan
 
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import java.time.Instant
-import java.time.ZoneOffset
+import io.github.chhsiching.glmquotanotify.clock.PeakHours
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -26,23 +26,8 @@ interface PlanPrices {
 }
 
 object WeekdayPrices : PlanPrices {
-    private val zone = ZoneOffset.ofHours(8)
-    override fun price(at: Double): Double {
-        val local = Instant.ofEpochMilli(at.toLong()).atZone(zone)
-        return if (local.dayOfWeek.value <= 5 && local.hour in 14..17) 1.0 else 0.5
-    }
-    override fun nextBoundary(at: Double): Double {
-        val local = Instant.ofEpochMilli(at.toLong()).atZone(zone)
-        for (offset in 0L..8L) {
-            val day = local.toLocalDate().plusDays(offset)
-            if (day.dayOfWeek.value > 5) continue
-            for (hour in listOf(14, 18)) {
-                val boundary = day.atTime(hour, 0).toInstant(zone).toEpochMilli().toDouble()
-                if (boundary > at) return boundary
-            }
-        }
-        return Double.POSITIVE_INFINITY
-    }
+    override fun price(at: Double): Double = PeakHours.price(Instant.ofEpochMilli(at.toLong()))
+    override fun nextBoundary(at: Double): Double = PeakHours.nextBoundary(Instant.ofEpochMilli(at.toLong())).toEpochMilli().toDouble()
 }
 
 data class PlanReset(val kind: ResetKind, val expiresAt: Double, val recordId: String)

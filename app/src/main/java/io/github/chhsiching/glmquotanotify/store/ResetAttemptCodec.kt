@@ -25,6 +25,9 @@ internal object ResetAttemptCodec {
         value.remainingBefore?.let { put("remainingBefore", JsonPrimitive(it)) }
         put("phase", JsonPrimitive(value.phase.name))
         put("origin", JsonPrimitive(value.origin.name))
+        value.naturalRefreshAt?.let { put("naturalRefreshAt", JsonPrimitive(it.toEpochMilli())) }
+        value.targetExpiresAt?.let { put("targetExpiresAt", JsonPrimitive(it.toEpochMilli())) }
+        value.capacityBefore?.let { put("capacityBefore", JsonPrimitive(it)) }
         value.acceptedAt?.let { put("acceptedAt", JsonPrimitive(it.toEpochMilli())) }
         value.failure?.let { put("failure", JsonPrimitive(it)) }
     }).toString()
@@ -41,6 +44,9 @@ internal object ResetAttemptCodec {
             (json["acceptedAt"] as? JsonPrimitive)?.longOrNull?.let(Instant::ofEpochMilli),
             (json["failure"] as? JsonPrimitive)?.content,
             (json["origin"] as? JsonPrimitive)?.content?.let { runCatching { ResetOrigin.valueOf(it) }.getOrNull() } ?: ResetOrigin.MANUAL,
+            (json["naturalRefreshAt"] as? JsonPrimitive)?.longOrNull?.let(Instant::ofEpochMilli),
+            (json["targetExpiresAt"] as? JsonPrimitive)?.longOrNull?.let(Instant::ofEpochMilli),
+            (json["capacityBefore"] as? JsonPrimitive)?.doubleOrNull,
         )
     }
 }

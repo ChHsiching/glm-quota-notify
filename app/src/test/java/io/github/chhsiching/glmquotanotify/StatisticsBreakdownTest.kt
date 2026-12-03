@@ -191,7 +191,7 @@ class StatisticsBreakdownTest {
         compose.onNodeWithText("25%").assertExists()
         compose.onNodeWithText("6 万 Token").assertExists()
         compose.onNodeWithText("300 积分").assertExists()
-        compose.onAllNodesWithText("暂无 次调用").assertCountEquals(2)
+        compose.onAllNodesWithText("调用次数暂无").assertCountEquals(2)
         compose.onNodeWithText("999").assertExists()
 
         compose.onNodeWithText("Token").performScrollTo().performClick()

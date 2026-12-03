@@ -43,6 +43,7 @@ import io.github.chhsiching.glmquotanotify.plan.PlanReason
 import io.github.chhsiching.glmquotanotify.plan.PlanAction
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.reset.remainingCredits
+import io.github.chhsiching.glmquotanotify.reset.forReset
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnShapes
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Duration
@@ -261,7 +262,7 @@ private fun ResetPriority() {
 internal fun ResetConfirmationOverlay(model: AppModel) {
     val kind = model.resetConfirmation ?: return
     val record = model.resetsInHand.firstOrNull { it.kind == kind } ?: return
-    val allowance = (if (kind == ResetKind.FIVE_HOUR) model.allowances?.fiveHour else model.allowances?.weekly) ?: return
+    val allowance = model.allowances?.forReset(kind) ?: return
     val remaining = allowance.remainingCredits() ?: return
     val gain = model.resetGain(kind)
     val weeklyLeft = model.allowances?.weekly?.remainingCredits()
@@ -284,6 +285,13 @@ internal fun ResetConfirmationOverlay(model: AppModel) {
             }
             Hint("可恢复 ${Format.num(gain)} 积分")
             if (capped) Hint("受每周额度限制，最多可用 ${Format.num(weeklyLeft)} 积分", warning = true)
+            else allowance.resetTime?.let { refresh ->
+                val until = Duration.between(model.serverNow, refresh)
+                if (!until.isNegative && !until.isZero && until < Duration.ofHours(3)) {
+                    val label = if (kind == ResetKind.FIVE_HOUR) "5 小时额度" else "每周额度"
+                    Hint("$label ${Format.dur(until, ceil = true)}后刷新", warning = true)
+                }
+            }
             Hint("现在重置会丢掉 ${Format.num(remaining)} 积分", warning = true)
             if (kind == ResetKind.WEEK) Hint("5 小时额度同时重置")
             Hint("消耗 1 次重置额度，${monthDay(record.expiresAt)}过期，重置后无法撤销")

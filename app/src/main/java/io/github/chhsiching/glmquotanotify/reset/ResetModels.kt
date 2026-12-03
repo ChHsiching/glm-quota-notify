@@ -19,7 +19,7 @@ data class AvailableReset(val kind: ResetKind, val record: ResetRecord, val expi
 enum class ResetPhase { IN_FLIGHT, ACCEPTED, FAILED }
 
 /** A durable outcome of a Reset observed for one account. */
-enum class ResetFateKind { EXPIRED_UNUSED, BLOCKED }
+enum class ResetFateKind { EXPIRED_UNUSED, BLOCKED, USED }
 
 data class ResetFate(
     val kind: ResetKind,
@@ -28,6 +28,11 @@ data class ResetFate(
     val outcome: ResetFateKind,
     val credits: Double? = null,
 )
+
+/** Older used markers held the submit time; ambiguous fates held the target expiry. */
+internal fun blocksResetRepeat(outcome: ResetFateKind, markerAt: Instant, targetExpiresAt: Instant?): Boolean =
+    outcome == ResetFateKind.USED || (outcome == ResetFateKind.BLOCKED &&
+        targetExpiresAt != null && markerAt.isBefore(targetExpiresAt))
 
 enum class ResetOrigin { MANUAL, AUTOMATIC }
 
@@ -64,6 +69,9 @@ data class ResetAttempt(
     val acceptedAt: Instant? = null,
     val failure: String? = null,
     val origin: ResetOrigin = ResetOrigin.MANUAL,
+    val naturalRefreshAt: Instant? = null,
+    val targetExpiresAt: Instant? = null,
+    val capacityBefore: Double? = null,
 )
 
 /** A refused target needs the owner's explicit retry, which reuses its request id. */
@@ -85,9 +93,15 @@ fun ResetList.available(now: Instant): List<AvailableReset> {
 
 fun Allowance.remainingCredits(): Double? = remaining ?: if (usage != null && used != null) usage - used else null
 
+/** The allowance restored by a Reset of this kind. */
+fun Allowances.forReset(kind: ResetKind): Allowance? = when (kind) {
+    ResetKind.FIVE_HOUR -> fiveHour
+    ResetKind.WEEK -> weekly
+}
+
 /** The amount a Reset can make usable, accounting for the Weekly Cycle. */
 fun Allowances.resetGain(kind: ResetKind): Double {
-    val row = if (kind == ResetKind.FIVE_HOUR) fiveHour else weekly
+    val row = forReset(kind)
     val cap = row?.usage ?: return 0.0
     val left = row.remainingCredits() ?: return 0.0
     if (!cap.isFinite() || !left.isFinite() || cap <= 0) return 0.0

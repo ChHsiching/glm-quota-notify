@@ -116,9 +116,9 @@ internal fun periodRecords(readings: List<PeriodReading>, now: Instant): List<Pe
 internal fun wasteFor(records: List<PeriodRecord>, now: Instant, weeks12: Boolean, fates: List<ResetFate> = emptyList()): WastedCredits {
     val cycles = records.filter { it.kind == PeriodKind.WEEKLY }
     val current = cycles.firstOrNull { it.inProgress }
-    val start = if (weeks12) now.minus(Duration.ofDays(84)) else current?.start
-    if (start == null) return WastedCredits(0.0, 0.0, 0.0, 0.0)
     val end = if (weeks12) current?.start ?: now else now
+    val start = if (weeks12) end.minus(Duration.ofDays(84)) else current?.start
+    if (start == null) return WastedCredits(0.0, 0.0, 0.0, 0.0)
     val windows = records.filter {
         it.kind == PeriodKind.FIVE_HOUR && !it.inProgress && !it.end.isAfter(end) && it.end.isAfter(start)
     }
