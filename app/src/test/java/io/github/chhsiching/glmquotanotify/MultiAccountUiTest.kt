@@ -162,4 +162,20 @@ class MultiAccountUiTest {
         compose.runOnIdle { assertThat(model?.screen).isEqualTo(AppModel.Screen.MONITOR) }
     }
 
+    @Test
+    fun `a cold refused-key route opens the intended editor before any retry`() {
+        val first = Account("小明", "first-test-key")
+        val second = Account("工作机", "second-test-key")
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), listOf(first, second))
+        val api = graph.apiFor(second.key) as FakeGlmApi
+        var model: AppModel? = null
+        val route = AccountRoute(accountId(second), 1,
+            io.github.chhsiching.glmquotanotify.notify.NotificationDestination.EditAccount)
+        compose.setContent { App(graph, darkTheme = false, notificationRoute = route, onModel = { model = it }) }
+        compose.waitUntil(timeoutMillis = 5_000) { model?.screen == AppModel.Screen.ACCOUNT }
+        compose.runOnIdle {
+            assertThat(model?.form?.editing).isEqualTo(second)
+            assertThat(api.requests.filter { it.call == GlmCall.ALLOWANCES }).isEmpty()
+        }
+    }
 }

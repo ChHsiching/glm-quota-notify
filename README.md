@@ -218,6 +218,12 @@ examples add the prototype's `使用重置额度` action for rendering only; the
 Reset availability and confirmation belong to the later Reset tickets. Until
 then, the production notification opens the Monitor Page.
 
+The runner also accepts `notif=peaksoon|peakend|failed|badkey`. These use the
+shared fake scenarios, fixed clock, and recorded notification content; the
+failed example seeds a successful sample 12 minutes earlier and two failed
+polls. Retry and refused-key destinations are the same typed routes used by
+the app.
+
 The screenshot script expands Android's own notification surface; its layout
 and interaction depend on the emulator's System UI and differ from the
 HyperOS illustration in the prototype. `GQN_NOTIF_SHADE_HEADS=1` uses the

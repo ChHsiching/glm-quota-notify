@@ -104,6 +104,19 @@ class SeamActivity : ComponentActivity() {
             else -> GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
         }
         if (mode == "ondemand") runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
+        if (notification == "failed" || notification == "badkey") {
+            val fake = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+            if (notification == "failed") {
+                val clock = graph.clock as FixedClock
+                clock.set(scenario.now.minusSeconds(12 * 60))
+                runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+                clock.set(scenario.now)
+                fake.failAlways(GlmCall.ALLOWANCES, GlmError.Network("fixture offline"))
+                runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+            } else {
+                fake.failAlways(GlmCall.ALLOWANCES, GlmError.KeyRefused("令牌已过期或验证不正确"))
+            }
+        }
         if (state == "night") runBlocking {
             val endDate = scenario.now.atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toLocalDate()
             val first = endDate.atTime(1, 10).atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toInstant()
@@ -183,6 +196,10 @@ class SeamActivity : ComponentActivity() {
                                 "weekout" -> "alerts" to "每周额度已用完"
                                 "resetsoon" -> "notices" to "5 小时额度 25 分钟后重置"
                                 "recovered" -> "alerts" to "5 小时额度已重置"
+                                "peaksoon" -> "notices" to "10 分钟后进入高峰时段"
+                                "peakend" -> "notices" to "高峰时段已结束"
+                                "failed" -> "alerts" to "无法更新额度"
+                                "badkey" -> "alerts" to "Key 已失效"
                                 else -> return@launch
                             }
                             val recorded = graph.notifier as RecordingNotifier
@@ -191,7 +208,7 @@ class SeamActivity : ComponentActivity() {
                                 if (found != null) {
                                     // These previews exercise the native expanded action which the Reset ticket will activate.
                                     val actions = if (notification in setOf("low15", "pace", "out", "weeklow", "weekout"))
-                                        listOf("使用重置额度") else found.actions
+                                        listOf(io.github.chhsiching.glmquotanotify.notify.NotificationAction("使用重置额度", io.github.chhsiching.glmquotanotify.notify.NotificationDestination.Monitor)) else found.actions
                                     delay(1_500)
                                     AndroidNotifier(applicationContext).post(found.copy(actions = actions))
                                     Log.i("GqnPreview", "posted:$notification")
