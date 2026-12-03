@@ -42,6 +42,10 @@ fun accountId(account: Account): String = MessageDigest.getInstance("SHA-256")
  * for 90 days and are addressed by account.
  */
 interface Store {
+    /** Records a scheduled Resident slot and its observed attempt and completion. */
+    suspend fun saveResidentRun(run: io.github.chhsiching.glmquotanotify.service.ResidentRun) {}
+    suspend fun residentRuns(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentRun> = emptyList()
+
     /** Completed Resident polls and promoted starts are observations, not scheduled work. */
     suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) {}
     suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = null
@@ -68,6 +72,8 @@ interface Store {
     suspend fun savePollAlertProgress(account: Account, progress: PollAlertProgress) {}
     /** The most recently computed server offset, in milliseconds. */
     suspend fun serverOffsetMillis(): Long = 0L
+    /** Null means no server Date header has ever been observed. */
+    suspend fun observedServerOffsetMillis(): Long? = null
     suspend fun saveServerOffsetMillis(offset: Long) {}
 
     /** The owner's accounts, oldest first. */

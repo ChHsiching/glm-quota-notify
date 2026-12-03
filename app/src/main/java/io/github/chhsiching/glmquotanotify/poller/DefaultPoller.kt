@@ -65,7 +65,13 @@ class DefaultPoller(
     override fun interval(allowances: Allowances?, restricted: Boolean, resets: ResetList?): Duration =
         pollCadence(allowances, clock.now(), restricted, resets)
 
-    override fun monitor(account: Account, initial: Sample?, restricted: () -> Boolean): Flow<Sample> = flow {
+    override fun monitor(account: Account, initial: Sample?, restricted: () -> Boolean): Flow<Sample> =
+        monitorLoop(account, initial, null, restricted)
+
+    override fun monitorResident(account: Account, initial: Sample?, observer: PollScheduleObserver, restricted: () -> Boolean): Flow<Sample> =
+        monitorLoop(account, initial, observer, restricted)
+
+    private fun monitorLoop(account: Account, initial: Sample?, observer: PollScheduleObserver?, restricted: () -> Boolean): Flow<Sample> = flow {
         var last = initial
         val observed = resets.observation(account)
         fun cadence(): Duration {
@@ -78,16 +84,24 @@ class DefaultPoller(
             return minOf(usual, if (until.isNegative || until.isZero) Duration.ofSeconds(10) else until)
         }
         var due = clock.now().plus(cadence())
+        var announced: Instant? = null
         while (true) {
             val state = observed.value
             due = minOf(due, clock.now().plus(cadence()))
+            if (announced != due) {
+                observer?.scheduled(clock.now(), due)
+                announced = due
+            }
             val wait = Duration.between(clock.now(), due).toMillis()
             val changed = if (wait > 0) withTimeoutOrNull(wait) { observed.first { it != state } } else null
             if (changed != null) continue
+            observer?.attempted(clock.now())
             val sample = poll(account)
+            observer?.completed(sample)
             if (sample.allowances != null) last = sample
             emit(sample)
             due = clock.now().plus(cadence())
+            announced = null
         }
     }
 

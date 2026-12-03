@@ -86,6 +86,7 @@ class AndroidMonitorService(private val context: Context) : MonitorService {
     }
 
     @Synchronized override fun stop() {
+        schedule.stopIntentionally()
         stopGeneration++
         residentRequested = false
         watchdog.cancel()
@@ -103,7 +104,7 @@ class AndroidMonitorService(private val context: Context) : MonitorService {
     @Synchronized internal fun modeChanged(mode: MonitoringMode) {
         if (mode != MonitoringMode.RESIDENT) stopGeneration++
         residentRequested = mode == MonitoringMode.RESIDENT
-        if (!residentRequested) { watchdog.cancel(); cancelFallback() }
+        if (!residentRequested) { schedule.stopIntentionally(); watchdog.cancel(); cancelFallback() }
         modes.tryEmit(mode)
     }
     @Synchronized internal fun residentStarted(generation: Long): Boolean {

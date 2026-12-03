@@ -21,4 +21,6 @@ class AlertingPoller(private val delegate: Poller, private val alerts: Allowance
 
     override fun monitor(account: Account, initial: Sample?, restricted: () -> Boolean): Flow<Sample> =
         delegate.monitor(account, initial, restricted).onEach { notify(account, it) }
+    override fun monitorResident(account: Account, initial: Sample?, observer: PollScheduleObserver, restricted: () -> Boolean): Flow<Sample> =
+        delegate.monitorResident(account, initial, observer, restricted).onEach { notify(account, it) }
 }
