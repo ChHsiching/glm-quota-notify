@@ -23,6 +23,8 @@ import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.clock.Clock
+import io.github.chhsiching.glmquotanotify.forecast.Forecast
+import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
@@ -33,6 +35,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -125,6 +128,8 @@ class AppModel(
     private var freshnessJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
+    var forecast by mutableStateOf<Forecast?>(null)
+        private set
     var stale by mutableStateOf(false)
         private set
     var planSample by mutableStateOf<Sample?>(null)
@@ -221,7 +226,7 @@ class AppModel(
         acceptSample(graph.poller.poll(current))
     }
 
-    private fun acceptSample(sample: Sample) {
+    private suspend fun acceptSample(sample: Sample) {
         lastError = sample.error
         if (sample.allowances != null) {
             lastSuccessfulSample = sample
@@ -231,6 +236,7 @@ class AppModel(
         } else if (sample.error is GlmError.KeyRefused) {
             refused = sample.error.message
         }
+        account?.let { forecast = estimateForecast(graph.store.history(it).first(), clock.now()) }
         updateFreshness()
     }
 

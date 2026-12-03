@@ -219,4 +219,16 @@ class MonitorPageTest {
         text("余量充足").assertIsDisplayed()
         text("数据已过期").assertDoesNotExist()
     }
+
+    @Test
+    fun `a low Five-Hour Window gives the corresponding state word`() {
+        val graph = GqnGraph.fake(scenario)
+        fakeOf(graph).script(GlmCall.ALLOWANCES,
+            scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+                .replace("\"remaining\":7440", "\"remaining\":3360"))
+        setContent(graph)
+
+        text("5 小时余量紧张").assertIsDisplayed()
+    }
+
 }

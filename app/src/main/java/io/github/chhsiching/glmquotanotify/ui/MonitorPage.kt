@@ -80,9 +80,16 @@ private val AppModel.stateWord: String
     get() = when {
         refused != null -> "无法获取额度"
         stale -> "数据已过期"
+        allowances?.fiveHour?.let { lowFraction(it) != null && lowFraction(it)!! <= 0.30 } == true -> "5 小时余量紧张"
         allowances != null -> "余量充足"
         else -> ""
     }
+
+private fun lowFraction(allowance: Allowance): Double? {
+    val cap = allowance.usage ?: return null
+    val left = Format.remaining(allowance) ?: return null
+    return if (cap > 0) left / cap else null
+}
 
 @Composable
 private fun MonitorHead(model: AppModel) {
@@ -102,7 +109,11 @@ private fun MonitorHead(model: AppModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(model.stateWord, style = type.heading, color = colors.textPrimary)
+                val level = model.allowances?.fiveHour?.let(::lowFraction)
+                val stateColor = if (model.stateWord == "5 小时余量紧张") {
+                    if (level != null && level <= 0.15) colors.dangerText else colors.warningText
+                } else colors.textPrimary
+                Text(model.stateWord, style = type.heading, color = stateColor)
                 model.allowances?.tier?.let { PlanPill(it) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
