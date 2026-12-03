@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.seam
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
 import io.github.chhsiching.glmquotanotify.api.ResetList
@@ -29,13 +30,17 @@ import kotlinx.coroutines.sync.withLock
  */
 class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
 
+    private var mode = MonitoringMode.RESIDENT
+    override suspend fun monitoringMode(): MonitoringMode = sampleMutex.withLock { mode }
+    override suspend fun saveMonitoringMode(mode: MonitoringMode) { sampleMutex.withLock { this.mode = mode } }
+
     private var settings = AlertSettings()
     override suspend fun alertSettings(): AlertSettings = sampleMutex.withLock { settings }
     override suspend fun saveAlertSettings(settings: AlertSettings) { sampleMutex.withLock { this.settings = settings } }
 
     private var offsetMillis = 0L
-    override suspend fun serverOffsetMillis(): Long = offsetMillis
-    override suspend fun saveServerOffsetMillis(offset: Long) { offsetMillis = offset }
+    override suspend fun serverOffsetMillis(): Long = sampleMutex.withLock { offsetMillis }
+    override suspend fun saveServerOffsetMillis(offset: Long) { sampleMutex.withLock { offsetMillis = offset } }
 
     private val entries = initial.toMutableList()
     private val removedAccounts = mutableSetOf<String>()
@@ -127,7 +132,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         Unit
     }
 
-    override suspend fun dailyUsage(account: Account): DailyUsage? = usage[accountId(account)]
+    override suspend fun dailyUsage(account: Account): DailyUsage? = sampleMutex.withLock { usage[accountId(account)] }
 
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) {
         sampleMutex.withLock { if (accountId(account) !in removedAccounts) this.usage[accountId(account)] = usage }

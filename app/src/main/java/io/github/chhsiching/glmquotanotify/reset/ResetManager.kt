@@ -11,6 +11,7 @@ import io.github.chhsiching.glmquotanotify.notify.GqnNotification
 import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
 import io.github.chhsiching.glmquotanotify.notify.Notifier
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
 import io.github.chhsiching.glmquotanotify.store.accountId
@@ -68,6 +69,14 @@ class ResetManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private fun entry(account: Account): Entry = entries.computeIfAbsent(accountId(account)) { Entry() }
     fun observation(account: Account): StateFlow<ResetObservation> = entry(account).state
+
+    /** A completion remains available until a visible screen has displayed it. */
+    fun acknowledgeCompletion(account: Account, completionId: String) {
+        entry(account).state.update { observed ->
+            if (observed.completionId != completionId) observed
+            else observed.copy(completedMessage = null, completedSample = null, completionId = null)
+        }
+    }
     internal fun isActive(account: Account): Boolean = activeCalls.containsKey(accountId(account))
 
     /** A deleted account loses cached observations but retains an unresolved POST gate. */
@@ -257,7 +266,8 @@ class ResetManager(
             val message = "${kind}已重置"
             val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, kind, attempt.remainingBefore?.let { it <= 0 } == true)
             e.state.update { it.copy(attempt = null, completedMessage = message, completedSample = sample, completionId = attempt.request.requestId) }
-            if (!alreadyPosted && store.alertSettings().allowsAlert(clock.now()) && notifier.canPost("alerts")) {
+            if (!alreadyPosted && store.monitoringMode() == MonitoringMode.RESIDENT &&
+                store.alertSettings().allowsAlert(clock.now()) && notifier.canPost("alerts")) {
                 val accounts = store.accounts()
                 val displayName = accounts.firstOrNull { it.key == account.key }?.name ?: account.name
                 val prefix = if (accounts.size > 1) "$displayName " else ""

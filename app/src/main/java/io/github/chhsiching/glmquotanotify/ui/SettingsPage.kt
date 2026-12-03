@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
 import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
 import io.github.chhsiching.glmquotanotify.notify.ResetExpiryAlert
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Duration
 import kotlinx.coroutines.delay
@@ -69,7 +70,12 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
 /** The settings shell accepts the other sections when those pages are built. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) -> Unit = {}) {
+fun SettingsPage(
+    model: AppModel,
+    otherSection: @Composable (SettingsSection) -> Unit = {},
+    onOpenSelfCheck: (() -> Unit)? = null,
+    onOpenSetup: (() -> Unit)? = null,
+) {
     BackHandler { model.closeSettingsPage() }
     val colors = GqnTheme.colors
     val type = GqnTheme.type
@@ -92,7 +98,7 @@ fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) ->
                     .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = (24 * spacing).dp),
             ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SettingsSection.entries.forEach { section ->
+                    SettingsSection.entries.filter { it != SettingsSection.ALERTS || model.monitoringMode != MonitoringMode.ON_DEMAND }.forEach { section ->
                         SettingsTab(section, section == model.settingsSection) { model.selectSettingsSection(section) }
                     }
                 }
@@ -105,6 +111,8 @@ fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) ->
                     }
                 } else if (model.settingsSection == SettingsSection.ACCOUNTS) {
                     Column(Modifier.padding(top = 16.dp)) { AccountsSettings(model) }
+                } else if (model.settingsSection == SettingsSection.BACKGROUND) {
+                    BackgroundSettings(model, onOpenSelfCheck, onOpenSetup)
                 } else {
                     otherSection(model.settingsSection)
                 }
@@ -169,6 +177,7 @@ fun SettingsRow(
     label: String,
     description: String? = null,
     divider: Boolean = true,
+    onClick: (() -> Unit)? = null,
     control: @Composable () -> Unit,
 ) {
     val colors = GqnTheme.colors
@@ -185,7 +194,7 @@ fun SettingsRow(
             }
             Box { control() }
         },
-        modifier = Modifier.fillMaxWidth().drawBehind {
+        modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).drawBehind {
             if (divider) drawLine(colors.rowRule, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
         }.heightIn(min = (48 * spacing).dp).padding(horizontal = 16.dp, vertical = (8 * spacing).dp),
     ) { measurables, constraints ->
@@ -207,6 +216,64 @@ fun SettingsRow(
             controlPlaceable.placeRelative(constraints.maxWidth - controlPlaceable.width,
                 if (wraps) top + textPlaceable.height + lineGap else (height - controlPlaceable.height) / 2)
         }
+    }
+}
+
+@Composable
+private fun BackgroundSettings(model: AppModel, onOpenSelfCheck: (() -> Unit)?, onOpenSetup: (() -> Unit)?) {
+    val resident = model.monitoringMode == MonitoringMode.RESIDENT
+    val colors = GqnTheme.colors
+    val type = GqnTheme.type
+    val scale = LocalDensity.current.fontScale
+    val spacing = 0.5f + 0.5f * scale
+    Text("后台监控状态", Modifier.padding(top = 4.dp), style = type.bodyRelaxed, color = colors.textSecondary)
+    Column(Modifier.padding(top = 16.dp)) {
+        SettingsCard {
+            SettingsRow("监控模式", if (resident) "持续监控并提前发送提醒" else "仅在打开应用时更新额度，不发送提醒", divider = false) {
+                MonitoringModeControl(model.monitoringMode, model::chooseMonitoringMode)
+            }
+            SettingsRow("后台运行自检", if (!resident) "按需模式，仅打开应用时更新" else if (model.backgroundServiceRunning) "监控在后台正常运行" else null,
+                onClick = onOpenSelfCheck) {
+                SettingsValue(if (!resident) "未开启" else if (model.backgroundServiceRunning) "正常" else "待设置", chevron = true)
+            }
+            SettingsRow("更新间隔") { SettingsValue(model.backgroundInterval) }
+            if (resident) {
+                SettingsRow("时钟") { SettingsValue("已按服务器校时") }
+                SettingsRow("监控通知", "通知栏显示额度监控运行中") {
+                    SettingsSwitch("监控通知", model.serviceNotificationVisible) { model.openServiceNotificationSettings() }
+                }
+            }
+        }
+        if (resident) {
+            Box(Modifier.padding(top = (24 * spacing).dp)) {
+                SettingsCard { SettingsRow("系统设置", divider = false, onClick = onOpenSetup) { SettingsValue(model.backgroundSetupSummary, chevron = true) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonitoringModeControl(mode: MonitoringMode, onChange: (MonitoringMode) -> Unit) {
+    val colors = GqnTheme.colors
+    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
+    Row(Modifier.clip(CircleShape).background(colors.fill).padding(2.dp)) {
+        listOf(MonitoringMode.RESIDENT to "常驻", MonitoringMode.ON_DEMAND to "按需").forEach { (choice, label) ->
+            Box(Modifier.height((28 * spacing).dp).clip(CircleShape)
+                .background(if (choice == mode) colors.card else Color.Transparent)
+                .selectable(selected = choice == mode, role = Role.RadioButton) { onChange(choice) }
+                .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(label, style = GqnTheme.type.body, color = if (choice == mode) colors.textPrimary else colors.textSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsValue(value: String, chevron: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(value, style = GqnTheme.type.body, color = GqnTheme.colors.textSecondary)
+        if (chevron) Icon(GqnIcons.Chevron, contentDescription = null, tint = GqnTheme.colors.textTertiary,
+            modifier = Modifier.size((16 * LocalDensity.current.fontScale).dp))
     }
 }
 

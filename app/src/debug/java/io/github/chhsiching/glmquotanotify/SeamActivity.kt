@@ -1,6 +1,10 @@
 package io.github.chhsiching.glmquotanotify
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.service.ResidentForegroundService
 import android.app.NotificationManager
 import android.util.Log
 import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
@@ -51,11 +55,13 @@ class SeamActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val notification = intent.getStringExtra("notif")
-        val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.let { "alert-$it" } ?: "normal"
+        val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.takeUnless { it == "fgs" }?.let { "alert-$it" } ?: "normal"
         val scenario = ScenarioReader.readAsset(assets, scenarioId)
         val open = intent.getStringExtra(EXTRA_OPEN)
         val accountCount = intent.getStringExtra("accounts")?.toIntOrNull()?.coerceIn(1, 3)
         val section = intent.getStringExtra("sec")
+        val mode = intent.getStringExtra("mode")
+        val state = intent.getStringExtra("state")
         val acc = intent.getStringExtra(EXTRA_ACC)
         val fail = intent.getStringExtra(EXTRA_FAIL)
         val measure = intent.getStringExtra("zm")
@@ -66,7 +72,7 @@ class SeamActivity : ComponentActivity() {
         val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
         val graph = when {
-            firstRun -> GqnGraph.fake(scenario, accounts = emptyList())
+            firstRun -> GqnGraph.fake(scenario, accounts = emptyList(), isRestricted = { state == "degraded" })
             accountCount != null -> {
                 val fixtures = listOf(
                     Account("小明", "5f2c-fake-account-key-xR7t"),
@@ -76,10 +82,11 @@ class SeamActivity : ComponentActivity() {
                 val readings = fixtures.associate { account ->
                     account.key to ScenarioReader.readAsset(assets, "multi-account", account.name)
                 }
-                GqnGraph.fake(scenario, fixtures, readings)
+                GqnGraph.fake(scenario, fixtures, readings, isRestricted = { state == "degraded" })
             }
-            else -> GqnGraph.fake(scenario)
+            else -> GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
         }
+        if (mode == "ondemand") runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
         if (notification != null) {
             getSystemService(NotificationManager::class.java).cancelAll()
             if (notification == "recovered") {
@@ -94,6 +101,21 @@ class SeamActivity : ComponentActivity() {
         if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
         if (!firstRun && scenario.events.isNotEmpty()) {
             runBlocking { scenario.seedSamples(graph.store, graph.store.accounts().first()) }
+        }
+        if (notification == "fgs") {
+            AndroidNotifier(applicationContext)
+            ResidentForegroundService.graphProvider = { graph }
+            ContextCompat.startForegroundService(this, Intent(this, ResidentForegroundService::class.java))
+            runnerScope.launch {
+                repeat(100) {
+                    if (graph.store.accounts().firstOrNull()?.let { graph.store.latestSuccessful(it) } != null) {
+                        delay(1_500)
+                        Log.i("GqnPreview", "posted:fgs")
+                        return@launch
+                    }
+                    delay(50)
+                }
+            }
         }
         setContent {
             App(
@@ -116,7 +138,7 @@ class SeamActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (notification != null) {
+                    if (notification != null && notification != "fgs") {
                         runnerScope.launch {
                             if (notification == "recovered") {
                                 delay(800)
@@ -164,7 +186,11 @@ class SeamActivity : ComponentActivity() {
                     }
                     if (open == "settings") {
                         model.openSettingsPage()
-                        if (section == "accounts") model.selectSettingsSection(SettingsSection.ACCOUNTS)
+                        when (section) {
+                            "background" -> model.selectSettingsSection(SettingsSection.BACKGROUND)
+                            "resets" -> model.selectSettingsSection(SettingsSection.RESETS)
+                            "accounts" -> model.selectSettingsSection(SettingsSection.ACCOUNTS)
+                        }
                     }
                     if (open == "menu" || (open == "account" && acc == "edit")) {
                         runnerScope.launch {
@@ -264,6 +290,10 @@ class SeamActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (intent.getStringExtra("notif") == "fgs") {
+            stopService(Intent(this, ResidentForegroundService::class.java))
+            ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
+        }
         runnerScope.cancel()
         super.onDestroy()
     }

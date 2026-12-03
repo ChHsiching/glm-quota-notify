@@ -76,7 +76,8 @@ fun MonitorPage(model: AppModel) {
             .padding(bottom = (24 * spacing).dp),
     ) {
         AccountTopBar(model)
-        if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
+        if (model.backgroundRestricted) DegradedBanner(model::openSettingsPage)
+        else if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
         else if (model.stale) StaleBanner(model)
         else {
             ResetFailureBanner(model)
@@ -340,6 +341,32 @@ private fun RefreshButton(onClick: () -> Unit) {
             tint = colors.textSecondary,
             modifier = Modifier.size((16 * textScale).dp),
         )
+    }
+}
+
+/** A background restriction is an attempted cadence, not a delivery guarantee. */
+@Composable
+private fun DegradedBanner(onSettings: () -> Unit) {
+    val colors = GqnTheme.colors
+    val type = GqnTheme.type
+    val textScale = LocalDensity.current.fontScale
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+            .background(colors.fill).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(GqnIcons.Info, contentDescription = null, tint = colors.warning, modifier = Modifier.size((16 * textScale).dp))
+        Column(Modifier.weight(1f)) {
+            Text("后台监控已降级", style = type.bodyRelaxed.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
+            Text("后台每 15 分钟尝试更新", style = type.bodyRelaxed, color = colors.textSecondary)
+            if (textScale >= 1.5f) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterEnd) {
+                    SmallButton("打开设置", onSettings)
+                }
+            }
+        }
+        if (textScale < 1.5f) SmallButton("打开设置", onSettings)
     }
 }
 

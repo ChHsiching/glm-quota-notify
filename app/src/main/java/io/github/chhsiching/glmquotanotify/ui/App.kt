@@ -56,12 +56,14 @@ import io.github.chhsiching.glmquotanotify.reset.AvailableReset
 import io.github.chhsiching.glmquotanotify.reset.available
 import io.github.chhsiching.glmquotanotify.reset.resetGain
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -84,9 +86,10 @@ import kotlinx.coroutines.sync.withLock
  * launcher, the fake graph in the debug runner. The first-run flow and the
  * monitor page of ticket #4: no account shows the monitor's empty state and
  * 添加账号 opens the account page, whose action verifies the key with one
- * quota request before it stores the account and shows the monitor. One poll
- * runs when the activity starts, continues at the Poller cadence and stops
- * when the activity stops. The last Sample remains visible when stale.
+ * quota request before it stores the account and shows the monitor. The open
+ * screen requests a fresh Sample. Resident polling belongs to the shared
+ * service; On-demand polling stops with the activity. The last Sample remains
+ * visible when stale.
  */
 data class AccountRoute(val accountId: String, val sequence: Long)
 
@@ -99,11 +102,12 @@ fun App(
     /** The debug runner's hook: it hands the model to the caller before the
      *  first load, so a shot can open a screen the flow would need taps for. */
     onModel: (AppModel) -> Unit = {},
+    onResidentSelected: () -> Unit = {},
 ) {
     GqnTheme(darkTheme = darkTheme) {
         Surface(modifier = modifier.fillMaxSize(), color = GqnTheme.colors.page) {
             val scope = rememberCoroutineScope()
-            val model = remember(graph) { AppModel(graph, scope) }
+            val model = remember(graph) { AppModel(graph, scope, onResidentSelected = onResidentSelected) }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             LaunchedEffect(model, lifecycle) {
                 onModel(model)
@@ -155,12 +159,52 @@ class AppModel(
     private val graph: GqnGraph,
     private val scope: CoroutineScope,
     private val isRestricted: () -> Boolean = graph.isBackgroundRestricted,
+    private val onResidentSelected: () -> Unit = {},
 ) {
 
     enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS }
 
     var alertSettings by mutableStateOf(AlertSettings())
         private set
+
+    var monitoringMode by mutableStateOf(MonitoringMode.RESIDENT)
+        private set
+
+    private var isOpen = false
+    private var modeChangesJob: Job? = null
+    private val modeMutex = Mutex()
+    var serviceNotificationVisible by mutableStateOf(true)
+        private set
+    var backgroundServiceRunning by mutableStateOf(graph.service.running || !graph.service.managesPolling)
+        private set
+    var backgroundRestricted by mutableStateOf(isRestricted() || graph.service.startFailed)
+        private set
+    val backgroundSetupSummary: String get() = if (graph.service.managesPolling) "" else "5 项已设置"
+    val backgroundInterval: String get() = when {
+        monitoringMode == MonitoringMode.ON_DEMAND -> "打开应用时"
+        backgroundRestricted -> "后台 15 分钟"
+        else -> "${graph.poller.interval(allowances, false, resetObservation.list.takeIf { resetObservation.trusted }).seconds} 秒"
+    }
+
+    fun openServiceNotificationSettings() = graph.service.openNotificationSettings()
+
+    fun chooseMonitoringMode(mode: MonitoringMode) {
+        if (monitoringMode == mode) return
+        monitoringMode = mode
+        updateBackgroundStatus()
+        scope.launch {
+            modeMutex.withLock {
+                if (mode != monitoringMode) return@withLock
+                graph.store.saveMonitoringMode(mode)
+                if (mode == MonitoringMode.RESIDENT && isOpen) onResidentSelected()
+                if (mode == MonitoringMode.ON_DEMAND && graph.service.managesPolling) graph.service.stop()
+                if (account != null) {
+                    if (isOpen) startPolling()
+                    else if (mode == MonitoringMode.RESIDENT && graph.service.managesPolling) graph.service.start(mode)
+                }
+            }
+        }
+    }
 
     var settingsSection by mutableStateOf(SettingsSection.ALERTS)
         private set
@@ -170,11 +214,17 @@ class AppModel(
 
     fun openSettingsPage() {
         screen = Screen.SETTINGS
-        settingsSection = SettingsSection.ALERTS
+        settingsSection = if (monitoringMode == MonitoringMode.ON_DEMAND) SettingsSection.RESETS else SettingsSection.ALERTS
         settingsLoaded = false
         settingsLoadJob?.cancel()
         settingsLoadJob = scope.launch {
             alertSettings = graph.store.alertSettings()
+            monitoringMode = graph.store.monitoringMode()
+            updateBackgroundStatus()
+            serviceNotificationVisible = graph.service.notificationVisible()
+            if (monitoringMode == MonitoringMode.ON_DEMAND && settingsSection == SettingsSection.ALERTS) {
+                settingsSection = SettingsSection.RESETS
+            }
             settingsLoaded = true
         }
         startFreshness()
@@ -270,9 +320,12 @@ class AppModel(
     private var verificationJob: Job? = null
     private var refreshJob: Job? = null
     private var pollingJob: Job? = null
+    private var initialPollJob: Job? = null
+    private var observingResident = false
     private var freshnessJob: Job? = null
     private var resetObservationJob: Job? = null
     private var seenResetCompletion: String? = null
+    private var pendingResetCompletion: Pair<Account, String>? = null
     private var dailyJob: Job? = null
     private var recordJob: Job? = null
     private var recordDetailJob: Job? = null
@@ -300,13 +353,18 @@ class AppModel(
                 if (sample != null && completion != null && completion != seenResetCompletion) {
                     seenResetCompletion = completion
                     acceptSample(sample)
+                    pendingResetCompletion = current to completion
                     resetToast = observed.completedMessage
                 }
             }
         }
     }
 
-    fun consumeResetToast() { resetToast = null }
+    fun consumeResetToast() {
+        pendingResetCompletion?.let { (owner, completion) -> graph.resets.acknowledgeCompletion(owner, completion) }
+        pendingResetCompletion = null
+        resetToast = null
+    }
 
     var resetListOpen by mutableStateOf(false)
         private set
@@ -357,6 +415,7 @@ class AppModel(
             confirmedReset = chosen
             confirmedAllowances = data
             retryingReset = false
+            pendingResetCompletion = null
             resetToast = "额度已更新"
             return
         }
@@ -366,6 +425,7 @@ class AppModel(
         scope.launch {
             if (graph.resets.use(current, kind, data, retry = retry, expected = chosen) == ResetUseResult.CONFIRM_AGAIN && account == current) {
                 openResetConfirmation(kind)
+                pendingResetCompletion = null
                 resetToast = "额度已更新"
             }
         }
@@ -640,6 +700,22 @@ class AppModel(
 
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
+        isOpen = true
+        monitoringMode = graph.store.monitoringMode()
+        updateBackgroundStatus()
+        serviceNotificationVisible = graph.service.notificationVisible()
+        graph.service.setAppVisible(true)
+        modeChangesJob?.cancel()
+        modeChangesJob = scope.launch {
+            graph.service.modeChanges().collect { mode ->
+                monitoringMode = mode
+                updateBackgroundStatus()
+                if (mode == MonitoringMode.ON_DEMAND && settingsSection == SettingsSection.ALERTS) {
+                    settingsSection = SettingsSection.RESETS
+                }
+                if (isOpen && account != null) startPolling()
+            }
+        }
         graph.poller.restoreClock()
         accounts = graph.store.accounts()
         accountSamples = accounts.mapNotNull { stored ->
@@ -703,13 +779,55 @@ class AppModel(
             while (isActive) {
                 delay(1_000)
                 updateFreshness()
+                if (isOpen && observingResident && graph.service.startFailed) {
+                    startForegroundPolling()
+                }
             }
         }
     }
 
     private fun startPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
         pollingJob?.cancel()
+        initialPollJob?.cancel()
+        observingResident = false
         startFreshness()
+        val current = account ?: return null
+        val configured = accounts.toList()
+        if (configured.none { it.key == current.key }) return null
+        if (monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling) {
+            pollingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                graph.poller.samples().collect { acceptSample(it) }
+            }
+            graph.service.start(MonitoringMode.RESIDENT)
+            if (!graph.service.startFailed) {
+                observingResident = true
+                if (!pollOnStart) return null
+                val selectedReady = CompletableDeferred<Unit>()
+                initialPollJob = scope.launch {
+                    coroutineScope {
+                        configured.forEach { monitored ->
+                            launch {
+                                try {
+                                    acceptSample(graph.poller.poll(monitored))
+                                    graph.service.reschedule()
+                                } finally {
+                                    if (monitored.key == current.key) selectedReady.complete(Unit)
+                                }
+                            }
+                        }
+                    }
+                }
+                initialPollJob?.invokeOnCompletion { selectedReady.complete(Unit) }
+                return selectedReady
+            }
+            pollingJob?.cancel()
+        }
+        return startForegroundPolling(pollOnStart)
+    }
+
+    private fun startForegroundPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
+        observingResident = false
+        pollingJob?.cancel()
         val current = account ?: return null
         val configured = accounts.toList()
         if (configured.none { it.key == current.key }) return null
@@ -726,7 +844,7 @@ class AppModel(
                             }
                         }
                         val initial = graph.store.latestSuccessful(monitored)
-                        graph.poller.monitor(monitored, initial, isRestricted).collect { sample ->
+                        graph.poller.monitor(monitored, initial) { false }.collect { sample ->
                             acceptSample(sample)
                         }
                     }
@@ -738,7 +856,12 @@ class AppModel(
     }
 
     fun close() {
+        isOpen = false
+        observingResident = false
+        modeChangesJob?.cancel()
+        graph.service.setAppVisible(false)
         pollingJob?.cancel()
+        initialPollJob?.cancel()
         freshnessJob?.cancel()
         selectionJob?.cancel()
         resetObservationJob?.cancel()
@@ -757,8 +880,10 @@ class AppModel(
         val wasPolling = pollingJob?.isActive == true || refreshJob?.isActive == true
         refreshJob?.cancel()
         pollingJob?.cancel()
+        initialPollJob?.cancel()
         refreshJob = scope.launch {
             poll()
+            graph.service.reschedule()
             if (wasPolling) startPolling()
         }
         requestDailyUsage(force = true)
@@ -803,7 +928,13 @@ class AppModel(
         }
     }
 
+    private fun updateBackgroundStatus() {
+        backgroundServiceRunning = graph.service.running || !graph.service.managesPolling
+        backgroundRestricted = monitoringMode == MonitoringMode.RESIDENT && (isRestricted() || graph.service.startFailed)
+    }
+
     private fun updateFreshness() {
+        updateBackgroundStatus()
         serverNow = clock.now()
         val last = lastSuccessfulSample
         val since = last?.fetchedAt ?: monitoringStartedAt
@@ -978,10 +1109,12 @@ class AppModel(
         confirmingAccountRemoval = false
         selectionJob?.cancel()
         pollingJob?.cancel()
+        initialPollJob?.cancel()
         refreshJob?.cancel()
         submitJob = scope.launch {
             graph.poller.removeAccount(removed)
             accounts = graph.store.accounts()
+            if (accounts.isEmpty()) graph.service.stop() else graph.service.reschedule()
             accountSamples = accountSamples - accountId(removed)
             accountLatest = accountLatest - accountId(removed)
             if (account?.key == removed.key) {
@@ -1104,10 +1237,12 @@ class AppModel(
                 val key = form.key.trim()
                 selectionJob?.cancel()
                 pollingJob?.cancel()
+                initialPollJob?.cancel()
                 refreshJob?.cancel()
                 submitJob = scope.launch {
                     if (graph.poller.replaceAccount(editing, name, key)) {
                         accounts = graph.store.accounts()
+                        graph.service.reschedule()
                         val replacement = accounts.first { it.key == key }
                         val selected = account?.key == editing.key
                         if (selected) {
@@ -1116,6 +1251,7 @@ class AppModel(
                         }
                         val sample = graph.poller.poll(replacement)
                         acceptSample(sample)
+                        graph.service.reschedule()
                         form = AccountForm()
                         screen = accountReturnScreen
                         startPolling()
@@ -1126,6 +1262,7 @@ class AppModel(
             submitJob = scope.launch {
                 if (graph.store.renameAccount(editing, name)) {
                     accounts = graph.store.accounts()
+                    graph.service.reschedule()
                     if (account?.key == editing.key) {
                         account = accounts.firstOrNull { it.key == editing.key }
                         account?.let(::watchResets)
@@ -1144,7 +1281,9 @@ class AppModel(
         submitJob = scope.launch {
             graph.store.addAccount(name, key)
             accounts = graph.store.accounts()
+            graph.service.reschedule()
             pollingJob?.cancel()
+            initialPollJob?.cancel()
             refreshJob?.cancel()
             dailyJob?.cancel()
             periodJob?.cancel()
@@ -1163,8 +1302,11 @@ class AppModel(
             loadLastSample(account!!)
             watchResets(account!!)
             startFreshness()
+            val residentOwnsPolling = monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling
+            if (residentOwnsPolling) startPolling()
             poll()
-            startPolling()
+            graph.service.reschedule()
+            if (!residentOwnsPolling) startPolling()
             requestDailyUsage(force = true)
         }
     }

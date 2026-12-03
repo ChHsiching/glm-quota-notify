@@ -24,6 +24,9 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.seam.Scenario
 import io.github.chhsiching.glmquotanotify.service.MonitorService
+import io.github.chhsiching.glmquotanotify.service.InMemoryMonitorService
+import io.github.chhsiching.glmquotanotify.service.AndroidMonitorService
+import kotlinx.coroutines.CoroutineScope
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.FileAccountStore
 import io.github.chhsiching.glmquotanotify.store.KeystoreCipher
@@ -44,7 +47,13 @@ class GqnGraph(
     val resets: ResetManager = ResetManager(clock, store, apiFor, notifier),
 ) {
     companion object {
-        fun real(context: Context): GqnGraph {
+        @Volatile private var realInstance: GqnGraph? = null
+
+        fun real(context: Context): GqnGraph = realInstance ?: synchronized(this) {
+            realInstance ?: createReal(context.applicationContext).also { realInstance = it }
+        }
+
+        private fun createReal(context: Context): GqnGraph {
             val clock = SystemClock()
             val store = FileAccountStore(context.filesDir, KeystoreCipher())
             val notifier = AndroidNotifier(context.applicationContext)
@@ -57,7 +66,7 @@ class GqnGraph(
                 store = store,
                 poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier)),
                 plan = UnbuiltBoundary(),
-                service = UnbuiltBoundary(),
+                service = AndroidMonitorService(context),
                 apiFor = apiFor,
                 resets = resets,
                 isBackgroundRestricted = {
@@ -99,6 +108,8 @@ class GqnGraph(
             scenario: Scenario,
             accounts: List<Account> = listOf(Account(scenario.account.name, FakeGlmApi.DEFAULT_KEY)),
             scenariosByKey: Map<String, Scenario> = emptyMap(),
+            residentScope: CoroutineScope? = null,
+            isRestricted: () -> Boolean = { false },
         ): GqnGraph {
             val apis = java.util.concurrent.ConcurrentHashMap<String, FakeGlmApi>()
             val clock = FixedClock(scenario.now)
@@ -108,14 +119,16 @@ class GqnGraph(
             }
             val notifier = RecordingNotifier()
             val resets = ResetManager(clock, store, apiFor, notifier)
+            val poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier))
             return GqnGraph(
                 clock = clock,
                 notifier = notifier,
                 store = store,
-                poller = AlertingPoller(DefaultPoller(clock, store, resets, apiFor), AllowanceAlerts(store, notifier)),
+                poller = poller,
                 plan = UnbuiltBoundary(),
-                service = UnbuiltBoundary(),
+                service = residentScope?.let { InMemoryMonitorService(it, store, poller, isRestricted) } ?: UnbuiltBoundary(),
                 apiFor = apiFor,
+                isBackgroundRestricted = isRestricted,
                 resets = resets,
             )
         }

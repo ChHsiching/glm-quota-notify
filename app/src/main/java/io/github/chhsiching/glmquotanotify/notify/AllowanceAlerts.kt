@@ -8,6 +8,7 @@ import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
 import io.github.chhsiching.glmquotanotify.forecast.remainingAt
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
 import io.github.chhsiching.glmquotanotify.store.accountId
@@ -48,6 +49,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
 
     private suspend fun acceptLocked(account: Account, sample: Sample) {
         if (store.wasRemoved(account)) return
+        if (store.monitoringMode() == MonitoringMode.ON_DEMAND) return
         val allowances = sample.allowances ?: return
         val settings = store.alertSettings()
         if (!settings.allowsAlert(sample.fetchedAt)) return

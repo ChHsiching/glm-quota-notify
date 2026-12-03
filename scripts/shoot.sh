@@ -94,6 +94,9 @@ run_inner() {
         sec=""
         fail=""
         notif=""
+        sec=""
+        mode=""
+        state=""
         zm=""
         zby=""
         ztab=""
@@ -117,6 +120,9 @@ run_inner() {
                 sec=*) sec="${part#sec=}" ;;
                 fail=*) fail="${part#fail=}" ;;
                 notif=*) notif="${part#notif=}" ;;
+                sec=*) sec="${part#sec=}" ;;
+                mode=*) mode="${part#mode=}" ;;
+                state=*) state="${part#state=}" ;;
                 zm=*) zm="${part#zm=}" ;;
                 zby=*) zby="${part#zby=}" ;;
                 ztab=*) ztab="${part#ztab=}" ;;
@@ -133,7 +139,7 @@ run_inner() {
             esac
         done
 
-        if [ -n "$notif" ]; then scenario="alert-$notif"; fi
+        if [ -n "$notif" ] && [ "$notif" != "fgs" ]; then scenario="alert-$notif"; fi
         "$ADB" -s "$SERIAL" shell cmd statusbar collapse >/dev/null
 
         night="no"
@@ -166,6 +172,9 @@ run_inner() {
         if [ -n "$sec" ]; then extra+=(-e sec "$sec"); fi
         if [ -n "$fail" ]; then extra+=(-e fail "$fail"); fi
         if [ -n "$notif" ]; then extra+=(-e notif "$notif"); fi
+        if [ -n "$sec" ]; then extra+=(-e sec "$sec"); fi
+        if [ -n "$mode" ]; then extra+=(-e mode "$mode"); fi
+        if [ -n "$state" ]; then extra+=(-e state "$state"); fi
         if [ -n "$zm" ]; then extra+=(-e zm "$zm"); fi
         if [ -n "$zby" ]; then extra+=(-e zby "$zby"); fi
         if [ -n "$ztab" ]; then extra+=(-e ztab "$ztab"); fi
@@ -201,7 +210,7 @@ run_inner() {
             else
                 sleep 3
             fi
-            if [[ "$notif" = low30 || "$notif" = resetsoon ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
+            if [[ "$notif" = low30 || "$notif" = resetsoon || "$notif" = fgs ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
                 "$ADB" -s "$SERIAL" shell cmd statusbar expand-notifications >/dev/null
                 sleep 2
                 ready=0
