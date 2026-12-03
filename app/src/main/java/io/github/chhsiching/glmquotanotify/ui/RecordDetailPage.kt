@@ -99,7 +99,7 @@ private fun CycleDetail(model: AppModel, record: PeriodRecord) {
             if (record.capacity > 0) add("利用率" to ((record.used / record.capacity * 100).roundToInt().toString() + "%"))
             if (windowRemainder > 0) add("窗口到期剩余" to (Format.num(windowRemainder) + " 积分"))
             if (record.remaining > 0) add("周期结束剩余" to (Format.num(record.remaining) + " 积分"))
-            if (model.allowances?.tier == PlanTier.PRO) {
+            if (model.allowances?.tier == PlanTier.PRO && record.capacity == 60_000.0) {
                 add("折合金额" to ("¥" + String.format(Locale.US, "%.1f", record.used * 538.0 / (60_000.0 * 30.0 / 7.0))))
             }
         }
@@ -147,19 +147,19 @@ private fun WindowDetail(model: AppModel, record: PeriodRecord) {
         }
         if (record.inProgress) {
             val modelTokens = detail?.perModel.orEmpty().map { it.totalTokens }
-            val total = usage?.models?.totalTokensUsage ?: modelTokens.takeIf { values ->
+            val total = usage?.models?.totalTokensUsage?.takeIf { it.isFinite() && it >= 0 } ?: modelTokens.takeIf { values ->
                 values.isNotEmpty() && values.all { it != null && it.isFinite() && it >= 0 }
             }?.filterNotNull()?.sum()
             val rate = detail?.summary?.cacheHitRate?.value?.takeIf { it in 0.0..100.0 }
             if (total != null) add("Token" to (compact(total) + " Token" +
                 (rate?.let { "，缓存命中 ${it.roundToInt()}%" } ?: "")))
-            usage?.models?.totalModelCallCount?.let { add("调用次数" to (Format.num(it) + " 次")) }
+            usage?.models?.totalModelCallCount?.takeIf { it.isFinite() && it >= 0 }?.let { add("调用次数" to (Format.num(it) + " 次")) }
         }
     }
     FactCard(rows)
     val models = if (record.inProgress) detail?.perModel.orEmpty().mapNotNull { model ->
         val name = model.modelName ?: model.modelCode ?: return@mapNotNull null
-        val total = model.totalTokens ?: return@mapNotNull null
+        val total = model.totalTokens?.takeIf { it.isFinite() && it >= 0 } ?: return@mapNotNull null
         name to (compact(total) + " Token")
     } else emptyList()
     if (models.isNotEmpty()) {
@@ -284,9 +284,11 @@ private fun WindowCurve(record: PeriodRecord, forecast: Forecast?) {
             }
         }
         val micro = GqnTheme.type.micro.copy(fontWeight = FontWeight.Normal)
-        Text("100%", Modifier.align(Alignment.TopStart).widthIn(min = left - 6.dp).padding(top = (12 * scale).dp),
+        val axisTop = if (twoLabelRows) (top.value - 9 * scale).dp else (12 * scale).dp
+        val axisMiddleOffset = if (twoLabelRows) ((top.value - bottom.value) / 2).dp else 0.dp
+        Text("100%", Modifier.align(Alignment.TopStart).widthIn(min = left - 6.dp).padding(top = axisTop),
             style = micro, color = colors.textSecondary, textAlign = TextAlign.Right)
-        Text("50%", Modifier.align(Alignment.CenterStart).widthIn(min = left - 6.dp),
+        Text("50%", Modifier.align(Alignment.CenterStart).offset(y = axisMiddleOffset).widthIn(min = left - 6.dp),
             style = micro, color = colors.textSecondary, textAlign = TextAlign.Right)
         Text("0", Modifier.align(Alignment.BottomStart).widthIn(min = left - 6.dp).padding(bottom = (15 * scale).dp),
             style = micro, color = colors.textSecondary, textAlign = TextAlign.Right)
@@ -294,7 +296,7 @@ private fun WindowCurve(record: PeriodRecord, forecast: Forecast?) {
             Text("重置时剩 " + Format.num(record.remaining) + " 积分", Modifier.align(Alignment.TopEnd), style = micro, color = colors.textSecondary)
         }
         basis?.let { Text(it, Modifier.align(Alignment.TopStart).padding(start = left), style = micro, color = colors.textSecondary) }
-        endLabel?.let { Text(it, Modifier.align(Alignment.TopEnd).padding(top = if (twoLabelRows) (20 * scale).dp else 0.dp),
+        endLabel?.let { Text(it, Modifier.align(Alignment.TopEnd).padding(top = if (twoLabelRows) (14 * scale).dp else 0.dp),
             style = micro, color = colors.textSecondary) }
         Row(Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(start = left), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(Format.hm(record.start), style = micro, color = colors.textSecondary)
@@ -380,7 +382,7 @@ private fun DailyCreditChart(days: List<CycleDay>, inProgress: Boolean) {
     val max = (days.maxOfOrNull { it.credits } ?: 0.0).coerceAtLeast(1.0)
     val line = colors.lineFocus
     val names = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp).semantics { contentDescription = "每日消耗" }) {
         Text(compact(max) + " 积分", style = GqnTheme.type.micro.copy(fontWeight = FontWeight.Normal), color = colors.textSecondary)
         Row(Modifier.fillMaxWidth().height((128 + 16 * (scale - 1)).dp).drawBehind {
             val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
@@ -396,14 +398,14 @@ private fun DailyCreditChart(days: List<CycleDay>, inProgress: Boolean) {
                     Box(Modifier.widthIn(max = 24.dp).fillMaxWidth()
                         .height(((128 + 16 * (scale - 1)) * (day.credits / max)).toFloat().dp)
                         .alpha(if (inProgress && index == days.lastIndex) .55f else 1f)
-                        .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                        .clip(if (day.credits >= max) RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp) else RoundedCornerShape(0.dp))
                         .background(if (inProgress) colors.series2 else colors.series1))
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             days.forEachIndexed { index, day ->
-                if (scale < 1.4f || index == 0 || index == days.lastIndex || index % 2 == 0) {
+                if (scale < 1.4f || days.size <= 7 || index == 0 || index == days.lastIndex || index % 2 == 0) {
                     Text(names[day.date.dayOfWeek.value - 1], style = GqnTheme.type.micro.copy(fontWeight = FontWeight.Normal), color = colors.textSecondary)
                 }
             }
