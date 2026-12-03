@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -31,6 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import io.github.chhsiching.glmquotanotify.statistics.HourlyDay
+import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -43,7 +49,7 @@ fun StatisticsPage(model: AppModel) {
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     var record by remember(model.statisticsStartRecord) { mutableStateOf(model.statisticsStartRecord) }
     val range = model.statisticsRange
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.navigationBars)) {
         PageHead(title = "统计", onBack = model::closeStatisticsPage,
             titleStart = 16.dp, titleOverlap = (-16 * spacing).dp)
         Column(Modifier.padding(horizontal = 16.dp)) {
@@ -103,8 +109,14 @@ fun StatisticsPage(model: AppModel) {
                     if (current != null || range != 0) {
                         UsageTrend(current ?: UsageDetail(null, emptyList(), emptyList()),
                             model.statisticsTokens, model.statisticsByType, range,
-                            model.statisticsStep, period?.start, period?.end, model::stepStatistics)
+                            model.statisticsStep, period?.start, period?.end, model::stepStatistics, model::changeStatisticsMeasure)
                     }
+                    ModelBreakdown(current, model.statisticsTokens)
+                    val now = model.clock.now().atZone(DISPLAY_ZONE)
+                    val hours = if (range == 0 && d != null) {
+                        hourlyDistribution(listOf(HourlyDay(now.toLocalDate(), now.hour, d.today)))
+                    } else if (range == 0) null else model.hourlyUsage
+                    HourBreakdown(hours)
                 }
             }
         }

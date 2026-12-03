@@ -59,6 +59,7 @@ internal fun UsageTrend(
     periodStart: LocalDate? = null,
     periodEnd: LocalDate? = null,
     onStep: (Int) -> Unit = {},
+    onMeasureChanged: (Boolean) -> Unit = {},
 ) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
@@ -108,10 +109,10 @@ internal fun UsageTrend(
     }
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
-            .background(colors.fillTile).padding(12.dp),
+            .background(colors.fillTile).semantics { contentDescription = "用量趋势" }.padding(12.dp),
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TrendSegment(listOf("积分", "Token"), if (tokens) 1 else 0) { tokens = it == 1 }
+            TrendSegment(listOf("积分", "Token"), if (tokens) 1 else 0) { tokens = it == 1; onMeasureChanged(tokens) }
             Box(Modifier.width(1.dp).height(16.dp).background(colors.line))
             TrendSegment(listOf("模型", "类型"), if (byType) 1 else 0) { byType = it == 1 }
             if (range != 0) {
@@ -283,6 +284,6 @@ private fun trendDate(raw: String, index: Int, count: Int, start: LocalDate, end
     return if (count.toLong() == days) start.plusDays(index.toLong()) else null
 }
 
-private fun ModelUsageEntry.at(key: String, index: Int): Double = series[key]?.getOrNull(index) ?: 0.0
+private fun ModelUsageEntry.at(key: String, index: Int): Double = series[key]?.getOrNull(index)?.takeIf { it.isFinite() } ?: 0.0
 private fun ModelUsageEntry.totalTokensAt(index: Int): Double =
-    series["totalTokensUsage"]?.getOrNull(index) ?: series["tokensUsage"]?.getOrNull(index) ?: 0.0
+    series["totalTokensUsage"]?.getOrNull(index)?.takeIf { it.isFinite() } ?: series["tokensUsage"]?.getOrNull(index)?.takeIf { it.isFinite() } ?: 0.0

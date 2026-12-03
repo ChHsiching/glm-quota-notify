@@ -32,6 +32,9 @@ import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
 import io.github.chhsiching.glmquotanotify.statistics.WastedCredits
 import io.github.chhsiching.glmquotanotify.statistics.wasteFor
 import io.github.chhsiching.glmquotanotify.statistics.PeriodUsage
+import io.github.chhsiching.glmquotanotify.statistics.HourlyDay
+import io.github.chhsiching.glmquotanotify.statistics.HourlyDistribution
+import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.accountId
@@ -39,8 +42,13 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -143,6 +151,7 @@ class AppModel(
     private var recordJob: Job? = null
     private var recordAccount: Account? = null
     private var periodJob: Job? = null
+    private var hourlyJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
     var serverNow by mutableStateOf(graph.clock.now())
@@ -202,14 +211,21 @@ class AppModel(
         private set
     var periodUsage by mutableStateOf<PeriodUsage?>(null)
         private set
+    var hourlyUsage by mutableStateOf<HourlyDistribution?>(null)
+        private set
 
     fun selectStatisticsRange(range: Int) {
         if (range !in 0..2) return
         statisticsRange = range
         statisticsStep = 0
         periodJob?.cancel()
+        hourlyJob?.cancel()
         periodUsage = null
-        if (range == 0) requestDailyUsage() else requestPeriodUsage()
+        hourlyUsage = null
+        if (range == 0) requestDailyUsage() else {
+            requestPeriodUsage()
+            requestHourlyUsage()
+        }
     }
 
     fun stepStatistics(delta: Int) {
@@ -218,8 +234,11 @@ class AppModel(
         if (step == statisticsStep) return
         statisticsStep = step
         periodJob?.cancel()
+        hourlyJob?.cancel()
         periodUsage = null
+        hourlyUsage = null
         requestPeriodUsage()
+        requestHourlyUsage()
     }
 
     fun openTodayStatisticsPage() {
@@ -262,10 +281,46 @@ class AppModel(
         }
     }
 
+    /** Fetch each day separately so the endpoint can return its hour buckets. */
+    private fun requestHourlyUsage() {
+        hourlyJob?.cancel()
+        if (screen != Screen.STATISTICS || statisticsRange == 0) return
+        val current = account ?: return
+        val range = statisticsRange
+        val step = statisticsStep
+        val now = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDateTime()
+        val count = if (range == 1) 7 else 30
+        val first = now.toLocalDate().minusDays((count - 1 + count * step).toLong())
+        val api = graph.apiFor(current.key)
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        hourlyJob = scope.launch {
+            val limit = Semaphore(4)
+            val days = coroutineScope {
+                (0 until count).map { offset ->
+                    async {
+                        val date = first.plusDays(offset.toLong())
+                        val isToday = date == now.toLocalDate()
+                        val through = if (isToday) now.hour else 23
+                        val end = if (isToday) now else date.atTime(23, 59, 59)
+                        val detail = limit.withPermit {
+                            api.usageDetailToday(date.atStartOfDay().format(fmt), end.format(fmt)).valueOrNull()
+                        }
+                        HourlyDay(date, through, detail)
+                    }
+                }.awaitAll()
+            }
+            if (account == current && screen == Screen.STATISTICS && statisticsRange == range && statisticsStep == step) {
+                hourlyUsage = hourlyDistribution(days)
+            }
+        }
+    }
+
     var statisticsTokens by mutableStateOf(false)
         private set
     var statisticsByType by mutableStateOf(false)
         private set
+
+    fun changeStatisticsMeasure(tokens: Boolean) { statisticsTokens = tokens }
 
     fun configureStatistics(tokens: Boolean, byType: Boolean) {
         statisticsTokens = tokens
@@ -288,8 +343,10 @@ class AppModel(
             clearRecordData()
             dailyJob?.cancel()
             periodJob?.cancel()
+            hourlyJob?.cancel()
             dailyUsage = null
             periodUsage = null
+            hourlyUsage = null
         }
         account = storedAccount
         if (account != null) {
@@ -303,7 +360,10 @@ class AppModel(
             poll()
             startPolling()
             requestDailyUsage(force = true)
-            if (screen == Screen.STATISTICS && statisticsRange != 0) ensurePeriodUsage()
+            if (screen == Screen.STATISTICS && statisticsRange != 0) {
+                ensurePeriodUsage()
+                if (hourlyUsage == null) requestHourlyUsage()
+            }
         }
     }
 
@@ -344,6 +404,7 @@ class AppModel(
         dailyJob?.cancel()
         recordJob?.cancel()
         periodJob?.cancel()
+        hourlyJob?.cancel()
     }
 
     /** The refresh action: poll again with the account's key. */
@@ -354,6 +415,7 @@ class AppModel(
             if (pollingJob?.isActive == true) startPolling()
         }
         requestDailyUsage(force = true)
+        if (screen == Screen.STATISTICS && statisticsRange != 0) requestHourlyUsage()
     }
 
     private suspend fun poll() {
@@ -392,7 +454,10 @@ class AppModel(
     fun openStatisticsPage() {
         if (hasAccount) {
             screen = Screen.STATISTICS
-            if (statisticsRange == 0) requestDailyUsage() else ensurePeriodUsage()
+            if (statisticsRange == 0) requestDailyUsage() else {
+                ensurePeriodUsage()
+                if (hourlyUsage == null) requestHourlyUsage()
+            }
             requestRecordData()
         }
     }
@@ -458,6 +523,8 @@ class AppModel(
     }
 
     fun closeStatisticsPage() {
+        hourlyJob?.cancel()
+        hourlyUsage = null
         screen = Screen.MONITOR
     }
 
@@ -542,8 +609,10 @@ class AppModel(
             refreshJob?.cancel()
             dailyJob?.cancel()
             periodJob?.cancel()
+            hourlyJob?.cancel()
             periodUsage = null
             dailyUsage = null
+            hourlyUsage = null
             clearRecordData()
             account = Account(name = name, key = key)
             refused = null
