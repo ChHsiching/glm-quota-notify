@@ -75,6 +75,7 @@ class InMemoryMonitorService(
     private val loop = ResidentLoop(store, poller, restricted, schedule)
     private var job: Job? = null
     override val managesPolling: Boolean get() = true
+    override val running: Boolean get() = job?.isActive == true
 
     override fun start(mode: MonitoringMode) {
         if (mode != MonitoringMode.RESIDENT) { stop(); return }

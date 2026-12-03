@@ -70,7 +70,12 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
 /** The settings shell accepts the other sections when those pages are built. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) -> Unit = {}) {
+fun SettingsPage(
+    model: AppModel,
+    otherSection: @Composable (SettingsSection) -> Unit = {},
+    onOpenSelfCheck: (() -> Unit)? = null,
+    onOpenSetup: (() -> Unit)? = null,
+) {
     BackHandler { model.closeSettingsPage() }
     val colors = GqnTheme.colors
     val type = GqnTheme.type
@@ -105,7 +110,7 @@ fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) ->
                         }
                     }
                 } else if (model.settingsSection == SettingsSection.BACKGROUND) {
-                    BackgroundSettings(model)
+                    BackgroundSettings(model, onOpenSelfCheck, onOpenSetup)
                 } else {
                     otherSection(model.settingsSection)
                 }
@@ -170,6 +175,7 @@ fun SettingsRow(
     label: String,
     description: String? = null,
     divider: Boolean = true,
+    onClick: (() -> Unit)? = null,
     control: @Composable () -> Unit,
 ) {
     val colors = GqnTheme.colors
@@ -186,7 +192,7 @@ fun SettingsRow(
             }
             Box { control() }
         },
-        modifier = Modifier.fillMaxWidth().drawBehind {
+        modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).drawBehind {
             if (divider) drawLine(colors.rowRule, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
         }.heightIn(min = (48 * spacing).dp).padding(horizontal = 16.dp, vertical = (8 * spacing).dp),
     ) { measurables, constraints ->
@@ -212,7 +218,7 @@ fun SettingsRow(
 }
 
 @Composable
-private fun BackgroundSettings(model: AppModel) {
+private fun BackgroundSettings(model: AppModel, onOpenSelfCheck: (() -> Unit)?, onOpenSetup: (() -> Unit)?) {
     val resident = model.monitoringMode == MonitoringMode.RESIDENT
     val colors = GqnTheme.colors
     val type = GqnTheme.type
@@ -224,22 +230,21 @@ private fun BackgroundSettings(model: AppModel) {
             SettingsRow("监控模式", if (resident) "持续监控并提前发送提醒" else "仅在打开应用时更新额度，不发送提醒", divider = false) {
                 MonitoringModeControl(model.monitoringMode, model::chooseMonitoringMode)
             }
-            SettingsRow("后台运行自检", if (resident) "监控在后台正常运行" else "按需模式，仅打开应用时更新") {
-                SettingsValue(if (resident) "正常" else "未开启", chevron = true)
+            SettingsRow("后台运行自检", if (!resident) "按需模式，仅打开应用时更新" else if (model.backgroundServiceRunning) "监控在后台正常运行" else null,
+                onClick = onOpenSelfCheck) {
+                SettingsValue(if (!resident) "未开启" else if (model.backgroundServiceRunning) "正常" else "待设置", chevron = true)
             }
-            SettingsRow("更新间隔") {
-                SettingsValue(if (!resident) "打开应用时" else if (model.backgroundRestricted) "后台 15 分钟" else "60 秒")
-            }
+            SettingsRow("更新间隔") { SettingsValue(model.backgroundInterval) }
             if (resident) {
                 SettingsRow("时钟") { SettingsValue("已按服务器校时") }
                 SettingsRow("监控通知", "通知栏显示额度监控运行中") {
-                    SettingsSwitch("监控通知", true) { }
+                    SettingsSwitch("监控通知", model.serviceNotificationVisible) { model.openServiceNotificationSettings() }
                 }
             }
         }
         if (resident) {
             Box(Modifier.padding(top = (24 * spacing).dp)) {
-                SettingsCard { SettingsRow("系统设置", divider = false) { SettingsValue("5 项已设置", chevron = true) } }
+                SettingsCard { SettingsRow("系统设置", divider = false, onClick = onOpenSetup) { SettingsValue(model.backgroundSetupSummary, chevron = true) } }
             }
         }
     }

@@ -1,12 +1,14 @@
 package io.github.chhsiching.glmquotanotify.service
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
 /** Whether watching continues when the app is closed (GLOSSARY: Monitoring Mode). */
 enum class MonitoringMode { RESIDENT, ON_DEMAND }
 
 /**
- * The boundary of the monitoring foreground service (the specialUse service
- * of ADR-0002): start it in the chosen mode, stop it. The service itself is a
- * later ticket's.
+ * The boundary of the specialUse monitoring service: select its mode, manage
+ * its lifecycle and expose the system channel settings.
  */
 interface MonitorService {
     fun start(mode: MonitoringMode)
@@ -15,4 +17,9 @@ interface MonitorService {
     val managesPolling: Boolean get() = false
     fun setAppVisible(visible: Boolean) {}
     fun reschedule() {}
+    val running: Boolean get() = false
+    val startFailed: Boolean get() = false
+    fun notificationVisible(): Boolean = true
+    fun openNotificationSettings() {}
+    fun modeChanges(): Flow<MonitoringMode> = emptyFlow()
 }
