@@ -412,8 +412,10 @@ class ResetUseTest {
         }
         val manager = ResetManager(graph.clock, store, graph.apiFor, graph.notifier)
         manager.onPoll(account, sample.allowances)
+        assertThat(manager.observation(account).value.trusted).isTrue()
         val use = backgroundScope.launch { manager.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
         runCurrent()
+        assertThat(manager.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.ACCEPTED)
         (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
         advanceTimeBy(2_000)
         runCurrent()

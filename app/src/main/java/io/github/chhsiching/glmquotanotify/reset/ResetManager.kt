@@ -110,6 +110,7 @@ class ResetManager(
             e.state.update { it.copy(attempt = attempt) }
             if (!isActive(account) && attempt?.phase == ResetPhase.IN_FLIGHT && allowances != null && allowanceRose(attempt, allowances) &&
                 !clock.now().isBefore(attempt.submittedAt.plusSeconds(2))) {
+                markReconciledUse(account, attempt)
                 if (store.updateReset(account, attempt.request.requestId, null)) {
                     e.state.update { it.copy(attempt = null) }
                     attempt = null
@@ -136,7 +137,10 @@ class ResetManager(
                 if (!isActive(account) && current?.phase == ResetPhase.IN_FLIGHT && list != null &&
                     list.available(now).count { it.kind.name == current.request.resetType } < current.availableCount &&
                     !now.isBefore(current.submittedAt.plusSeconds(2))) {
-                    if (store.updateReset(account, current.request.requestId, null)) e.state.update { it.copy(attempt = null) }
+                    markReconciledUse(account, current)
+                    if (store.updateReset(account, current.request.requestId, null)) {
+                        e.state.update { it.copy(attempt = null) }
+                    }
                 } else if (!isActive(account) && current?.phase == ResetPhase.ACCEPTED && allowances != null && list != null &&
                     current.acceptedAt?.plusSeconds(2)?.let { !now.isBefore(it) } == true) {
                     complete(account, e, current, allowances)
@@ -198,7 +202,6 @@ class ResetManager(
                     }
                 }
                 is GlmResult.Ok -> {
-                    resetAlerts.used(account, chosen)
                     val accepted = attempt.copy(phase = ResetPhase.ACCEPTED, acceptedAt = clock.now())
                     withContext(NonCancellable) { store.updateReset(account, requestId, accepted) }
                     e.state.update { it.copy(attempt = accepted) }
@@ -237,10 +240,13 @@ class ResetManager(
         e.state.update { it.copy(trusted = false) }
         return when (val result = apiFor(account.key).resets()) {
             is GlmResult.Ok -> {
-                val read = store.finishResetListRead(account, id, result.value, null)
+                val observedAt = clock.now()
+                val seeds = resetAlerts.seeds(previous, result.value, observedAt)
+                val read = store.finishResetListRead(account, id, result.value, null, seeds)
                 if (read != null) {
                     e.state.update { it.copy(list = read.list, trusted = true, error = null) }
-                    resetAlerts.observe(account, previous, result.value, now, freshAllowance(e, now), isActive(account))
+                    val alertAt = clock.now()
+                    resetAlerts.observe(account, previous, result.value, alertAt, freshAllowance(e, alertAt), isActive(account))
                     result.value
                 } else null
             }
@@ -250,6 +256,11 @@ class ResetManager(
                 null
             }
         }
+    }
+
+    private suspend fun markReconciledUse(account: Account, attempt: ResetAttempt) {
+        val kind = ResetKind.entries.firstOrNull { it.name == attempt.request.resetType } ?: return
+        resetAlerts.used(account, kind, attempt.request.recordId)
     }
 
     private fun freshAllowance(e: Entry, now: Instant): Allowances? = e.latestAllowance?.let { (data, at) ->
@@ -275,6 +286,8 @@ class ResetManager(
     private suspend fun complete(account: Account, e: Entry, attempt: ResetAttempt, allowances: Allowances) = withContext(NonCancellable) {
         e.lifecycle.withLock {
             if (store.wasRemoved(account)) return@withLock
+            if (store.resetAttempt(account)?.request?.requestId != attempt.request.requestId) return@withLock
+            markReconciledUse(account, attempt)
             if (!store.updateReset(account, attempt.request.requestId, null)) return@withLock
             val sample = Sample(clock.now(), allowances, e.state.value.list.takeIf { e.state.value.trusted }, accountId(account))
             store.add(account, sample)

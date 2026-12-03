@@ -80,4 +80,42 @@ class ResetNotificationRouteTest {
         model.close()
     }
 
+    @Test
+    fun `a cold Reset notification validates once without spending`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val model = AppModel(graph, backgroundScope)
+        val target = NotificationDestination.ResetConfirmation(ResetKind.FIVE_HOUR, 1L, "GLOBAL", Instant.parse("2026-12-22T15:59:59Z"))
+        model.openNotification(AccountRoute(accountId(account), 1, target))
+        model.open()
+        runCurrent()
+        assertThat(model.resetConfirmation).isEqualTo(ResetKind.FIVE_HOUR)
+        assertThat(api.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(1)
+        assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+        model.close()
+    }
+
+    @Test
+    fun `a notification does not open confirmation after its gain becomes zero`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"remaining\":7440", "\"remaining\":12000")
+            .replace("\"currentValue\":4560", "\"currentValue\":0")
+            .replace("\"percentage\":38", "\"percentage\":0")
+        api.script(GlmCall.ALLOWANCES, body)
+        val target = NotificationDestination.ResetConfirmation(ResetKind.FIVE_HOUR, 1L, "GLOBAL", Instant.parse("2026-12-22T15:59:59Z"))
+        model.openNotification(AccountRoute(accountId(account), 1, target))
+        runCurrent()
+        assertThat(model.resetConfirmation).isNull()
+        assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+        model.close()
+    }
+
 }

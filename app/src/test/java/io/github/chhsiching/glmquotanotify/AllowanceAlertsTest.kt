@@ -169,7 +169,11 @@ class AllowanceAlertsTest {
             graph.poller.poll(account)
             val matches = (graph.notifier as RecordingNotifier).recorded.filter { it.channel == channel && it.title == title }
             assertThat(matches.map { it.text }).containsExactly(text)
-            assertThat(matches.single().actions).isEmpty()
+            if (id in setOf("low15", "pace", "out", "weeklow", "weekout")) {
+                assertThat(matches.single().actions.map { it.label }).containsExactly("使用重置额度")
+            } else {
+                assertThat(matches.single().actions).isEmpty()
+            }
         }
     }
     @Test

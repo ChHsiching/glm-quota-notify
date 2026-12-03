@@ -21,6 +21,12 @@ import kotlinx.coroutines.sync.withLock
 
 /** Delivers account- and record-scoped Reset events from successful list observations. */
 internal class ResetAlerts(private val store: Store, private val notifier: Notifier) {
+    suspend fun seeds(previous: ResetList?, current: ResetList, now: Instant): Map<String, AlertProgress> {
+        val old = previous?.available(now)?.map { it.kind to it.record.recordId }?.toSet()
+        val choice = store.alertSettings().resetExpiryAlert
+        return current.available(now).associate { reset -> key(reset) to initialProgress(reset, old, choice) }
+    }
+
     suspend fun observe(
         account: Account,
         previous: ResetList?,
@@ -40,10 +46,7 @@ internal class ResetAlerts(private val store: Store, private val notifier: Notif
         for (reset in current.available(now)) {
             val key = key(reset)
             val stored = store.alertProgress(account, key)
-            val sent = stored?.sent?.toMutableSet() ?: mutableSetOf<Int>().apply {
-                if (old == null || (reset.kind to reset.record.recordId) in old ||
-                    settings.resetExpiryAlert != ResetExpiryAlert.OBTAINED_AND_ONE_HOUR) add(OBTAINED)
-            }
+            val sent = stored?.sent?.toMutableSet() ?: initialProgress(reset, old, settings.resetExpiryAlert).sent.toMutableSet()
             if (settings.resetExpiryAlert != ResetExpiryAlert.OBTAINED_AND_ONE_HOUR) sent.add(OBTAINED)
             val pendingUse = attempt?.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED) &&
                 attempt?.request?.resetType == reset.kind.name && attempt.request.recordId == reset.record.recordId
@@ -63,7 +66,8 @@ internal class ResetAlerts(private val store: Store, private val notifier: Notif
                 val remaining = Duration.between(now, reset.expiresAt)
                 if (lead != null && remaining <= lead && EXPIRY !in sent) {
                     val kind = if (reset.kind == ResetKind.FIVE_HOUR) "5 小时额度重置" else "每周额度重置"
-                    val prefix = if (accounts.size > 1) "${name}的 " else ""
+                    val asciiEnding = name.lastOrNull()?.let { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' } == true
+                    val prefix = if (accounts.size > 1) name + (if (asciiEnding) " 的" else "的") else ""
                     val gain = allowances?.resetGain(reset.kind)?.let { "，可恢复 ${Format.num(it)} 积分" }.orEmpty()
                     notifier.post(alert(account, reset, "重置额度 ${Format.dur(remaining, ceil = true)}后过期", prefix + kind + gain))
                     sent.add(EXPIRY)
@@ -76,10 +80,10 @@ internal class ResetAlerts(private val store: Store, private val notifier: Notif
     }
 
     /** A successful use must not later be reported as an expiring unused Reset. */
-    suspend fun used(account: Account, reset: AvailableReset) = lock(account).withLock {
-        val key = key(reset)
+    suspend fun used(account: Account, kind: ResetKind, recordId: Long, expiresAt: Instant? = null) = lock(account).withLock {
+        val key = key(kind, recordId)
         val old = store.alertProgress(account, key)
-        store.saveAlertProgress(account, key, AlertProgress(reset.expiresAt, 0.0, old?.sent.orEmpty() + OBTAINED + EXPIRY))
+        store.saveAlertProgress(account, key, AlertProgress(expiresAt ?: old?.resetTime, 0.0, old?.sent.orEmpty() + OBTAINED + EXPIRY))
     }
 
     private fun alert(account: Account, reset: AvailableReset, title: String, text: String) = GqnNotification(
@@ -87,7 +91,14 @@ internal class ResetAlerts(private val store: Store, private val notifier: Notif
         accountId = accountId(account),
     )
 
-    private fun key(reset: AvailableReset) = "reset:${reset.kind.name}:${reset.record.recordId}"
+    private fun initialProgress(reset: AvailableReset, old: Set<Pair<ResetKind, Long>>?, choice: ResetExpiryAlert): AlertProgress {
+        val alreadyKnown = old == null || (reset.kind to reset.record.recordId) in old ||
+            choice != ResetExpiryAlert.OBTAINED_AND_ONE_HOUR
+        return AlertProgress(reset.expiresAt, 0.0, if (alreadyKnown) setOf(OBTAINED) else emptySet())
+    }
+
+    private fun key(reset: AvailableReset) = key(reset.kind, reset.record.recordId)
+    private fun key(kind: ResetKind, recordId: Long) = "reset:${kind.name}:$recordId"
     private fun lock(account: Account) = locks.computeIfAbsent(accountId(account)) { Mutex() }
 
     private companion object {

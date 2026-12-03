@@ -926,7 +926,10 @@ class AppModel(
             val editingRefusedKey = routed?.destination == NotificationDestination.EditAccount &&
                 routed.accountId == accountId(current)
             if (editingRefusedKey) editAccount(current)
-            startPolling(pollOnStart = true, skipInitialAccount = if (editingRefusedKey) accountId(current) else null)?.await()
+            val validatingReset = routed?.destination is NotificationDestination.ResetConfirmation &&
+                routed.accountId == accountId(current)
+            startPolling(pollOnStart = true,
+                skipInitialAccount = if (editingRefusedKey || validatingReset) accountId(current) else null)?.await()
             if (!editingRefusedKey) requestDailyUsage(force = true)
             if (screen == Screen.STATISTICS) {
                 if (statisticsRange != 0) {
@@ -1156,6 +1159,7 @@ class AppModel(
     }
 
     private fun routeNotification(route: AccountRoute) {
+        notificationJob?.cancel()
         if (route.destination != NotificationDestination.EditAccount) screen = Screen.MONITOR
         if (!isOpen || opening) pendingNotificationRoute = route else dispatchNotification(route)
     }
