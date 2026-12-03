@@ -85,4 +85,26 @@ class NightInterruptionTest {
         reopened.close()
         graph.service.stop()
     }
+
+    @Test
+    fun `a poll completing after On-demand was selected cannot create a false night report`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), residentScope = backgroundScope)
+        val account = graph.store.accounts().single()
+        val clock = graph.clock as FixedClock
+        val first = Instant.parse("2026-11-25T17:10:00Z")
+        graph.store.recordResidentPoll(account, first, Duration.ofMinutes(1))
+        graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND)
+        graph.store.recordResidentPoll(account, first.plusSeconds(60), Duration.ofMinutes(1))
+        graph.store.saveMonitoringMode(MonitoringMode.RESIDENT)
+        graph.store.recordResidentPoll(account, first.plus(Duration.ofHours(3).plusMinutes(12)), Duration.ofMinutes(1))
+        clock.set(Instant.parse("2026-11-26T01:30:00Z"))
+        val reopened = AppModel(graph, backgroundScope)
+        reopened.open()
+        runCurrent()
+        assertThat(reopened.nightInterruption).isNull()
+        assertThat((graph.apiFor(account.key) as FakeGlmApi).requests.count { it.call == GlmCall.ALLOWANCES }).isAtLeast(1)
+        assertThat((graph.notifier as RecordingNotifier).recorded).isEmpty()
+        reopened.close()
+        graph.service.stop()
+    }
 }

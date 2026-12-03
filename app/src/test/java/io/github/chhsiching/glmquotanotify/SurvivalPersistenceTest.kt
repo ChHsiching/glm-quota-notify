@@ -13,6 +13,7 @@ import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.service.ResidentStart
 import io.github.chhsiching.glmquotanotify.service.ResidentStartReason
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.FileAccountStore
 import io.github.chhsiching.glmquotanotify.store.KeyCipher
@@ -54,6 +55,15 @@ class SurvivalPersistenceTest {
         val morning = Instant.parse("2026-11-26T01:30:00Z")
         assertThat(reopened.takeLastNightInterruption(morning)).isEqualTo(Duration.ofHours(3).plusMinutes(12))
         assertThat(FileAccountStore(dir, cipher).takeLastNightInterruption(morning)).isNull()
+        store.saveMonitoringMode(MonitoringMode.ON_DEMAND)
+        store.saveMonitoringMode(MonitoringMode.RESIDENT)
+        val nextNight = first.plus(Duration.ofDays(1))
+        store.recordResidentPoll(account, nextNight, Duration.ofMinutes(1))
+        store.saveMonitoringMode(MonitoringMode.ON_DEMAND)
+        store.recordResidentPoll(account, nextNight.plusSeconds(60), Duration.ofMinutes(1))
+        store.saveMonitoringMode(MonitoringMode.RESIDENT)
+        store.recordResidentPoll(account, nextNight.plus(Duration.ofHours(3).plusMinutes(12)), Duration.ofMinutes(1))
+        assertThat(FileAccountStore(dir, cipher).takeLastNightInterruption(morning.plus(Duration.ofDays(1)))).isNull()
         assertThat((base.apiFor(account.key) as FakeGlmApi).requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(2)
         assertThat((base.notifier as RecordingNotifier).recorded).isEmpty()
     }

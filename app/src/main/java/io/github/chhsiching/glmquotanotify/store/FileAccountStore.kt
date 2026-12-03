@@ -78,9 +78,16 @@ class FileAccountStore(
         check(sampleDb.insertWithOnConflict("survival_state", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
     }
 
+    private fun readMonitoringMode(db: SQLiteDatabase): MonitoringMode {
+        val value = db.rawQuery("SELECT mode FROM monitoring_settings WHERE id = 1", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+        return MonitoringMode.entries.firstOrNull { it.name == value } ?: MonitoringMode.RESIDENT
+    }
+
     override suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (accountId(account) in removedAccounts) return@withLock
+            if (readMonitoringMode(sampleDb) != MonitoringMode.RESIDENT || accountId(account) in removedAccounts) return@withLock
             val state = readSurvival()
             state.recordPoll(at, nextInterval)
             writeSurvival(state)
@@ -108,20 +115,16 @@ class FileAccountStore(
         mutex.withLock { readSurvival().startsSince(from) }
     }
 
-    override suspend fun monitoringMode(): MonitoringMode = mutex.withLock {
-        val value = sampleDb.rawQuery("SELECT mode FROM monitoring_settings WHERE id = 1", null).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
-        MonitoringMode.entries.firstOrNull { it.name == value } ?: MonitoringMode.RESIDENT
-    }
+    override suspend fun monitoringMode(): MonitoringMode = mutex.withLock { readMonitoringMode(sampleDb) }
 
     override suspend fun saveMonitoringMode(mode: MonitoringMode) = mutex.withLock {
         val db = sampleDb
         db.beginTransaction()
         try {
+            val previous = readMonitoringMode(db)
             val values = ContentValues().apply { put("id", 1); put("mode", mode.name) }
             check(db.insertWithOnConflict("monitoring_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
-            if (mode == MonitoringMode.ON_DEMAND) {
+            if (mode == MonitoringMode.ON_DEMAND || previous != mode) {
                 val state = readSurvival()
                 state.interruptContinuity()
                 writeSurvival(state)
