@@ -2,6 +2,13 @@ package io.github.chhsiching.glmquotanotify.store
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
+import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
+import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
+import io.github.chhsiching.glmquotanotify.statistics.WastedCredits
+import io.github.chhsiching.glmquotanotify.statistics.periodReadings
+import io.github.chhsiching.glmquotanotify.statistics.periodRecords
+import io.github.chhsiching.glmquotanotify.statistics.wasteFor
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -52,6 +59,16 @@ interface Store {
     fun history(account: Account): Flow<List<Sample>> = history().map { samples ->
         samples.filter { it.accountId == accountId(account) }
     }
+
+    /** A consistent view of the retained curves and the recent Samples. */
+    suspend fun recordReadings(account: Account): List<PeriodReading> =
+        history(account).first().flatMap { it.periodReadings() }
+
+    suspend fun records(account: Account, now: Instant): List<PeriodRecord> =
+        periodRecords(recordReadings(account), now)
+
+    suspend fun wastedCredits(account: Account, now: Instant, weeks12: Boolean = false): WastedCredits =
+        wasteFor(records(account, now), now, weeks12)
 
     suspend fun latestSuccessful(account: Account): Sample? =
         history(account).first().lastOrNull { it.allowances != null }
