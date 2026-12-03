@@ -208,10 +208,14 @@ private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolea
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.fill).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (priority && LocalDensity.current.fontScale >= 1.4f) {
                 Text(title, style = GqnTheme.type.bodyRelaxed, color = colors.textPrimary)
-                if (priority) Text("优先", Modifier.clip(GqnShapes.pill).background(colors.fillHover).padding(horizontal = 8.dp),
-                    style = GqnTheme.type.micro, color = colors.textSecondary)
+                ResetPriority()
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, style = GqnTheme.type.bodyRelaxed, color = colors.textPrimary)
+                    if (priority) ResetPriority()
+                }
             }
             Text("可恢复 ${Format.num(gain)} 积分", style = GqnTheme.type.label, color = colors.textSecondary)
             if (weekly) {
@@ -224,6 +228,13 @@ private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolea
             model.openResetConfirmation(item.kind)
         }
     }
+}
+
+@Composable
+private fun ResetPriority() {
+    val colors = GqnTheme.colors
+    Text("优先", Modifier.clip(GqnShapes.pill).background(colors.fillHover).padding(horizontal = 8.dp),
+        style = GqnTheme.type.micro, color = colors.textSecondary)
 }
 
 /** The confirmation carries the gain, overwritten credits, spend and period clock. */

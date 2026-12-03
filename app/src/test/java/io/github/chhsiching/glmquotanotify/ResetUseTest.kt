@@ -452,4 +452,28 @@ class ResetUseTest {
         }
     }
 
+
+    @Test
+    fun `a weekly Reset keeps the independent window recovery alert`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val normal = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        api.script(GlmCall.ALLOWANCES, normal.replace("\"remaining\":7440", "\"remaining\":0")
+            .replace("\"remaining\":28200", "\"remaining\":0"))
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.ALLOWANCES, normal.replace("\"remaining\":7440", "\"remaining\":12000")
+            .replace("\"remaining\":28200", "\"remaining\":60000"))
+        backgroundScope.launch { graph.resets.use(account, ResetKind.WEEK, sample.allowances!!) }
+        runCurrent()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
+        advanceTimeBy(2_000)
+        runCurrent()
+        graph.poller.poll(account)
+        val notifications = (graph.notifier as RecordingNotifier).recorded
+        assertThat(notifications.count { it.title == "每周额度已重置" }).isEqualTo(1)
+        assertThat(notifications.count { it.title == "5 小时额度已重置" }).isEqualTo(1)
+    }
+
 }
