@@ -8,6 +8,8 @@ import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.periodReadings
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
@@ -74,7 +76,9 @@ class FileAccountStore(
         this.usage[accountId(account)] = usage
     }
 
-    override suspend fun add(sample: Sample) = mutex.withLock {
+    override suspend fun add(sample: Sample) = withContext(Dispatchers.IO) { addSample(sample) }
+
+    private suspend fun addSample(sample: Sample) = mutex.withLock {
         val db = sampleDb
         db.beginTransaction()
         try {
@@ -110,7 +114,10 @@ class FileAccountStore(
         }
     }
 
-    override suspend fun recordReadings(account: Account): List<PeriodReading> = mutex.withLock {
+    override suspend fun recordReadings(account: Account): List<PeriodReading> =
+        withContext(Dispatchers.IO) { readRecordReadings(account) }
+
+    private suspend fun readRecordReadings(account: Account): List<PeriodReading> = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
         db.beginTransaction()
