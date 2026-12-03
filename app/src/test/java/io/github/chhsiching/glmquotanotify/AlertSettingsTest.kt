@@ -11,6 +11,8 @@ import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.AppModel
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
+import io.github.chhsiching.glmquotanotify.notify.GqnNotification
+import io.github.chhsiching.glmquotanotify.notify.Notifier
 import io.github.chhsiching.glmquotanotify.poller.AlertingPoller
 import io.github.chhsiching.glmquotanotify.poller.DefaultPoller
 import java.time.Duration
@@ -179,6 +181,99 @@ class AlertSettingsTest {
         }
         val notices = (graph.notifier as RecordingNotifier).recorded.filter { it.channel == "notices" }
         assertThat(notices.map { it.title }).containsExactly("5 小时额度剩余 14%", "5 小时额度剩余 13%").inOrder()
+    }
+
+    @Test
+    fun `an urgent threshold replaces the same percent notice but later declines still notify`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        model.openSettingsPage()
+        runCurrent()
+        model.setAlertThresholds(AlertThresholds.TWENTY_TEN)
+        model.setEveryPercent(true)
+        runCurrent()
+        listOf(11, 10, 11, 10, 9).forEach { left ->
+            api.script(GlmCall.ALLOWANCES, allowanceResponse(left * 120, 28200))
+            graph.poller.poll(account)
+            clock.advance(Duration.ofSeconds(10))
+        }
+        val recorded = (graph.notifier as RecordingNotifier).recorded
+        assertThat(recorded.filter { it.title == "5 小时额度剩余 10%" }.map { it.channel }).containsExactly("alerts")
+        assertThat(recorded.filter { it.title == "5 小时额度剩余 9%" }.map { it.channel }).containsExactly("notices")
+    }
+
+    @Test
+    fun `a blocked urgent channel still allows per percent notices`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val recorded = graph.notifier as RecordingNotifier
+        val platform = object : Notifier {
+            override fun canPost(channel: String) = channel != "alerts"
+            override suspend fun post(notification: GqnNotification) { recorded.post(notification) }
+        }
+        val poller = AlertingPoller(DefaultPoller(clock, graph.store, graph.apiFor), AllowanceAlerts(graph.store, platform))
+        model.openSettingsPage()
+        runCurrent()
+        model.setAlertThresholds(AlertThresholds.TWENTY_TEN)
+        model.setEveryPercent(true)
+        runCurrent()
+        listOf(21, 20, 11, 10, 9).forEach { left ->
+            api.script(GlmCall.ALLOWANCES, allowanceResponse(left * 120, 28200))
+            poller.poll(account)
+            clock.advance(Duration.ofSeconds(10))
+        }
+        assertThat(recorded.recorded.filter { it.title == "5 小时额度剩余 10%" }.map { it.channel }).containsExactly("notices")
+        assertThat(recorded.recorded.filter { it.title == "5 小时额度剩余 9%" }.map { it.channel }).containsExactly("notices")
+    }
+
+    @Test
+    fun `a first threshold notice also satisfies the same observed percent`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        model.openSettingsPage()
+        runCurrent()
+        model.setAlertThresholds(AlertThresholds.TWENTY_TEN)
+        model.setEveryPercent(true)
+        runCurrent()
+        listOf(21, 14, 13).forEach { left ->
+            api.script(GlmCall.ALLOWANCES, allowanceResponse(left * 120, 28200))
+            graph.poller.poll(account)
+            clock.advance(Duration.ofSeconds(10))
+        }
+        val recorded = graph.notifier as RecordingNotifier
+        assertThat(recorded.recorded.filter { it.title == "5 小时额度剩余 14%" }.map { it.channel }).containsExactly("notices")
+        assertThat(recorded.recorded.filter { it.title == "5 小时额度剩余 13%" }.map { it.channel }).containsExactly("notices")
+    }
+
+    @Test
+    fun `a skipped urgent threshold suppresses only the observed percent`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        model.openSettingsPage()
+        runCurrent()
+        model.setAlertThresholds(AlertThresholds.TWENTY_TEN)
+        model.setEveryPercent(true)
+        runCurrent()
+        listOf(21, 20, 11, 9, 8).forEach { left ->
+            api.script(GlmCall.ALLOWANCES, allowanceResponse(left * 120, 28200))
+            graph.poller.poll(account)
+            clock.advance(Duration.ofSeconds(10))
+        }
+        val recorded = graph.notifier as RecordingNotifier
+        assertThat(recorded.recorded.filter { it.title == "5 小时额度剩余 9%" }.map { it.channel }).containsExactly("alerts")
+        assertThat(recorded.recorded.filter { it.title == "5 小时额度剩余 8%" }.map { it.channel }).containsExactly("notices")
     }
 
     private fun allowanceResponse(window: Int, weekly: Int) = """

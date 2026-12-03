@@ -52,11 +52,13 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
 
         fun notification(channel: String, title: String, text: String) =
             GqnNotification(channel, title, text, accountId = accountId(account))
-        suspend fun postOnce(tier: Int, notification: GqnNotification) {
+        suspend fun postOnce(tier: Int, notification: GqnNotification): Boolean {
             if (tier !in tiers && notifier.canPost(notification.channel)) {
                 notifier.post(notification)
                 tiers.add(tier)
+                return true
             }
+            return false
         }
         if (share <= 0) {
             val text = reset?.takeIf { it > now }
@@ -96,20 +98,21 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             val lead = Format.dur(Duration.between(now, end), ceil = true)
             postOnce(FORECAST, notification("alerts", "${prefix}${label} ${lead}后用完", "比重置早 ${Format.dur(Duration.between(end, reset))}"))
         }
-        settings.thresholds.first?.let { threshold ->
+        val firstPosted = settings.thresholds.first?.let { threshold ->
             if (share <= threshold / 100.0) {
                 postOnce(threshold, notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
-            }
-        }
+            } else false
+        } ?: false
         val urgent = settings.thresholds.urgent
-        if (share <= urgent / 100.0) {
+        val urgentPosted = if (share <= urgent / 100.0) {
             postOnce(urgent, notification("alerts", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
-        }
+        } else false
         if (settings.everyPercent && (previous == null || newPeriod || share < previous.share)) {
             val observedPercent = kotlin.math.ceil(share * 100 - 1e-9).toInt()
             if (observedPercent in 1..14) {
-                postOnce(PERCENT_BASE + observedPercent,
-                    notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
+                val percentTier = PERCENT_BASE + observedPercent
+                if (firstPosted || urgentPosted) tiers.add(percentTier)
+                else postOnce(percentTier, notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
             }
         }
         store.saveAlertProgress(account, label, AlertProgress(reset, share, tiers))
