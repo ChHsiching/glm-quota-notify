@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The default launcher icon for now: a plain tile on the page colour; a later
-     ticket sets the real one. -->
+<!-- The app's adaptive launcher icon: the prototype's black squircle of the
+     gauge (APPICON, prototype/src/app.js). The background is the squircle's
+     black; the system's mask supplies the squircle's shape. The monochrome
+     layer is the gauge alone, so a themed icon works on Android 13 and up.
+     minSdk 29 is above the adaptive icon's floor, so this file is the icon on
+     every device; the round icon is the same layers under the round mask. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>
