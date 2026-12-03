@@ -3,6 +3,7 @@ package io.github.chhsiching.glmquotanotify.store
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +28,7 @@ class FileAccountStore(
 
     private val file get() = File(dir, fileName)
     private val mutex = Mutex()
+    private val usage = mutableMapOf<String, DailyUsage>()
     private val json = Json { }
     private val sampleDb: SQLiteDatabase by lazy {
         dir.mkdirs()
@@ -59,6 +61,12 @@ class FileAccountStore(
         val updated = JsonArray(readEntries() + entry)
         file.parentFile?.mkdirs()
         file.writeText(updated.toString())
+    }
+
+    override suspend fun dailyUsage(account: Account): DailyUsage? = mutex.withLock { usage[accountId(account)] }
+
+    override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) = mutex.withLock {
+        this.usage[accountId(account)] = usage
     }
 
     override suspend fun add(sample: Sample) = mutex.withLock {

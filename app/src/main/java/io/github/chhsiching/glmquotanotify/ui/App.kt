@@ -22,12 +22,15 @@ import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.PlanTier
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
@@ -35,6 +38,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The app, on whichever graph is handed to it: the real graph in the
@@ -75,6 +80,7 @@ fun App(
                 when (model.screen) {
                     AppModel.Screen.MONITOR -> MonitorPage(model)
                     AppModel.Screen.ACCOUNT -> AccountPage(model)
+                    AppModel.Screen.STATISTICS -> StatisticsPage(model)
                 }
             }
         }
@@ -94,7 +100,7 @@ class AppModel(
     private val isRestricted: () -> Boolean = graph.isBackgroundRestricted,
 ) {
 
-    enum class Screen { MONITOR, ACCOUNT }
+    enum class Screen { MONITOR, ACCOUNT, STATISTICS }
 
     /** One line under the account form's fields: the refusal in the danger
      *  tone, the warning of the moment in the secondary tone. */
@@ -123,6 +129,7 @@ class AppModel(
     private var refreshJob: Job? = null
     private var pollingJob: Job? = null
     private var freshnessJob: Job? = null
+    private var dailyJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
     var stale by mutableStateOf(false)
@@ -151,6 +158,21 @@ class AppModel(
     var refreshedAt by mutableStateOf<Instant?>(null)
         private set
 
+    private val dailyMutex = Mutex()
+
+    var dailyUsage by mutableStateOf<DailyUsage?>(null)
+        private set
+
+    var statisticsTokens by mutableStateOf(false)
+        private set
+    var statisticsByType by mutableStateOf(false)
+        private set
+
+    fun configureStatistics(tokens: Boolean, byType: Boolean) {
+        statisticsTokens = tokens
+        statisticsByType = byType
+    }
+
     var form by mutableStateOf(AccountForm())
         private set
 
@@ -164,11 +186,16 @@ class AppModel(
         graph.poller.restoreClock()
         account = graph.store.accounts().firstOrNull()
         if (account != null) {
+            val current = account!!
+            dailyUsage = graph.store.dailyUsage(current)?.takeIf {
+                it.date == graph.clock.now().atZone(DISPLAY_ZONE).toLocalDate()
+            }
             if (monitoringStartedAt == null) monitoringStartedAt = clock.now()
             loadLastSample(account!!)
             startFreshness()
             poll()
             startPolling()
+            requestDailyUsage(force = true)
         }
     }
 
@@ -205,6 +232,7 @@ class AppModel(
         freshnessJob?.cancel()
         refreshJob?.cancel()
         submitJob?.cancel()
+        dailyJob?.cancel()
     }
 
     /** The refresh action: poll again with the account's key. */
@@ -214,6 +242,7 @@ class AppModel(
             poll()
             if (pollingJob?.isActive == true) startPolling()
         }
+        requestDailyUsage(force = true)
     }
 
     private suspend fun poll() {
@@ -240,6 +269,50 @@ class AppModel(
         stale = since != null && !clock.now().isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
     }
+
+    fun openStatisticsPage() {
+        if (hasAccount) {
+            screen = Screen.STATISTICS
+            requestDailyUsage()
+        }
+    }
+
+    private fun requestDailyUsage(force: Boolean = false) {
+        if (force) dailyJob?.cancel()
+        if (dailyJob?.isActive == true) return
+        dailyJob = scope.launch { loadDailyUsage(force) }
+    }
+
+    private suspend fun loadDailyUsage(force: Boolean = false) = dailyMutex.withLock {
+        val current = account ?: return@withLock
+        val now = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDateTime()
+        if (!force && dailyUsage?.date == now.toLocalDate() &&
+            (dailyUsage?.today != null || dailyUsage?.todayModels != null)) return@withLock
+        if (dailyUsage?.date != now.toLocalDate()) dailyUsage = null
+        val start = now.toLocalDate().atStartOfDay()
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val api = graph.apiFor(current.key)
+        val cached = graph.store.dailyUsage(current)?.takeIf { it.date == now.toLocalDate() }
+        val fetchedToday = api.usageDetailToday(start.format(fmt), now.format(fmt)).valueOrNull()
+        val fetchedTodayModels = api.modelUsage(start.format(fmt), now.format(fmt)).valueOrNull()
+        val fetchedYesterday = api.usageDetailToday(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull()
+        val fetchedYesterdayModels = api.modelUsage(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull()
+        val today = fetchedToday ?: cached?.today
+        val todayModels = fetchedTodayModels ?: cached?.todayModels
+        // A comparison must use responses from the same elapsed-time cutoff.
+        val yesterday = if (fetchedToday != null) fetchedYesterday else cached?.yesterday
+        val yesterdayModels = if (fetchedTodayModels != null) fetchedYesterdayModels else cached?.yesterdayModels
+        if (account == current) {
+            graph.store.saveDailyUsage(current, DailyUsage(today, todayModels, yesterday, yesterdayModels,
+                allowances?.tier ?: cached?.tier, now.toLocalDate()))
+            dailyUsage = graph.store.dailyUsage(current)
+        }
+    }
+
+    fun closeStatisticsPage() {
+        screen = Screen.MONITOR
+    }
+
     fun openAccountPage() {
         form = AccountForm()
         screen = Screen.ACCOUNT
@@ -317,6 +390,10 @@ class AppModel(
         screen = Screen.MONITOR
         submitJob = scope.launch {
             graph.store.addAccount(name, key)
+            pollingJob?.cancel()
+            refreshJob?.cancel()
+            dailyJob?.cancel()
+            dailyUsage = null
             account = Account(name = name, key = key)
             refused = null
             lastError = null
@@ -325,6 +402,7 @@ class AppModel(
             startFreshness()
             poll()
             startPolling()
+            requestDailyUsage(force = true)
         }
     }
 
@@ -338,4 +416,9 @@ class AppModel(
         /** the shortest string the prototype verifies (app.js `accVerify`) */
         const val KEY_MIN_LENGTH = 20
     }
+}
+
+private fun <T> GlmResult<T>.valueOrNull(): T? = when (this) {
+    is GlmResult.Ok -> value
+    is GlmResult.Err -> null
 }

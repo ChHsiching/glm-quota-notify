@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnDimens
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
@@ -38,11 +40,13 @@ fun PageHead(
     title: String,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    titleStart: Dp = 8.dp,
+    titleOverlap: Dp = 0.dp,
 ) {
     val textScale = LocalDensity.current.fontScale
     val spacingFactor = (0.5f + 0.5f * textScale).coerceAtLeast(1f)
     val colors = GqnTheme.colors
-    Column(modifier = modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(titleOverlap)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -76,7 +80,7 @@ fun PageHead(
             text = title,
             style = GqnType.display,
             color = colors.textPrimary,
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = titleStart, end = 8.dp, top = 4.dp, bottom = 8.dp),
         )
     }
 }

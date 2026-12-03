@@ -37,6 +37,8 @@ data class ScenarioAccount(
     /** the plan tier code the quota call answers (lite / pro / max) */
     val plan: String,
     val payloads: Map<GlmCall, JsonObject>,
+    /** Optional answers for the same hours of the previous day. */
+    val priorDayPayloads: Map<GlmCall, JsonObject> = emptyMap(),
 )
 
 data class ScenarioEvent(
@@ -81,6 +83,12 @@ object ScenarioReader {
                     name = account.str("name") ?: "",
                     plan = account.str("plan") ?: "",
                     payloads = payloads,
+                    priorDayPayloads = (account["priorDayPayloads"] as? JsonObject ?: JsonObject(emptyMap()))
+                        .entries.mapNotNull { (key, value) ->
+                            val call = GlmCall.fromJsonKey(key)
+                            val payload = value as? JsonObject
+                            if (call != null && payload != null) call to payload else null
+                        }.toMap(),
                 )
             }
         val account = accounts.firstOrNull { accountName == null || it.name == accountName }
