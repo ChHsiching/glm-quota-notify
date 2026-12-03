@@ -1,0 +1,5 @@
+<resources>
+    <!-- The page colour of each theme (the skin's bg token), so the window
+         behind the first frame matches the app before Compose draws. -->
+    <color name="page_background">#F8F8F8</color>
+</resources>

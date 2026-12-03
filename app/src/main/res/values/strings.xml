@@ -1,0 +1,4 @@
+<resources>
+    <!-- The app's name as the prototype's shade shows it (prototype-map.md section 5.2). -->
+    <string name="app_name">glm-quota-notify</string>
+</resources>

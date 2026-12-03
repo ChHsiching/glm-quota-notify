@@ -1,0 +1,4 @@
+<resources>
+    <!-- The launcher icon is the default for now; a later ticket sets the real one. -->
+    <color name="ic_launcher_background">#F8F8F8</color>
+</resources>

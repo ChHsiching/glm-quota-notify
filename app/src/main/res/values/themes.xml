@@ -1,0 +1,7 @@
+<resources>
+    <!-- Pure Compose app: the theme only turns off the title bar and paints the
+         window with the page colour; every drawn value comes from GqnTheme. -->
+    <style name="Theme.Gqn" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/page_background</item>
+    </style>
+</resources>
