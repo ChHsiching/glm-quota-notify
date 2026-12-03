@@ -70,18 +70,7 @@ internal fun ResetSettings(model: AppModel) {
                         val ways = listOfNotNull(best, other)
                         val titles = ways.map { planWayTitle(scene, it) }
                         ResetPlanChart(scene, ways, titles)
-                        FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            titles.forEachIndexed { index, title ->
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (index == 0) GqnTheme.colors.series1 else GqnTheme.colors.series2))
-                                    Text(title, style = GqnTheme.type.label, color = GqnTheme.colors.textSecondary)
-                                    if (index == 0) Box(Modifier.padding(start = 2.dp).heightIn(min = (20 * LocalDensity.current.fontScale).dp)
-                                        .clip(CircleShape).background(GqnTheme.colors.fill).padding(horizontal = 8.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
-                                        Text("推荐", style = GqnTheme.type.micro, color = GqnTheme.colors.textSecondary)
-                                    }
-                                }
-                            }
-                        }
+                        ResetPlanLegend(titles)
                     }
                     planLine(model, plan)?.let { Text(it, Modifier.padding(top = 12.dp), style = GqnTheme.type.bodyRelaxed, color = GqnTheme.colors.textSecondary) }
                 }
@@ -89,6 +78,26 @@ internal fun ResetSettings(model: AppModel) {
         }
         Column(Modifier.padding(top = if (plan?.winner != null || notice != null) 24.dp else 0.dp)) {
             SettingsCard { SettingsRow("自动重置额度", divider = false) { Text("关闭", style = GqnTheme.type.body, color = GqnTheme.colors.textSecondary) } }
+        }
+    }
+}
+
+
+@Composable
+internal fun ResetPlanLegend(titles: List<String>) {
+    val largeText = LocalDensity.current.fontScale >= 1.4f
+    FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        titles.forEachIndexed { index, title ->
+            Row(modifier = if (largeText) Modifier.fillMaxWidth() else Modifier,
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (index == 0) GqnTheme.colors.series1 else GqnTheme.colors.series2))
+                Text(title, modifier = if (largeText) Modifier.weight(1f, fill = false) else Modifier,
+                    style = GqnTheme.type.label, color = GqnTheme.colors.textSecondary)
+                if (index == 0) Box(Modifier.padding(start = 2.dp).heightIn(min = (20 * LocalDensity.current.fontScale).dp)
+                    .clip(CircleShape).background(GqnTheme.colors.fill).padding(horizontal = 8.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
+                    Text("推荐", style = GqnTheme.type.micro, color = GqnTheme.colors.textSecondary)
+                }
+            }
         }
     }
 }
