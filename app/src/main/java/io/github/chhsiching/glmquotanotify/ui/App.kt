@@ -366,10 +366,12 @@ class AppModel(
         refreshSetup()
         setupReturnScreen = screen
         screen = Screen.SETUP
+        updateResetPlan()
     }
 
     fun closeSetupPage() {
         screen = setupReturnScreen
+        updateResetPlan()
     }
 
     fun finishSetup() {

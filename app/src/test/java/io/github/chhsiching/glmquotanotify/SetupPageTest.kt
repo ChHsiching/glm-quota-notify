@@ -58,6 +58,19 @@ class SetupPageTest {
     }
 
     @Test
+    fun `returning from Setup restores the Monitor Page Reset Plan`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("plan-out"))
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, setupAccess = RecordingSetupAccess(), onModel = { model = it }) }
+        val sentence = "明天 11:31 用完后重置本周额度。28 分钟后可用，连续可用 4 天 4 小时"
+        compose.onNodeWithText(sentence).assertIsDisplayed()
+        compose.runOnIdle { model!!.openSetupPage(); model!!.refresh() }
+        compose.waitUntil(5_000) { model?.resetPlanScene?.working == false }
+        compose.runOnIdle { model!!.closeSetupPage() }
+        compose.onNodeWithText(sentence).assertIsDisplayed()
+    }
+
+    @Test
     fun `settings opens Setup and returning from a vendor page does not confirm it`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val platform = RecordingSetupAccess()

@@ -51,7 +51,7 @@ fun SetupPage(model: AppModel) {
     val rows = buildList {
         add(SetupRow(SetupSetting.NOTIFICATION, "通知", "未允许时无法收到提醒", "允许", "已允许", status.notificationsAllowed))
         add(SetupRow(SetupSetting.BATTERY, "电池优化", "减少系统对后台运行的限制", "设置", "无限制", status.batteryExempt))
-        if (status.vendorSettingsApplicable) add(SetupRow(SetupSetting.POWER_POLICY, "省电策略", "减少厂商对后台运行的限制", "设置", "已打开", null))
+        if (status.vendorSettingsApplicable) add(SetupRow(SetupSetting.POWER_POLICY, "省电策略", "设为无限制可减少后台限制", "设置", "已打开", null))
         add(SetupRow(SetupSetting.EXACT_ALARM, "精确闹钟", "监控被结束后尝试重新启动", "允许", "已允许", status.exactAlarmAllowed))
         if (status.vendorSettingsApplicable) add(SetupRow(SetupSetting.AUTOSTART, "自启动", "开机或更新后尝试启动监控", "设置", "已打开", null))
     }
