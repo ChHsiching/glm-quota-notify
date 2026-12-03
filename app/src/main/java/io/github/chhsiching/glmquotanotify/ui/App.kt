@@ -22,6 +22,8 @@ import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.PlanTier
+import io.github.chhsiching.glmquotanotify.api.UsageDetail
+import io.github.chhsiching.glmquotanotify.api.ModelUsageReport
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.forecast.Forecast
@@ -29,6 +31,7 @@ import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
+import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.statistics.WastedCredits
 import io.github.chhsiching.glmquotanotify.statistics.wasteFor
 import io.github.chhsiching.glmquotanotify.statistics.PeriodUsage
@@ -149,6 +152,8 @@ class AppModel(
     private var freshnessJob: Job? = null
     private var dailyJob: Job? = null
     private var recordJob: Job? = null
+    private var recordDetailJob: Job? = null
+    private var recordUsageAskedAt: Instant? = null
     private var recordAccount: Account? = null
     private var periodJob: Job? = null
     private var hourlyJob: Job? = null
@@ -193,6 +198,52 @@ class AppModel(
 
     var recordHistory by mutableStateOf<List<PeriodRecord>>(emptyList())
         private set
+    private var recordStack by mutableStateOf<List<Pair<PeriodKind, Instant>>>(emptyList())
+    val selectedRecord: PeriodRecord?
+        get() = recordStack.lastOrNull()?.let { key ->
+            recordHistory.firstOrNull { it.kind == key.first && it.start == key.second }
+        }
+
+    data class RecordUsage(val detail: UsageDetail?, val models: ModelUsageReport?)
+    var recordUsage by mutableStateOf<RecordUsage?>(null)
+        private set
+
+    fun openRecord(record: PeriodRecord) {
+        if (recordHistory.none { it.kind == record.kind && it.start == record.start }) return
+        recordStack = recordStack + (record.kind to record.start)
+        recordUsageAskedAt = null
+        requestRecordUsage()
+    }
+
+    fun closeRecord() {
+        if (recordStack.isNotEmpty()) recordStack = recordStack.dropLast(1)
+        recordUsageAskedAt = null
+        requestRecordUsage()
+    }
+
+    private fun requestRecordUsage(clear: Boolean = true) {
+        recordDetailJob?.cancel()
+        if (clear) recordUsage = null
+        val current = account ?: return
+        val record = selectedRecord ?: return
+        if (record.kind == PeriodKind.FIVE_HOUR && (!record.inProgress || !clock.now().isBefore(record.end))) return
+        val end = if (record.inProgress) minOf(clock.now(), record.end) else record.end
+        if (!end.isAfter(record.start)) return
+        recordUsageAskedAt = clock.now()
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(DISPLAY_ZONE)
+        val startTime = fmt.format(record.start)
+        val endTime = fmt.format(end)
+        recordDetailJob = scope.launch {
+            val api = graph.apiFor(current.key)
+            val detail = if (record.kind == PeriodKind.WEEKLY) api.usageDetailDays(startTime, endTime).valueOrNull()
+                else api.usageDetailToday(startTime, endTime).valueOrNull()
+            val models = if (record.kind == PeriodKind.FIVE_HOUR) api.modelUsage(startTime, endTime).valueOrNull() else null
+            if (account == current && selectedRecord?.let { it.kind == record.kind && it.start == record.start } == true &&
+                (clear || detail != null || models != null)) {
+                recordUsage = RecordUsage(detail, models)
+            }
+        }
+    }
     var currentWaste by mutableStateOf(WastedCredits(0.0, 0.0, 0.0, 0.0))
         private set
     var twelveWeekWaste by mutableStateOf(WastedCredits(0.0, 0.0, 0.0, 0.0))
@@ -406,6 +457,7 @@ class AppModel(
         submitJob?.cancel()
         dailyJob?.cancel()
         recordJob?.cancel()
+        recordDetailJob?.cancel()
         periodJob?.cancel()
         hourlyJob?.cancel()
     }
@@ -444,7 +496,13 @@ class AppModel(
         recentSamples = samples
         forecast = estimateForecast(samples, now)
         updateFreshness()
-        if (screen == Screen.STATISTICS) requestRecordData()
+        if (screen == Screen.STATISTICS) {
+            requestRecordData()
+            if (sample.allowances != null && selectedRecord?.let { it.kind == PeriodKind.FIVE_HOUR && it.inProgress } == true &&
+                recordDetailJob?.isActive != true && recordUsageAskedAt?.let { !now.isBefore(it.plusSeconds(60)) } == true) {
+                requestRecordUsage(clear = false)
+            }
+        }
     }
 
     private fun updateFreshness() {
@@ -481,6 +539,7 @@ class AppModel(
             }
             if (account == current) {
                 recordHistory = data.first
+                recordStack = recordStack.takeWhile { key -> data.first.any { it.kind == key.first && it.start == key.second } }
                 currentWaste = data.second
                 twelveWeekWaste = data.third
             }
@@ -489,7 +548,11 @@ class AppModel(
 
     private fun clearRecordData() {
         recordJob?.cancel()
+        recordDetailJob?.cancel()
+        recordUsageAskedAt = null
+        recordUsage = null
         recordAccount = null
+        recordStack = emptyList()
         recordHistory = emptyList()
         currentWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
         twelveWeekWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
@@ -527,6 +590,10 @@ class AppModel(
     }
 
     fun closeStatisticsPage() {
+        recordStack = emptyList()
+        recordDetailJob?.cancel()
+        recordUsageAskedAt = null
+        recordUsage = null
         hourlyJob?.cancel()
         hourlyUsage = null
         screen = Screen.MONITOR

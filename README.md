@@ -186,6 +186,8 @@ The optional `scroll=tail` captures the bottom when the emulator caps that heigh
 The optional `cur=week` taps the weekly curve selector before capture. The
 `curve-normal`, `curve-low`, `curve-pace`, and `curve-out` fake scenarios
 seed the prototype curve readings for chart comparisons.
+Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
+for the oldest cycle, matching the prototype addresses.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
