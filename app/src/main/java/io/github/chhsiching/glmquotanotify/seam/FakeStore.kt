@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.seam
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
@@ -30,6 +31,12 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     private val sampleMutex = Mutex()
     private val samples = initialSamples.toMutableList()
     private val folded = mutableMapOf<Triple<String, PeriodKind, Instant>, PeriodReading>()
+    private val alertStates = mutableMapOf<Pair<String, String>, AlertProgress>()
+    override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? =
+        sampleMutex.withLock { alertStates[accountId(account) to allowance] }
+    override suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {
+        sampleMutex.withLock { alertStates[accountId(account) to allowance] = progress }
+    }
     private val usage = mutableMapOf<String, DailyUsage>()
 
     override suspend fun accounts(): List<Account> = entries.toList()

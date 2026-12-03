@@ -9,6 +9,9 @@ import io.github.chhsiching.glmquotanotify.api.OkHttpGlmApi
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.clock.SystemClock
 import io.github.chhsiching.glmquotanotify.notify.Notifier
+import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
+import io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts
+import io.github.chhsiching.glmquotanotify.poller.AlertingPoller
 import io.github.chhsiching.glmquotanotify.plan.Plan
 import io.github.chhsiching.glmquotanotify.poller.DefaultPoller
 import io.github.chhsiching.glmquotanotify.poller.Poller
@@ -42,13 +45,14 @@ class GqnGraph(
         fun real(context: Context): GqnGraph {
             val clock = SystemClock()
             val store = FileAccountStore(context.filesDir, KeystoreCipher())
+            val notifier = AndroidNotifier(context.applicationContext)
             val apis = java.util.concurrent.ConcurrentHashMap<String, GlmApi>()
             val apiFor: (String) -> GlmApi = { key -> apis.computeIfAbsent(key) { OkHttpGlmApi(key = it) } }
             return GqnGraph(
                 clock = clock,
-                notifier = UnbuiltBoundary(),
+                notifier = notifier,
                 store = store,
-                poller = DefaultPoller(clock, store, apiFor),
+                poller = AlertingPoller(DefaultPoller(clock, store, apiFor), AllowanceAlerts(store, notifier)),
                 plan = UnbuiltBoundary(),
                 service = UnbuiltBoundary(),
                 apiFor = apiFor,
@@ -97,11 +101,12 @@ class GqnGraph(
             val apiFor: (String) -> GlmApi = { key ->
                 apis.getOrPut(key) { FakeGlmApi(scenario, key = key, serverNow = clock::phoneNow) }
             }
+            val notifier = RecordingNotifier()
             return GqnGraph(
                 clock = clock,
-                notifier = RecordingNotifier(),
+                notifier = notifier,
                 store = store,
-                poller = DefaultPoller(clock, store, apiFor),
+                poller = AlertingPoller(DefaultPoller(clock, store, apiFor), AllowanceAlerts(store, notifier)),
                 plan = UnbuiltBoundary(),
                 service = UnbuiltBoundary(),
                 apiFor = apiFor,
