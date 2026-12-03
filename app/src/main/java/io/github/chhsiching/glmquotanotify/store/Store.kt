@@ -41,6 +41,11 @@ fun accountId(account: Account): String = MessageDigest.getInstance("SHA-256")
  * for 90 days and are addressed by account.
  */
 interface Store {
+    /** Completed Resident polls and promoted starts are observations, not scheduled work. */
+    suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) {}
+    suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = null
+    suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) {}
+    suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = emptyList()
     suspend fun monitoringMode(): MonitoringMode = MonitoringMode.RESIDENT
     suspend fun saveMonitoringMode(mode: MonitoringMode) {}
     /** Atomic list-read claims preserve the cadence across recreated readers. */

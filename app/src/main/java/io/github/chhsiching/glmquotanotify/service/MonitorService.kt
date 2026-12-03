@@ -19,6 +19,9 @@ interface MonitorService {
     fun reschedule() {}
     val running: Boolean get() = false
     val startFailed: Boolean get() = false
+    val exactAlarmAllowed: Boolean get() = true
+    val watchdogArmed: Boolean get() = false
+    fun openExactAlarmSettings() {}
     fun notificationVisible(): Boolean = true
     fun openNotificationSettings() {}
     fun modeChanges(): Flow<MonitoringMode> = emptyFlow()
