@@ -20,6 +20,7 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
+import io.github.chhsiching.glmquotanotify.seam.seedResetAttempt
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
 import kotlinx.coroutines.CoroutineScope
@@ -85,7 +86,11 @@ class SeamActivity : ComponentActivity() {
         }
         if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
         if (!firstRun && scenario.events.isNotEmpty()) {
-            runBlocking { scenario.seedSamples(graph.store, graph.store.accounts().first()) }
+            runBlocking {
+                val account = graph.store.accounts().first()
+                scenario.seedSamples(graph.store, account)
+                scenario.seedResetAttempt(graph.store, account)
+            }
         }
         if (notification == "fgs") {
             AndroidNotifier(applicationContext)

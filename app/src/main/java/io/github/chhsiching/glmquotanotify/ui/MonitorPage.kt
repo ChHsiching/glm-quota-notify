@@ -58,7 +58,7 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
  * pill, the statistics and the settings, the line of the last refresh; a
  * tile per allowance with the percentage left, the reset time and the meter;
  * the pace line, the daily usage row and the Peak Hours row. The reset
- * buttons and the automatic-reset row belong to later tickets.
+ * buttons and the Automatic Reset rule row follow the current account.
  * Without an account the page is the empty state with its one action.
  */
 @Composable
@@ -98,7 +98,7 @@ fun MonitorPage(model: AppModel) {
         ResetActions(model, preferred)
         if (model.allowances != null) AllowanceCurve(model, model.stateWord == "未开始计时" || model.stateWord == "每周额度已用完" || model.weekIsCause())
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
-        PeakRow(now = model.serverNow)
+        PeakRow(model)
     }
 }
 
@@ -653,34 +653,34 @@ private fun TileTime(allowance: Allowance, weekly: Boolean, now: java.time.Insta
     else -> null
 }
 
-/** The row of facts about Peak Hours: its key at the left, the value following the clock at the right. */
+/** Peak Hours is a fact; the Automatic Reset rule opens its settings section. */
 @Composable
-private fun PeakRow(now: java.time.Instant) {
+private fun PeakRow(model: AppModel) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
-    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
-    val (key, value) = Format.peakRow(now)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.fill)
-            .padding(horizontal = 12.dp)
-            .heightIn(min = (44 * spacing).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(key, style = type.body, color = colors.textSecondary)
-        Text(
-            value,
-            style = type.body,
-            color = colors.textPrimary,
-            textAlign = TextAlign.Right,
-            modifier = Modifier.weight(1f),
-        )
+    val scale = LocalDensity.current.fontScale
+    val spacing = 0.5f + 0.5f * scale
+    val (key, value) = Format.peakRow(model.serverNow)
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(12.dp)).background(colors.fill)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = (44 * spacing).dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(key, style = type.body, color = colors.textSecondary)
+            Text(value, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right, modifier = Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+            model.openSettingsPage()
+            model.selectSettingsSection(SettingsSection.RESETS)
+        }.padding(horizontal = 12.dp).drawBehind {
+            drawLine(colors.rowRule, androidx.compose.ui.geometry.Offset.Zero,
+                androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
+        }.heightIn(min = (44 * spacing).dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("自动重置", style = type.body, color = colors.textSecondary, modifier = Modifier.weight(1f))
+            Text("关闭", style = type.body, color = colors.textPrimary)
+            Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size((16 * scale).dp))
+        }
     }
 }
-
 /** The monitor without an account: the quiet head, then the dashed empty frame and its one action. */
 @Composable
 private fun EmptyMonitor(model: AppModel) {

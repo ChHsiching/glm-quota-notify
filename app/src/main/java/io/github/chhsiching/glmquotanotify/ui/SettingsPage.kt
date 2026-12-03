@@ -109,6 +109,8 @@ fun SettingsPage(
                             AlertsSettings(model) { model.pauseAlerts(); toastVersion++ }
                         }
                     }
+                } else if (model.settingsSection == SettingsSection.RESETS) {
+                    ResetSettings(model)
                 } else if (model.settingsSection == SettingsSection.BACKGROUND) {
                     BackgroundSettings(model, onOpenSelfCheck, onOpenSetup)
                 } else {

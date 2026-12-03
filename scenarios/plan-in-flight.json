@@ -1,0 +1,104 @@
+{
+  "id": "plan-in-flight",
+  "now": "2026-11-26T16:20:07+08:00",
+  "accounts": [
+    {
+      "name": "小明",
+      "plan": "pro",
+      "payloads": {
+        "allowances": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "level": "pro",
+            "limits": [
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 3,
+                "number": 5,
+                "usage": 12000,
+                "currentValue": 12000,
+                "remaining": 0,
+                "percentage": 100,
+                "nextResetTime": 1795684800000
+              },
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 6,
+                "number": 1,
+                "usage": 60000,
+                "currentValue": 8000,
+                "remaining": 52000,
+                "percentage": 13,
+                "nextResetTime": 1796045700000
+              }
+            ]
+          }
+        },
+        "usageDetailToday": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "usageDetailDays": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "activity": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "modelUsage": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "resets": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "customerId": 12345678901234567,
+            "targetType": "PERSONAL",
+            "organizationId": null,
+            "projectId": null,
+            "lastFiveHourResetTime": null,
+            "lastWeekResetTime": null,
+            "fiveHourResets": [
+              {
+                "recordId": 1,
+                "grantType": "GLOBAL",
+                "expireTime": "2026-12-22 23:59:59",
+                "available": true
+              }
+            ],
+            "weekResets": [
+              {
+                "recordId": 2,
+                "grantType": "GLOBAL",
+                "expireTime": "2026-12-22 23:59:59",
+                "available": true
+              }
+            ]
+          }
+        },
+        "resetUse": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "at": 0,
+      "change": {
+        "resetInFlight": "FIVE_HOUR"
+      }
+    }
+  ]
+}

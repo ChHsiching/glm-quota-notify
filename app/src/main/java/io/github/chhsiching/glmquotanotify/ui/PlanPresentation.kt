@@ -19,7 +19,7 @@ internal fun planTitle(model: AppModel, plan: ResetPlan): String {
         PlanTrigger.NOW -> "现在重置$target"
         PlanTrigger.BEFORE_EXPIRY -> Format.hm(at) + if (target.isEmpty()) " 过期前使用" else " 过期前使用本周重置额度"
         PlanTrigger.AFTER_REFRESH_THEN_EXHAUSTION -> {
-            val refresh = model.allowances?.fiveHour?.resetTime
+            val refresh = (if (plan.kind == ResetKind.WEEK) model.allowances?.weekly else model.allowances?.fiveHour)?.resetTime
             if (refresh != null) "等到 ${Format.whenText(refresh, now)} 刷新，用完后重置$target"
             else "${Format.whenText(at, now)} 用完后重置$target"
         }
@@ -40,7 +40,7 @@ internal fun planLine(model: AppModel, plan: ResetPlan): String? {
     }
     if (plan.action != PlanAction.KEEP) return null
     val data = model.allowances ?: return null
-    if (data.fiveHour?.resetTime == null && (data.fiveHour?.remainingCredits() ?: 0.0) > 0) return "窗口未开始计时，不需要重置"
+    if (plan.kind == ResetKind.FIVE_HOUR && data.fiveHour?.resetTime == null && (data.fiveHour?.remainingCredits() ?: 0.0) > 0) return "窗口未开始计时，不需要重置"
     if (plan.kind == ResetKind.WEEK) {
         val refresh = data.weekly?.resetTime ?: return null
         val prefix = if ((data.weekly?.remainingCredits() ?: 0.0) <= 0) "本周额度已用完，等到 " else "本周额度用完后等到 "
@@ -64,10 +64,10 @@ internal fun confirmationPlanNote(model: AppModel, kind: ResetKind): Pair<String
     if (plan.action != PlanAction.KEEP) return null
     val data = model.allowances ?: return null
     val remaining = (if (kind == ResetKind.FIVE_HOUR) data.fiveHour else data.weekly)?.remainingCredits() ?: return null
-    val refresh = data.fiveHour?.resetTime
+    val refresh = (if (kind == ResetKind.FIVE_HOUR) data.fiveHour else data.weekly)?.resetTime
     if (refresh != null) {
         val cost = if (kind == ResetKind.FIVE_HOUR && remaining > 0) "当前还剩 ${Format.num(remaining)} 积分，重置会丢掉。" else ""
-        val wait = if ((data.fiveHour?.remainingCredits() ?: 0.0) <= 0) "${Format.whenText(refresh, model.serverNow)} 刷新后可用"
+        val wait = if (remaining <= 0) "${Format.whenText(refresh, model.serverNow)} 刷新后可用"
             else "等 ${Format.whenText(refresh, model.serverNow)} 刷新"
         return "$cost$wait，不使用重置额度" to true
     }

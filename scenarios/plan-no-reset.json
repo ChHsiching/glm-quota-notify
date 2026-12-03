@@ -1,0 +1,83 @@
+{
+  "id": "plan-no-reset",
+  "now": "2026-11-26T19:05:00+08:00",
+  "accounts": [
+    {
+      "name": "小明",
+      "plan": "pro",
+      "payloads": {
+        "allowances": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "level": "pro",
+            "limits": [
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 3,
+                "number": 5,
+                "usage": 12000,
+                "currentValue": 5400,
+                "remaining": 6600,
+                "percentage": 45,
+                "nextResetTime": 1795700520000
+              },
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 6,
+                "number": 1,
+                "usage": 60000,
+                "currentValue": 9000,
+                "remaining": 51000,
+                "percentage": 15,
+                "nextResetTime": 1796045700000
+              }
+            ]
+          }
+        },
+        "usageDetailToday": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "usageDetailDays": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "activity": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "modelUsage": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        },
+        "resets": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "customerId": 12345678901234567,
+            "targetType": "PERSONAL",
+            "organizationId": null,
+            "projectId": null,
+            "lastFiveHourResetTime": null,
+            "lastWeekResetTime": null,
+            "fiveHourResets": [],
+            "weekResets": []
+          }
+        },
+        "resetUse": {
+          "code": 200,
+          "success": true,
+          "data": {}
+        }
+      }
+    }
+  ],
+  "events": []
+}
