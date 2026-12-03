@@ -1,0 +1,95 @@
+package io.github.chhsiching.glmquotanotify.seam
+
+import java.time.Instant
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+
+/**
+ * One scenario: a state of the prototype, replayed by the seam. The file
+ * lives in `scenarios/` at the repository root and serves the JVM tests (as a
+ * test resource) and the on-device runner of the debug build (as a debug
+ * asset) through the source sets of `app/build.gradle.kts`, so one file
+ * drives both.
+ *
+ * Shape: `id`, `now` (ISO 8601 with the +08:00 offset), `accounts[]` with
+ * `name`, `plan` and the payloads per call (the literal response bodies of
+ * the seven calls), and optional `events[]` (a time offset and the change)
+ * for the tests of later tickets — held untyped here until one names its
+ * fields.
+ */
+data class Scenario(
+    val id: String,
+    val now: Instant,
+    val account: ScenarioAccount,
+    val events: List<ScenarioEvent> = emptyList(),
+)
+
+/**
+ * One account of the scenario. An account is named by what its owner typed,
+ * never by the plan's name (GLOSSARY). A graph runs one account, so the seam
+ * answers from the account the reader picked (default: the first).
+ */
+data class ScenarioAccount(
+    val name: String,
+    /** the plan tier code the quota call answers (lite / pro / max) */
+    val plan: String,
+    val payloads: Map<GlmCall, JsonObject>,
+)
+
+data class ScenarioEvent(
+    /** seconds after the scenario's `now` */
+    val offsetSeconds: Long,
+    /** the change; a later ticket types it */
+    val change: JsonObject,
+)
+
+object ScenarioReader {
+
+    val json = Json { ignoreUnknownKeys = true }
+
+    fun readResource(name: String, accountName: String? = null): Scenario {
+        val text = ScenarioReader::class.java.getResourceAsStream("/$name.json")?.readBytes()?.decodeToString()
+            ?: error("scenario resource not found: $name.json")
+        return read(text, accountName)
+    }
+
+    fun read(text: String, accountName: String? = null): Scenario {
+        val root = json.parseToJsonElement(text) as? JsonObject ?: error("scenario is not a JSON object")
+        val id = root.str("id") ?: error("scenario has no id")
+        val nowText = root.str("now") ?: error("scenario has no now")
+        val now = java.time.OffsetDateTime.parse(nowText).toInstant()
+        val accounts = (root["accounts"] as? JsonArray ?: error("scenario has no accounts"))
+            .mapNotNull { it as? JsonObject }
+            .map { account ->
+                val payloads = (account["payloads"] as? JsonObject ?: JsonObject(emptyMap()))
+                    .entries
+                    .mapNotNull { (key, value) ->
+                        GlmCall.fromJsonKey(key)?.let { call -> call to (value as? JsonObject) }
+                    }
+                    .filter { (_, payload) -> payload != null }
+                    .associate { (call, payload) -> call to payload!! }
+                ScenarioAccount(
+                    name = account.str("name") ?: "",
+                    plan = account.str("plan") ?: "",
+                    payloads = payloads,
+                )
+            }
+        val account = accounts.firstOrNull { accountName == null || it.name == accountName }
+            ?: error("scenario has no account named $accountName")
+        val events = (root["events"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.map { event ->
+                ScenarioEvent(
+                    offsetSeconds = (event["at"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L,
+                    change = event["change"] as? JsonObject ?: JsonObject(emptyMap()),
+                )
+            }
+            ?: emptyList()
+        return Scenario(id = id, now = now, account = account, events = events)
+    }
+
+    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+}
