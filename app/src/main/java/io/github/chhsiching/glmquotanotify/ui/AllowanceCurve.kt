@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -412,12 +413,36 @@ private fun CurvePlot(curve: Curve, textScale: Float) {
                         .map { it.coerceIn(minLeft, (x1 - width).coerceAtLeast(minLeft)) }.distinct()
                     val levels = listOf(preferredY, preferredY - lineHeight, preferredY + lineHeight, minY, maxY)
                         .map { it.coerceIn(minY, maxY) }.distinct()
+                    fun crossesForecast(box: androidx.compose.ui.geometry.Rect): Boolean =
+                        curve.forecast.zipWithNext().any { (a, b) ->
+                            val ax = xpos(a.at)
+                            val bx = xpos(b.at)
+                            val left = maxOf(box.left - 2, ax)
+                            val right = minOf(box.right + 2, bx)
+                            if (left > right) false else {
+                                val ay = ypos(a.remaining)
+                                val by = ypos(b.remaining)
+                                fun at(x: Float) = if (bx == ax) ay else ay + (by - ay) * (x - ax) / (bx - ax)
+                                minOf(at(left), at(right)) <= box.bottom + 2 &&
+                                    maxOf(at(left), at(right)) >= box.top - 2
+                            }
+                        }
                     for (baseline in levels) for (left in positions) {
                         val box = androidx.compose.ui.geometry.Rect(left, baseline + ascent, left + width, baseline + descent)
                         if (box.right > x1 || occupied.any { other ->
                                 box.left < other.right + 4 && other.left < box.right + 4 &&
                                     box.top < other.bottom + 2 && other.top < box.bottom + 2
                             }) continue
+                        if (crossesForecast(box)) {
+                            val color = paint.color
+                            paint.color = colors.fillTile.compositeOver(colors.page).copy(alpha = labelAlpha).toArgb()
+                            paint.style = Paint.Style.STROKE
+                            paint.strokeWidth = 3 * unit
+                            paint.strokeJoin = Paint.Join.ROUND
+                            text(value, left, baseline)
+                            paint.style = Paint.Style.FILL
+                            paint.color = color
+                        }
                         text(value, left, baseline)
                         occupied += box
                         return box
