@@ -30,6 +30,13 @@ import io.github.chhsiching.glmquotanotify.api.ModelUsageReport
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.forecast.Forecast
+import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
+import io.github.chhsiching.glmquotanotify.plan.PlanKey
+import io.github.chhsiching.glmquotanotify.plan.PlanReason
+import io.github.chhsiching.glmquotanotify.plan.PlanReset
+import io.github.chhsiching.glmquotanotify.plan.PlanScene
+import io.github.chhsiching.glmquotanotify.plan.ResetPlan
+import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
@@ -62,6 +69,8 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -89,11 +98,14 @@ import kotlinx.coroutines.sync.withLock
  * service; On-demand polling stops with the activity. The last Sample remains
  * visible when stale.
  */
+data class AccountRoute(val accountId: String, val sequence: Long)
+
 @Composable
 fun App(
     graph: GqnGraph,
     darkTheme: Boolean = isSystemInDarkTheme(),
     modifier: Modifier = Modifier,
+    notificationRoute: AccountRoute? = null,
     /** The debug runner's hook: it hands the model to the caller before the
      *  first load, so a shot can open a screen the flow would need taps for. */
     onModel: (AppModel) -> Unit = {},
@@ -115,6 +127,9 @@ fun App(
                         model.close()
                     }
                 }
+            }
+            LaunchedEffect(model, notificationRoute) {
+                notificationRoute?.let { model.openNotification(it.accountId) }
             }
             val context = LocalContext.current
             val resetToast = model.resetToast
@@ -209,6 +224,7 @@ class AppModel(
 
     fun openSettingsPage() {
         screen = Screen.SETTINGS
+        updateResetPlan()
         settingsSection = if (monitoringMode == MonitoringMode.ON_DEMAND) SettingsSection.RESETS else SettingsSection.ALERTS
         settingsLoaded = false
         settingsLoadJob?.cancel()
@@ -229,6 +245,7 @@ class AppModel(
 
     fun closeSettingsPage() {
         screen = Screen.MONITOR
+        updateResetPlan()
         if (!hasAccount) freshnessJob?.cancel()
     }
 
@@ -292,6 +309,8 @@ class AppModel(
     data class AccountForm(
         val name: String = "",
         val key: String = "",
+        val editing: Account? = null,
+        val replacingKey: Boolean = false,
         val verifying: Boolean = false,
         /** the key checked out with the quota call: the action may add it */
         val verified: Boolean = false,
@@ -302,12 +321,18 @@ class AppModel(
         val keyRefused: Boolean = false,
     ) {
         val canSubmit: Boolean
-            get() = name.isNotBlank() && verified && !verifying
+            get() = name.isNotBlank() && !verifying &&
+                if (editing == null || replacingKey) verified else name != editing.name
     }
 
+    private var accountReturnScreen = Screen.MONITOR
+    var confirmingAccountRemoval by mutableStateOf(false)
+        private set
     private var submitJob: Job? = null
+    private var verificationJob: Job? = null
     private var refreshJob: Job? = null
     private var pollingJob: Job? = null
+    private var initialPollJob: Job? = null
     private var observingResident = false
     private var freshnessJob: Job? = null
     private var resetObservationJob: Job? = null
@@ -335,6 +360,7 @@ class AppModel(
             graph.resets.observation(current).collect { observed ->
                 if (account != current) return@collect
                 resetObservation = observed
+                updateResetPlan()
                 val sample = observed.completedSample
                 val completion = observed.completionId
                 if (sample != null && completion != null && completion != seenResetCompletion) {
@@ -377,12 +403,14 @@ class AppModel(
 
     /** Shared confirmation entry for the Monitor Page and later alert actions. */
     fun openResetConfirmation(kind: ResetKind) {
-        if (stale || refused != null || resetInFlight || resetAwaitingRefresh || !resetObservation.trusted || resetGain(kind) <= 0) return
+        if (stale || refused != null || resetInFlight || resetAwaitingRefresh ||
+            resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN || !resetObservation.trusted || resetGain(kind) <= 0) return
         val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
         confirmedReset = chosen
         confirmedAllowances = allowances
         retryingReset = false
         resetConfirmation = kind
+        updateResetPlan()
     }
 
     fun cancelResetConfirmation() {
@@ -390,6 +418,7 @@ class AppModel(
         confirmedReset = null
         confirmedAllowances = null
         retryingReset = false
+        updateResetPlan()
     }
 
     fun confirmReset() {
@@ -397,7 +426,8 @@ class AppModel(
         val kind = resetConfirmation ?: return
         val data = allowances ?: return
         val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
-        if (stale || refused != null || resetInFlight || resetAwaitingRefresh || !resetObservation.trusted || resetGain(kind) <= 0) return
+        if (stale || refused != null || resetInFlight || resetAwaitingRefresh ||
+            resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN || !resetObservation.trusted || resetGain(kind) <= 0) return
         if (chosen != confirmedReset || data != confirmedAllowances) {
             confirmedReset = chosen
             confirmedAllowances = data
@@ -436,11 +466,93 @@ class AppModel(
         private set
     var planSample by mutableStateOf<Sample?>(null)
         private set
+    var resetPlan by mutableStateOf<ResetPlan?>(null)
+        private set
+    var resetPlanScene by mutableStateOf<PlanScene?>(null)
+        private set
+    private var resetPlansByKind by mutableStateOf<Map<ResetKind, ResetPlan>>(emptyMap())
+    private val shownPlanKeys = mutableMapOf<String, MutableMap<ResetKind, PlanKey>>()
+
+    fun resetPlanFor(kind: ResetKind): ResetPlan? = resetPlansByKind[kind]
+
+    /** Build one account's scene from the last trusted observations; absent fields stay absent. */
+    private fun updateResetPlan() {
+        val current = account ?: run { resetPlan = null; resetPlanScene = null; resetPlansByKind = emptyMap(); return }
+        fun notice(reason: PlanReason) {
+            resetPlan = ResetPlan(reason = reason)
+            resetPlanScene = null
+            resetPlansByKind = emptyMap()
+        }
+        if (stale || refused != null) { notice(PlanReason.DATA_STALE); return }
+        if (resetInFlight) { notice(PlanReason.OUTCOME_UNKNOWN); return }
+        if (resetAwaitingRefresh) { notice(PlanReason.BLOCK_END_UNKNOWN); return }
+        if (!resetObservation.trusted) { notice(PlanReason.RESET_LIST_UNTRUSTED); return }
+        val inHand = resetObservation.list?.available(serverNow).orEmpty()
+        if (inHand.isEmpty()) { notice(PlanReason.NO_RESET); return }
+        val data = allowances ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
+        val window = data.fiveHour ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
+        val weekly = data.weekly ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
+        val wc = window.usage
+        val wk = weekly.usage
+        val wleft = window.remainingCredits()
+        val kleft = weekly.remainingCredits()
+        val refresh = weekly.resetTime
+        if (wc == null || wk == null || wleft == null || kleft == null || refresh == null ||
+            !wc.isFinite() || !wk.isFinite() || !wleft.isFinite() || !kleft.isFinite() ||
+            wc <= 0 || wk <= 0 || wleft < 0 || kleft < 0 || wleft > wc || kleft > wk) {
+            notice(PlanReason.DATA_INCOMPLETE); return
+        }
+        if (wleft <= 0 && window.resetTime == null) { notice(PlanReason.BLOCK_END_UNKNOWN); return }
+        val rate = forecast?.burnRate?.creditsPerHour
+        if (rate == null || !rate.isFinite() || rate < 0) { notice(PlanReason.BURN_RATE_UNKNOWN); return }
+        val scene = PlanScene(
+            now = serverNow.toEpochMilli().toDouble(), windowCapacity = wc, weeklyCapacity = wk,
+            windowRemaining = wleft, weeklyRemaining = kleft,
+            windowRefresh = window.resetTime?.toEpochMilli()?.toDouble(), weeklyRefresh = refresh.toEpochMilli().toDouble(),
+            pace = rate, working = forecast?.recentActivity == RecentActivity.ACTIVE ||
+                screen == Screen.MONITOR || resetConfirmation != null,
+            fresh = true, confirming = false,
+            resets = inHand.map { PlanReset(it.kind, it.expiresAt.toEpochMilli().toDouble(), it.record.recordId.toString()) },
+            tokensPerUnit = null,
+        )
+        resetPlanScene = scene
+        val keys = shownPlanKeys.getOrPut(accountId(current)) { mutableMapOf() }
+        val weekLimited = kleft < wc - wleft
+        val primaryKind = when {
+            weekLimited && inHand.any { it.kind == ResetKind.WEEK } -> ResetKind.WEEK
+            inHand.any { it.kind == ResetKind.FIVE_HOUR } -> ResetKind.FIVE_HOUR
+            inHand.any { it.kind == ResetKind.WEEK } -> ResetKind.WEEK
+            else -> null
+        }
+        val primary = graph.plan.planFor(scene, primaryKind?.let { keys[it] })
+        val byKind = mutableMapOf<ResetKind, ResetPlan>()
+        for (kind in inHand.map { it.kind }.distinct()) {
+            val result = if (primary.kind == kind) primary else graph.plan.planFor(
+                scene.copy(resets = scene.resets.filter { it.kind == kind }), keys[kind],
+            )
+            byKind[kind] = result
+            result.key?.let { keys[kind] = it }
+        }
+        resetPlan = primary
+        resetPlansByKind = byKind
+    }
     var lastError by mutableStateOf<GlmError?>(null)
         private set
 
     var screen by mutableStateOf(Screen.MONITOR)
         private set
+
+    /** All configured accounts and their most recent successful readings. */
+    var accounts by mutableStateOf<List<Account>>(emptyList())
+        private set
+    var accountSamples by mutableStateOf<Map<String, Sample>>(emptyMap())
+        private set
+    var accountLatest by mutableStateOf<Map<String, Sample>>(emptyMap())
+        private set
+    var accountMenuOpen by mutableStateOf(false)
+        private set
+    private var selectionJob: Job? = null
+    private var pendingNotificationAccount: String? = null
 
     /** the account the monitor watches; null while none is stored */
     var account by mutableStateOf<Account?>(null)
@@ -692,7 +804,18 @@ class AppModel(
             }
         }
         graph.poller.restoreClock()
-        val storedAccount = graph.store.accounts().firstOrNull()
+        accounts = graph.store.accounts()
+        accountSamples = accounts.mapNotNull { stored ->
+            graph.store.latestSuccessful(stored)?.let { accountId(stored) to it }
+        }.toMap()
+        accountLatest = accounts.mapNotNull { stored ->
+            graph.store.history(stored).first().lastOrNull()?.let { accountId(stored) to it }
+        }.toMap()
+        val routed = pendingNotificationAccount
+        val selected = routed ?: account?.let(::accountId) ?: graph.store.selectedAccountId()
+        val storedAccount = accounts.firstOrNull { accountId(it) == selected } ?: accounts.firstOrNull()
+        if (routed != null && storedAccount?.let(::accountId) == routed) graph.store.saveSelectedAccountId(routed)
+        pendingNotificationAccount = null
         if (account != storedAccount) {
             clearRecordData()
             dailyJob?.cancel()
@@ -717,10 +840,7 @@ class AppModel(
             loadLastSample(account!!)
             watchResets(current)
             startFreshness()
-            val residentOwnsPolling = monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling
-            if (residentOwnsPolling) startPolling()
-            poll()
-            if (!residentOwnsPolling) startPolling()
+            startPolling(pollOnStart = true)?.await()
             requestDailyUsage(force = true)
             if (screen == Screen.STATISTICS) {
                 if (statisticsRange != 0) {
@@ -734,8 +854,13 @@ class AppModel(
 
     private suspend fun loadLastSample(current: Account) {
         forecast = null
+        resetPlan = null
+        resetPlanScene = null
+        resetPlansByKind = emptyMap()
         recentSamples = emptyList()
-        lastSuccessfulSample = graph.store.latestSuccessful(current)
+        val last = graph.store.latestSuccessful(current)
+        if (account?.key != current.key) return
+        lastSuccessfulSample = last
         allowances = lastSuccessfulSample?.allowances
         refreshedAt = lastSuccessfulSample?.fetchedAt
         updateFreshness()
@@ -755,36 +880,81 @@ class AppModel(
                     nightInterruption = graph.store.takeLastNightInterruption(clock.now())
                 }
                 if (isOpen && observingResident && graph.service.startFailed) {
-                    account?.let { startForegroundPolling(it) }
+                    startForegroundPolling()
                 }
             }
         }
     }
 
-    private fun startPolling() {
+    private fun startPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
         pollingJob?.cancel()
+        initialPollJob?.cancel()
         observingResident = false
         startFreshness()
-        val current = account ?: return
+        val current = account ?: return null
+        val configured = accounts.toList()
+        if (configured.none { it.key == current.key }) return null
         if (monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling) {
+            pollingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                graph.poller.samples().collect { acceptSample(it) }
+            }
             graph.service.start(MonitoringMode.RESIDENT)
             if (!graph.service.startFailed) {
                 observingResident = true
-                pollingJob = scope.launch { graph.poller.samples().collect { acceptSample(it) } }
-                return
+                if (!pollOnStart) return null
+                val selectedReady = CompletableDeferred<Unit>()
+                initialPollJob = scope.launch {
+                    coroutineScope {
+                        configured.forEach { monitored ->
+                            launch {
+                                try {
+                                    acceptSample(graph.poller.poll(monitored))
+                                    graph.service.reschedule()
+                                } finally {
+                                    if (monitored.key == current.key) selectedReady.complete(Unit)
+                                }
+                            }
+                        }
+                    }
+                }
+                initialPollJob?.invokeOnCompletion { selectedReady.complete(Unit) }
+                return selectedReady
             }
+            pollingJob?.cancel()
         }
-        startForegroundPolling(current)
+        return startForegroundPolling(pollOnStart)
     }
 
-    private fun startForegroundPolling(current: Account) {
+    private fun startForegroundPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
         observingResident = false
         pollingJob?.cancel()
+        val current = account ?: return null
+        val configured = accounts.toList()
+        if (configured.none { it.key == current.key }) return null
+        val selectedReady = CompletableDeferred<Unit>()
         pollingJob = scope.launch {
-            graph.poller.monitor(current, lastSuccessfulSample) { false }.collect { sample ->
-                acceptSample(sample)
+            coroutineScope {
+                configured.forEach { monitored ->
+                    launch {
+                        try {
+                            if (pollOnStart) acceptSample(graph.poller.poll(monitored))
+                            val initial = graph.store.latestSuccessful(monitored)
+                            val monitor = launch(start = CoroutineStart.UNDISPATCHED) {
+                                graph.poller.monitor(monitored, initial) { false }.collect { sample ->
+                                    acceptSample(sample)
+                                }
+                            }
+                            if (monitored.key == current.key) selectedReady.complete(Unit)
+                            monitor.join()
+                        } finally {
+                            if (monitored.key == current.key) selectedReady.complete(Unit)
+                        }
+                    }
+                }
             }
         }
+        pollingJob?.invokeOnCompletion { selectedReady.complete(Unit) }
+        return if (pollOnStart) selectedReady else null
     }
 
     fun close() {
@@ -793,7 +963,9 @@ class AppModel(
         modeChangesJob?.cancel()
         graph.service.setAppVisible(false)
         pollingJob?.cancel()
+        initialPollJob?.cancel()
         freshnessJob?.cancel()
+        selectionJob?.cancel()
         resetObservationJob?.cancel()
         refreshJob?.cancel()
         submitJob?.cancel()
@@ -810,9 +982,10 @@ class AppModel(
         val wasPolling = pollingJob?.isActive == true || refreshJob?.isActive == true
         refreshJob?.cancel()
         pollingJob?.cancel()
+        initialPollJob?.cancel()
         refreshJob = scope.launch {
-            graph.service.reschedule()
             poll()
+            graph.service.reschedule()
             if (wasPolling) startPolling()
         }
         requestDailyUsage(force = true)
@@ -825,6 +998,9 @@ class AppModel(
     }
 
     private suspend fun acceptSample(sample: Sample) {
+        if (accounts.none { accountId(it) == sample.accountId }) return
+        accountLatest = accountLatest + (sample.accountId to sample)
+        if (sample.allowances != null) accountSamples = accountSamples + (sample.accountId to sample)
         val current = account ?: return
         if (sample.accountId != accountId(current)) return
         val now = clock.now()
@@ -842,6 +1018,7 @@ class AppModel(
         recentSamples = samples
         forecast = estimateForecast(samples, now)
         updateFreshness()
+        updateResetPlan()
         if (screen == Screen.STATISTICS) {
             requestRecordData()
             if (activityUsage?.end != now.atZone(DISPLAY_ZONE).toLocalDate() && activityJob?.isActive != true) {
@@ -861,11 +1038,67 @@ class AppModel(
 
     private fun updateFreshness() {
         updateBackgroundStatus()
+        val wasWaiting = resetAwaitingRefresh
+        val previousResets = resetsInHand
         serverNow = clock.now()
         val last = lastSuccessfulSample
         val since = last?.fetchedAt ?: monitoringStartedAt
+        val wasStale = stale
         stale = since != null && !serverNow.isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
+        if (stale != wasStale || wasWaiting != resetAwaitingRefresh || previousResets != resetsInHand) updateResetPlan()
+    }
+
+    fun openNotification(id: String) {
+        pendingNotificationAccount = id
+        screen = Screen.MONITOR
+        accounts.firstOrNull { accountId(it) == id }?.let { target ->
+            pendingNotificationAccount = null
+            selectAccount(target)
+        }
+    }
+
+    fun toggleAccountMenu() { if (accounts.size > 1) accountMenuOpen = !accountMenuOpen }
+    fun closeAccountMenu() { accountMenuOpen = false }
+
+    /** Selects a view without stopping the other accounts' monitors. */
+    fun selectAccount(selected: Account) {
+        val target = accounts.firstOrNull { it.key == selected.key } ?: return
+        accountMenuOpen = false
+        screen = Screen.MONITOR
+        if (account?.key == target.key) return
+        selectionJob?.cancel()
+        dailyJob?.cancel()
+        periodJob?.cancel()
+        hourlyJob?.cancel()
+        activityJob?.cancel()
+        clearRecordData()
+        dailyUsage = null
+        periodUsage = null
+        hourlyUsage = null
+        activityUsage = null
+        resetObservationJob?.cancel()
+        resetObservation = ResetObservation()
+        cancelResetConfirmation()
+        resetListOpen = false
+        seenResetCompletion = null
+        account = target
+        lastSuccessfulSample = null
+        allowances = null
+        refused = null
+        lastError = null
+        refreshedAt = null
+        recentSamples = emptyList()
+        forecast = null
+        monitoringStartedAt = clock.now()
+        watchResets(target)
+        selectionJob = scope.launch {
+            graph.store.saveSelectedAccountId(accountId(target))
+            loadLastSample(target)
+            if (account?.key != target.key) return@launch
+            accountLatest[accountId(target)]?.let { acceptSample(it) }
+            requestDailyUsage(force = true)
+        }
     }
 
     fun openStatisticsPage() {
@@ -958,16 +1191,86 @@ class AppModel(
     }
 
     fun openAccountPage() {
+        accountReturnScreen = screen
         form = AccountForm()
         screen = Screen.ACCOUNT
     }
 
+    fun editAccount(current: Account) {
+        accountReturnScreen = screen
+        form = AccountForm(name = current.name, editing = current)
+        screen = Screen.ACCOUNT
+    }
+
     fun closeAccountPage() {
-        screen = Screen.MONITOR
+        verificationJob?.cancel()
+        confirmingAccountRemoval = false
+        screen = accountReturnScreen
+    }
+
+    fun askToRemoveAccount() { if (form.editing != null) confirmingAccountRemoval = true }
+    fun cancelAccountRemoval() { confirmingAccountRemoval = false }
+
+    fun confirmAccountRemoval() {
+        val removed = form.editing ?: return
+        confirmingAccountRemoval = false
+        selectionJob?.cancel()
+        pollingJob?.cancel()
+        initialPollJob?.cancel()
+        refreshJob?.cancel()
+        submitJob = scope.launch {
+            graph.poller.removeAccount(removed)
+            accounts = graph.store.accounts()
+            if (accounts.isEmpty()) graph.service.stop() else graph.service.reschedule()
+            accountSamples = accountSamples - accountId(removed)
+            accountLatest = accountLatest - accountId(removed)
+            shownPlanKeys.remove(accountId(removed))
+            if (account?.key == removed.key) {
+                dailyJob?.cancel()
+                periodJob?.cancel()
+                hourlyJob?.cancel()
+                activityJob?.cancel()
+                clearRecordData()
+                dailyUsage = null
+                periodUsage = null
+                hourlyUsage = null
+                activityUsage = null
+                resetObservationJob?.cancel()
+                resetObservation = ResetObservation()
+                cancelResetConfirmation()
+                resetListOpen = false
+                account = accounts.firstOrNull()
+                refused = null
+                lastError = null
+                monitoringStartedAt = clock.now()
+                val next = account
+                graph.store.saveSelectedAccountId(next?.let(::accountId))
+                if (next != null) {
+                    loadLastSample(next)
+                    watchResets(next)
+                    accountLatest[accountId(next)]?.let { acceptSample(it) }
+                    requestDailyUsage(force = true)
+                } else {
+                    lastSuccessfulSample = null
+                    allowances = null
+                    refreshedAt = null
+                    recentSamples = emptyList()
+                    forecast = null
+                    updateResetPlan()
+                }
+            }
+            form = AccountForm()
+            screen = accountReturnScreen
+            if (account != null) startPolling()
+        }
     }
 
     fun editName(value: String) {
-        form = form.copy(name = value)
+        form = form.copy(name = value.take(20))
+    }
+
+    fun replaceKey() {
+        if (form.editing != null) form = form.copy(replacingKey = true, key = "", verified = false, note = null)
     }
 
     /**
@@ -976,9 +1279,9 @@ class AppModel(
      * typed key that grows to the length of a real one is verified once.
      */
     fun editKey(value: String) {
-        val becameLongEnough = form.key.trim().length < KEY_MIN_LENGTH && value.trim().length >= KEY_MIN_LENGTH
-        form = form.copy(key = value, keyRefused = false, verified = false, planNote = null, note = null)
-        if (becameLongEnough) verify(value.trim())
+        verificationJob?.cancel()
+        form = form.copy(key = value, keyRefused = false, verified = false, verifying = false, planNote = null, note = null)
+        if (value.trim().length >= KEY_MIN_LENGTH) verify(value.trim(), delayMillis = 500)
     }
 
     /**
@@ -993,10 +1296,18 @@ class AppModel(
         verify(key)
     }
 
-    private fun verify(key: String) {
+    private fun verify(key: String, delayMillis: Long = 0) {
+        verificationJob?.cancel()
+        if (accounts.any { it.key == key && it.key != form.editing?.key }) {
+            form = form.copy(verifying = false, verified = false, note = FormNote.Warn("Key 已存在"))
+            return
+        }
         form = form.copy(verifying = true, note = FormNote.Plain("正在验证…"))
-        scope.launch {
-            when (val result = graph.apiFor(key).allowances()) {
+        verificationJob = scope.launch {
+            if (delayMillis > 0) delay(delayMillis)
+            val result = graph.apiFor(key).allowances()
+            if (form.key.trim() != key || screen != Screen.ACCOUNT) return@launch
+            when (result) {
                 is GlmResult.Ok -> {
                     val a = result.value
                     val five = a.fiveHour?.usage
@@ -1027,14 +1338,61 @@ class AppModel(
      * reaches the action (the prototype's disabled 添加).
      */
     fun submitAccount() {
-        val name = form.name.trim()
+        val editing = form.editing
+        if (editing != null) {
+            val name = form.name
+            if (!form.canSubmit) return
+            if (form.replacingKey) {
+                val key = form.key.trim()
+                selectionJob?.cancel()
+                pollingJob?.cancel()
+                initialPollJob?.cancel()
+                refreshJob?.cancel()
+                submitJob = scope.launch {
+                    if (graph.poller.replaceAccount(editing, name, key)) {
+                        accounts = graph.store.accounts()
+                        graph.service.reschedule()
+                        val replacement = accounts.first { it.key == key }
+                        val selected = account?.key == editing.key
+                        if (selected) {
+                            account = null
+                            selectAccount(replacement)
+                        }
+                        val sample = graph.poller.poll(replacement)
+                        acceptSample(sample)
+                        graph.service.reschedule()
+                        form = AccountForm()
+                        screen = accountReturnScreen
+                        startPolling()
+                    }
+                }
+                return
+            }
+            submitJob = scope.launch {
+                if (graph.store.renameAccount(editing, name)) {
+                    accounts = graph.store.accounts()
+                    graph.service.reschedule()
+                    if (account?.key == editing.key) {
+                        account = accounts.firstOrNull { it.key == editing.key }
+                        account?.let(::watchResets)
+                    }
+                    form = AccountForm()
+                    screen = accountReturnScreen
+                }
+            }
+            return
+        }
+        val name = form.name
         val key = form.key.trim()
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
         form = AccountForm()
-        screen = Screen.MONITOR
+        screen = if (accountReturnScreen == Screen.STATISTICS) Screen.MONITOR else accountReturnScreen
         submitJob = scope.launch {
             graph.store.addAccount(name, key)
+            accounts = graph.store.accounts()
+            graph.service.reschedule()
             pollingJob?.cancel()
+            initialPollJob?.cancel()
             refreshJob?.cancel()
             dailyJob?.cancel()
             periodJob?.cancel()
@@ -1046,6 +1404,7 @@ class AppModel(
             activityUsage = null
             clearRecordData()
             account = Account(name = name, key = key)
+            graph.store.saveSelectedAccountId(accountId(account!!))
             refused = null
             lastError = null
             monitoringStartedAt = clock.now()
@@ -1055,6 +1414,7 @@ class AppModel(
             val residentOwnsPolling = monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling
             if (residentOwnsPolling) startPolling()
             poll()
+            graph.service.reschedule()
             if (!residentOwnsPolling) startPolling()
             requestDailyUsage(force = true)
         }

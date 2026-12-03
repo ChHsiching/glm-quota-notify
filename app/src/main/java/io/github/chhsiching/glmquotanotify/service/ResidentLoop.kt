@@ -32,6 +32,15 @@ class ResidentSchedule {
     suspend fun awaitChange(version: Long) { changes.first { it != version } }
 }
 
+/** One background recovery pass across the currently configured accounts. */
+internal suspend fun pollConfiguredOnce(store: Store, poller: Poller) = coroutineScope {
+    store.accounts().forEach { account ->
+        launch {
+            if (store.accounts().any { it.key == account.key }) poller.poll(account)
+        }
+    }
+}
+
 /** One producer for all stored accounts; the platform service owns its lifetime. */
 class ResidentLoop(
     private val store: Store,

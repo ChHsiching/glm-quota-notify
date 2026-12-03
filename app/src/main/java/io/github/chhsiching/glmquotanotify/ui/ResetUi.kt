@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.reset.AvailableReset
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.plan.PlanReason
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnShapes
@@ -83,7 +84,8 @@ internal fun expiringReset(model: AppModel): AvailableReset? = model.resetsInHan
 @Composable
 internal fun ResetActions(model: AppModel, preferred: ResetKind?) {
     val kinds = model.resetsInHand.map { it.kind }.distinct().filter { model.resetGain(it) > 0 }
-    if (kinds.isEmpty() || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh) return
+    if (kinds.isEmpty() || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh ||
+        model.resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN) return
     val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
     if (LocalDensity.current.fontScale >= 1.4f) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -224,7 +226,7 @@ private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolea
             Text(monthDay(item.expiresAt) + "过期", style = GqnTheme.type.label,
                 color = if (Duration.between(model.serverNow, item.expiresAt) < Duration.ofHours(1)) colors.warningText else colors.textSecondary)
         }
-        SmallResetButton(if (gain <= 0) "无需重置" else "重置", enabled = gain > 0 && !model.resetInFlight, green = true) {
+        SmallResetButton(if (gain <= 0) "无需重置" else "重置", enabled = gain > 0 && !model.resetInFlight && model.resetPlan?.reason != PlanReason.BLOCK_END_UNKNOWN, green = true) {
             model.openResetConfirmation(item.kind)
         }
     }
@@ -268,6 +270,7 @@ internal fun ResetConfirmationOverlay(model: AppModel) {
             Hint("现在重置会丢掉 ${Format.num(remaining)} 积分", warning = true)
             if (kind == ResetKind.WEEK) Hint("5 小时额度同时重置")
             Hint("消耗 1 次重置额度，${monthDay(record.expiresAt)}过期，重置后无法撤销")
+            confirmationPlanNote(model, kind)?.let { (text, warning) -> Hint(text, warning) }
             Hint(if (kind == ResetKind.FIVE_HOUR) "首次请求后开始计时" else "每周额度从重置时开始计时")
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 ConfirmButton("取消", green = false, onClick = model::cancelResetConfirmation)

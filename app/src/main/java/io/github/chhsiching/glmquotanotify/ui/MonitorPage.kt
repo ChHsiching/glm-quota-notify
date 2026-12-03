@@ -42,6 +42,7 @@ import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.plan.PlanReason
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.forecast.RateSource
 import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
@@ -75,6 +76,7 @@ fun MonitorPage(model: AppModel, onOpenSelfCheck: () -> Unit = {}) {
             .padding(horizontal = 16.dp, vertical = 0.dp)
             .padding(bottom = (24 * spacing).dp),
     ) {
+        AccountTopBar(model)
         if (model.backgroundRestricted) DegradedBanner(model::openSettingsPage)
         else if (model.nightInterruption != null) NightBanner(model.nightInterruption!!, onOpenSelfCheck)
         else if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
@@ -86,6 +88,7 @@ fun MonitorPage(model: AppModel, onOpenSelfCheck: () -> Unit = {}) {
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, model) }
         PaceLine(model)
+        ResetPlanRow(model)
         val preferred = expiringReset(model)?.kind ?: when {
             model.stateWord == "每周额度已用完" -> ResetKind.WEEK
             model.stateWord == "5 小时额度已用完" -> ResetKind.FIVE_HOUR
@@ -97,7 +100,35 @@ fun MonitorPage(model: AppModel, onOpenSelfCheck: () -> Unit = {}) {
         ResetActions(model, preferred)
         if (model.allowances != null) AllowanceCurve(model, model.stateWord == "未开始计时" || model.stateWord == "每周额度已用完" || model.weekIsCause())
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
+        OtherAccounts(model)
         PeakRow(now = model.serverNow)
+    }
+}
+
+/** The plan is information, never a navigation control. */
+@Composable
+private fun ResetPlanRow(model: AppModel) {
+    if (model.stale || model.resetInFlight || model.resetAwaitingRefresh || !model.resetObservation.trusted) return
+    val plan = model.resetPlan ?: return
+    val data = model.allowances ?: return
+    val rate = model.forecast?.burnRate?.creditsPerHour ?: return
+    val now = model.serverNow
+    fun pending(allowance: Allowance?): Boolean {
+        val left = allowance?.let(Format::remaining) ?: return false
+        if (left <= 0) return true
+        val refresh = allowance.resetTime ?: return false
+        return exhaustionAt(left, rate, now, refresh) != null
+    }
+    val weeklyLimited = model.weekIsCause() ||
+        ((data.weekly?.let(Format::remaining) ?: Double.POSITIVE_INFINITY) <
+            (data.fiveHour?.usage ?: 0.0) - (data.fiveHour?.let(Format::remaining) ?: 0.0))
+    if (!pending(data.fiveHour) && !(weeklyLimited && pending(data.weekly))) return
+    val sentence = planLine(model, plan) ?: return
+    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = (44 * spacing).dp)
+        .clip(RoundedCornerShape(8.dp)).background(GqnTheme.colors.fill)
+        .padding(horizontal = 12.dp, vertical = (6 * spacing).dp), contentAlignment = Alignment.CenterStart) {
+        Text(sentence, style = GqnTheme.type.bodyRelaxed, color = GqnTheme.colors.textPrimary)
     }
 }
 
@@ -156,6 +187,7 @@ private val AppModel.stateWord: String
     get() = when {
         refused != null -> "无法获取额度"
         stale -> "数据已过期"
+        resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN -> "正在确认额度"
         resetObservation.attempt?.phase == ResetPhase.IN_FLIGHT -> "正在确认额度"
         resetObservation.attempt?.phase == ResetPhase.ACCEPTED ->
             if (resetObservation.attempt?.request?.resetType == ResetKind.FIVE_HOUR.name) "正在重置 5 小时额度…" else "正在重置每周额度…"
@@ -301,7 +333,7 @@ private fun PlanPill(tier: PlanTier) {
 
 /** The two icons beside the state word: a 24 dp ghost button with a 16 dp glyph. */
 @Composable
-private fun GhostIcon(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun GhostIcon(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = GqnTheme.colors
     val textScale = LocalDensity.current.fontScale
     Box(
@@ -481,7 +513,14 @@ private fun AllowanceTiles(data: Allowances, model: AppModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         data.fiveHour?.let { window ->
-            AllowanceTile(title = "5 小时剩余", allowance = window, weekly = false, fact = null, now = now, waiting = waitingForRefresh(window, now, fetchedAt))
+            val left = Format.remaining(window)
+            val weeklyLeft = data.weekly?.let(Format::remaining)
+            val fact = when {
+                weeklyLeft != null && weeklyLeft <= 0 -> "受每周额度限制\n当前不可用"
+                weeklyLeft != null && left != null && weeklyLeft < left -> "受每周额度限制\n最多可用 ${Format.num(weeklyLeft)} 积分"
+                else -> null
+            }
+            AllowanceTile(title = "5 小时剩余", allowance = window, weekly = false, fact = fact, now = now, waiting = waitingForRefresh(window, now, fetchedAt))
         }
         data.weekly?.let { weekly ->
             AllowanceTile(title = "每周剩余", allowance = weekly, weekly = true, fact = weeklyFact(data, model), now = now, waiting = waitingForRefresh(weekly, now, fetchedAt))
@@ -622,6 +661,16 @@ private fun TodayUsageRow(usage: DailyUsage, onClick: () -> Unit) {
                 Text(calls, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
                 Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
             }
+        } else if (LocalDensity.current.fontScale >= 1.8f) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(credits, style = type.body, color = colors.textPrimary)
+                Text(tokens, style = type.body, color = colors.textPrimary)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(calls, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
+                    Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textSecondary,
+                        modifier = Modifier.size((16 * LocalDensity.current.fontScale).dp))
+                }
+            }
         } else {
             FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -649,24 +698,20 @@ private fun PeakRow(now: java.time.Instant) {
     val type = GqnTheme.type
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     val (key, value) = Format.peakRow(now)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.fill)
-            .padding(horizontal = 12.dp)
-            .heightIn(min = (44 * spacing).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(key, style = type.body, color = colors.textSecondary)
-        Text(
-            value,
-            style = type.body,
-            color = colors.textPrimary,
-            textAlign = TextAlign.Right,
-            modifier = Modifier.weight(1f),
-        )
+    val container = Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(12.dp))
+        .background(colors.fill).padding(horizontal = 12.dp).heightIn(min = (44 * spacing).dp)
+    if (LocalDensity.current.fontScale >= 1.6f) {
+        Column(container.padding(vertical = 8.dp)) {
+            Text(key, style = type.body, color = colors.textSecondary)
+            Text(value, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right,
+                modifier = Modifier.fillMaxWidth(.9f).align(Alignment.End))
+        }
+    } else {
+        Row(container, verticalAlignment = Alignment.CenterVertically) {
+            Text(key, style = type.body, color = colors.textSecondary)
+            Text(value, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right,
+                modifier = Modifier.weight(1f))
+        }
     }
 }
 

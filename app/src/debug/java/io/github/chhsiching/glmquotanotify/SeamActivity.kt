@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.service.ResidentForegroundService
-import io.github.chhsiching.glmquotanotify.ui.SettingsSection
 import android.app.NotificationManager
 import android.util.Log
 import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
@@ -22,6 +21,8 @@ import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
+import io.github.chhsiching.glmquotanotify.ui.SettingsSection
+import io.github.chhsiching.glmquotanotify.store.Account
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +58,7 @@ class SeamActivity : ComponentActivity() {
         val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.takeUnless { it == "fgs" }?.let { "alert-$it" } ?: "normal"
         val scenario = ScenarioReader.readAsset(assets, scenarioId)
         val open = intent.getStringExtra(EXTRA_OPEN)
+        val accountCount = intent.getStringExtra("accounts")?.toIntOrNull()?.coerceIn(1, 3)
         val section = intent.getStringExtra("sec")
         val mode = intent.getStringExtra("mode")
         val state = intent.getStringExtra("state")
@@ -69,8 +71,21 @@ class SeamActivity : ComponentActivity() {
         val range = intent.getStringExtra("zrange")
         val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
-        val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList(), isRestricted = { state == "degraded" })
-            else GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
+        val graph = when {
+            firstRun -> GqnGraph.fake(scenario, accounts = emptyList(), isRestricted = { state == "degraded" })
+            accountCount != null -> {
+                val fixtures = listOf(
+                    Account("小明", "5f2c-fake-account-key-xR7t"),
+                    Account("138 0013 8000", "9d1e-fake-account-key-xk4Q"),
+                    Account("dev-key", "c07a-fake-account-key-xXz2"),
+                ).take(accountCount)
+                val readings = fixtures.associate { account ->
+                    account.key to ScenarioReader.readAsset(assets, "multi-account", account.name)
+                }
+                GqnGraph.fake(scenario, fixtures, readings, isRestricted = { state == "degraded" })
+            }
+            else -> GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
+        }
         if (mode == "ondemand") runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
         if (state == "night") runBlocking {
             val endDate = scenario.now.atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toLocalDate()
@@ -112,6 +127,23 @@ class SeamActivity : ComponentActivity() {
             App(
                 graph,
                 onModel = { model ->
+                    if (accountCount != null) {
+                        runnerScope.launch {
+                            repeat(400) {
+                                val opened = when (open) {
+                                    "menu" -> model.accountMenuOpen
+                                    "account" -> model.screen == io.github.chhsiching.glmquotanotify.ui.AppModel.Screen.ACCOUNT
+                                    else -> true
+                                }
+                                if (model.accounts.size == accountCount && model.accountSamples.size == accountCount &&
+                                    model.dailyUsage != null && opened) {
+                                    Log.i("GqnPreview", "accounts-ready:$accountCount:${open.orEmpty()}")
+                                    return@launch
+                                }
+                                delay(100)
+                            }
+                        }
+                    }
                     if (notification != null && notification != "fgs") {
                         runnerScope.launch {
                             if (notification == "recovered") {
@@ -164,6 +196,18 @@ class SeamActivity : ComponentActivity() {
                             "background" -> model.selectSettingsSection(SettingsSection.BACKGROUND)
                             "resets" -> model.selectSettingsSection(SettingsSection.RESETS)
                             "accounts" -> model.selectSettingsSection(SettingsSection.ACCOUNTS)
+                        }
+                    }
+                    if (open == "menu" || (open == "account" && acc == "edit")) {
+                        runnerScope.launch {
+                            repeat(100) {
+                                val current = model.account
+                                if (current != null && (open != "menu" || model.accounts.size > 1)) {
+                                    if (open == "menu") model.toggleAccountMenu() else model.editAccount(current)
+                                    return@launch
+                                }
+                                delay(50)
+                            }
                         }
                     }
                     if (open == "stats") {

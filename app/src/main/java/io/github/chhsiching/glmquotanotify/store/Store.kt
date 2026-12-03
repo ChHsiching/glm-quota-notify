@@ -69,8 +69,22 @@ interface Store {
     /** The owner's accounts, oldest first. */
     suspend fun accounts(): List<Account>
 
+    /** The owner's last selection; the value is a non-secret account digest. */
+    suspend fun selectedAccountId(): String? = null
+    suspend fun saveSelectedAccountId(id: String?) {}
+
     /** Adds one account; the key goes to rest through the cipher. */
     suspend fun addAccount(name: String, key: String)
+
+    /** Changes the owner's label without changing the account's Sample identity. */
+    suspend fun renameAccount(account: Account, name: String): Boolean
+    /** Replaces a key; old-key history stays isolated under its existing retention. */
+    suspend fun replaceAccount(account: Account, name: String, key: String): Boolean
+
+    /** Removes account-local data, keeping unresolved Reset attempts as a safety gate. */
+    suspend fun removeAccount(account: Account)
+    /** While this store is alive, true after removal until the same key is added again. */
+    suspend fun wasRemoved(account: Account): Boolean = false
 
     /** The last usage data belonging to this account. */
     suspend fun dailyUsage(account: Account): DailyUsage?

@@ -538,7 +538,7 @@ Without a boundary of price, the cycle ample (the formula: wait below
 | 3,000 | R | R | N | N | N | N | N | N | N | N |
 | 5,000 | R | R | R | R | R | R | N | N | N | N |
 | 8,000 | R | R | R | R | R | R | R | R | N | N |
-| 12,000 | R | R | R | R | R | R | R | R | R | N |
+| 12,000 | R | R | R | R | R | R | R | R | N | N |
 
 The real prices, the cycle ample:
 
@@ -559,8 +559,12 @@ The real prices, the cycle at 52,000 (the budget binds):
 | 2,000 | K | N | N | N | N | N | N | N | N | N |
 | 3,000 | K | N | N | N | N | N | N | N | N | N |
 | 5,000 | R | R | R | K | K | P | P | P | P | P |
-| 8,000 | R | R | R | R | R | R | R | R | R | P |
+| 8,000 | R | R | R | R | R | R | R | R | P | P |
 | 12,000 | K | K | K | R | R | R | R | R | R | P |
+
+The 12,000/240 flat-price cell and the 8,000/240 bound-cycle cell above
+follow the executable `plan-check.js` reference; the previous table had
+stale transcriptions. At the flat-price equality the formula selects now.
 
 Read as the owner's question: at a slow pace the reset is spent now for any
 wait from half an hour up, since the reset window lasts to its own refresh;
