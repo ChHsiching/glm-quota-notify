@@ -88,6 +88,13 @@ class SeamActivity : ComponentActivity() {
             else -> GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
         }
         if (mode == "ondemand") runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
+        if (state == "night") runBlocking {
+            val endDate = scenario.now.atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toLocalDate()
+            val first = endDate.atTime(1, 10).atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toInstant()
+            val account = graph.store.accounts().firstOrNull() ?: return@runBlocking
+            graph.store.recordResidentPoll(account, first, java.time.Duration.ofMinutes(1))
+            graph.store.recordResidentPoll(account, first.plus(java.time.Duration.ofHours(3).plusMinutes(12)), java.time.Duration.ofMinutes(1))
+        }
         if (notification != null) {
             getSystemService(NotificationManager::class.java).cancelAll()
             if (notification == "recovered") {

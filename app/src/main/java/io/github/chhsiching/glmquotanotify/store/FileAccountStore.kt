@@ -61,23 +61,78 @@ class FileAccountStore(
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS monitoring_settings (id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS survival_state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
             execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
         }
     }
 
-    override suspend fun monitoringMode(): MonitoringMode = mutex.withLock {
-        val value = sampleDb.rawQuery("SELECT mode FROM monitoring_settings WHERE id = 1", null).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
-        MonitoringMode.entries.firstOrNull { it.name == value } ?: MonitoringMode.RESIDENT
+    private fun readSurvival(): io.github.chhsiching.glmquotanotify.service.SurvivalState {
+        val raw = sampleDb.rawQuery("SELECT data FROM survival_state WHERE id = 1", null).use { if (it.moveToFirst()) it.getString(0) else null }
+        return io.github.chhsiching.glmquotanotify.service.SurvivalState.decode(raw)
     }
 
+    private fun writeSurvival(state: io.github.chhsiching.glmquotanotify.service.SurvivalState) {
+        val values = ContentValues().apply { put("id", 1); put("data", state.encode()) }
+        check(sampleDb.insertWithOnConflict("survival_state", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+    }
+
+    private fun readMonitoringMode(db: SQLiteDatabase): MonitoringMode {
+        val value = db.rawQuery("SELECT mode FROM monitoring_settings WHERE id = 1", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+        return MonitoringMode.entries.firstOrNull { it.name == value } ?: MonitoringMode.RESIDENT
+    }
+
+    override suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (readMonitoringMode(sampleDb) != MonitoringMode.RESIDENT || accountId(account) in removedAccounts) return@withLock
+            val state = readSurvival()
+            state.recordPoll(at, nextInterval)
+            writeSurvival(state)
+        }
+    }
+
+    override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val state = readSurvival()
+            val result = state.takeLastNight(now)
+            if (result != null) writeSurvival(state)
+            result
+        }
+    }
+
+    override suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val state = readSurvival()
+            state.recordStart(start)
+            writeSurvival(state)
+        }
+    }
+
+    override suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = withContext(Dispatchers.IO) {
+        mutex.withLock { readSurvival().startsSince(from) }
+    }
+
+    override suspend fun monitoringMode(): MonitoringMode = mutex.withLock { readMonitoringMode(sampleDb) }
+
     override suspend fun saveMonitoringMode(mode: MonitoringMode) = mutex.withLock {
-        val values = ContentValues().apply { put("id", 1); put("mode", mode.name) }
-        check(sampleDb.insertWithOnConflict("monitoring_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
-        Unit
+        val db = sampleDb
+        db.beginTransaction()
+        try {
+            val previous = readMonitoringMode(db)
+            val values = ContentValues().apply { put("id", 1); put("mode", mode.name) }
+            check(db.insertWithOnConflict("monitoring_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+            if (mode == MonitoringMode.ON_DEMAND || previous != mode) {
+                val state = readSurvival()
+                state.interruptContinuity()
+                writeSurvival(state)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun readListRead(db: SQLiteDatabase, id: String): ResetListRead? =
@@ -326,6 +381,7 @@ class FileAccountStore(
                 }
                 file.parentFile?.mkdirs()
                 file.writeText(JsonArray(kept).toString())
+                if (kept.isEmpty()) { val state = readSurvival(); state.interruptContinuity(); writeSurvival(state) }
                 usage.remove(id)
                 val selection = File(dir, "selected-account")
                 if (selection.exists() && selection.readText().trim() == id) selection.delete()
