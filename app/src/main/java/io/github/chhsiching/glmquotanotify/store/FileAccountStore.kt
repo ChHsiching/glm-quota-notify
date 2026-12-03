@@ -1,8 +1,11 @@
 package io.github.chhsiching.glmquotanotify.store
 
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -13,13 +16,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
 /**
- * The accounts at rest, behind the [Store] boundary: one JSON file in the
- * app's private storage whose entries carry the name the owner typed and the
- * key only as the cipher's bytes. The Room implementation arrives with the
- * tickets that store samples; this ticket needs accounts only, and a small
- * file keeps the boundary honest until then. The file holds no key in clear
- * and nothing of it is logged; the backup rules exclude it
- * (`data_extraction_rules.xml`, `backup_rules.xml`).
+ * Private storage for accounts, the last server offset, and 90 days of
+ * Samples. The account file holds keys only as cipher bytes; Samples carry
+ * an account digest instead of a key. Backup rules exclude the account file.
  */
 class FileAccountStore(
     private val dir: File,
@@ -31,7 +30,22 @@ class FileAccountStore(
     private val mutex = Mutex()
     private val usage = mutableMapOf<String, DailyUsage>()
     private val json = Json { }
+    private val sampleDb: SQLiteDatabase by lazy {
+        dir.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
+            execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
+            execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
+        }
+    }
 
+    override suspend fun serverOffsetMillis(): Long = mutex.withLock {
+        File(dir, "server-offset-ms").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
+    }
+
+    override suspend fun saveServerOffsetMillis(offset: Long) = mutex.withLock {
+        dir.mkdirs()
+        File(dir, "server-offset-ms").writeText(offset.toString())
+    }
     override suspend fun accounts(): List<Account> = mutex.withLock {
         read()
     }
@@ -49,22 +63,47 @@ class FileAccountStore(
         file.writeText(updated.toString())
     }
 
-    override suspend fun dailyUsage(account: Account): DailyUsage? = mutex.withLock { usage[account.key] }
+    override suspend fun dailyUsage(account: Account): DailyUsage? = mutex.withLock { usage[accountId(account)] }
 
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) = mutex.withLock {
-        this.usage[account.key] = usage
+        this.usage[accountId(account)] = usage
     }
 
-    // -- the samples are the later ticket's Room store; this file keeps accounts only
-
-    override suspend fun add(sample: Sample) {
-        throw UnsupportedOperationException("samples wait for the store's Room ticket")
+    override suspend fun add(sample: Sample) = mutex.withLock {
+        val values = ContentValues().apply {
+            put("fetched", sample.fetchedAt.toEpochMilli())
+            put("data", SampleCodec.encode(sample))
+        }
+        sampleDb.insertOrThrow("samples", null, values)
+        sampleDb.execSQL(
+            "DELETE FROM samples WHERE fetched < (SELECT MAX(fetched) FROM samples) - ?",
+            arrayOf(90L * 24 * 60 * 60 * 1000),
+        )
     }
 
-    override fun history(): Flow<List<Sample>> {
-        throw UnsupportedOperationException("samples wait for the store's Room ticket")
+    override fun history(): Flow<List<Sample>> = flow {
+        emit(mutex.withLock {
+            sampleDb.rawQuery("SELECT data FROM samples ORDER BY fetched ASC, id ASC", null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(SampleCodec.decode(cursor.getString(0)))
+                }
+            }
+        })
     }
-
+    override suspend fun latestSuccessful(account: Account): Sample? = mutex.withLock {
+        val id = accountId(account)
+        var latest: Sample? = null
+        sampleDb.rawQuery("SELECT data FROM samples ORDER BY fetched DESC, id DESC", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val sample = SampleCodec.decode(cursor.getString(0))
+                if (sample.accountId == id && sample.allowances != null) {
+                    latest = sample
+                    break
+                }
+            }
+        }
+        latest
+    }
     private fun read(): List<Account> = readEntries().mapNotNull { element ->
         val entry = element as? JsonObject ?: return@mapNotNull null
         val name = (entry["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@mapNotNull null

@@ -3,6 +3,9 @@ package io.github.chhsiching.glmquotanotify.store
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
 
 /**
  * One account of the owner (GLOSSARY: Account): the name he typed — never
@@ -15,13 +18,19 @@ data class Account(
     val key: String,
 )
 
+/** A stable, non-secret account identifier for Samples. */
+fun accountId(account: Account): String = MessageDigest.getInstance("SHA-256")
+    .digest(account.key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 /**
  * The boundary that keeps the app's data on the device (issue #1): accounts,
- * settings, samples, records. The accounts arrive with ticket #4 (a small
- * file, the key through the Keystore cipher); the samples' Room store is a
- * later ticket's.
+ * settings, Samples and records. Keys are encrypted; Samples are retained
+ * for 90 days and are addressed by account.
  */
 interface Store {
+    /** The most recently computed server offset, in milliseconds. */
+    suspend fun serverOffsetMillis(): Long = 0L
+    suspend fun saveServerOffsetMillis(offset: Long) {}
+
     /** The owner's accounts, oldest first. */
     suspend fun accounts(): List<Account>
 
@@ -34,9 +43,16 @@ interface Store {
     /** Keeps usage data under its account, never under a different account. */
     suspend fun saveDailyUsage(account: Account, usage: DailyUsage)
 
-    /** Keeps one Sample (GLOSSARY: Sample); the Room implementation is a later ticket's. */
+    /** Keeps one Sample (GLOSSARY: Sample). */
     suspend fun add(sample: Sample)
+    suspend fun add(account: Account, sample: Sample) = add(sample.copy(accountId = accountId(account)))
 
     /** The kept samples of the recent range, oldest first. */
     fun history(): Flow<List<Sample>>
+    fun history(account: Account): Flow<List<Sample>> = history().map { samples ->
+        samples.filter { it.accountId == accountId(account) }
+    }
+
+    suspend fun latestSuccessful(account: Account): Sample? =
+        history(account).first().lastOrNull { it.allowances != null }
 }

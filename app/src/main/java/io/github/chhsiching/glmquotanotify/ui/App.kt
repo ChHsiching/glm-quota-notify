@@ -15,6 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
@@ -23,11 +26,17 @@ import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
+import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,8 +47,8 @@ import kotlinx.coroutines.sync.withLock
  * monitor page of ticket #4: no account shows the monitor's empty state and
  * 添加账号 opens the account page, whose action verifies the key with one
  * quota request before it stores the account and shows the monitor. One poll
- * runs at open and the refresh action polls again; the cadence, the stale
- * state and the samples are ticket #5's.
+ * runs when the activity starts, continues at the Poller cadence and stops
+ * when the activity stops. The last Sample remains visible when stale.
  */
 @Composable
 fun App(
@@ -54,9 +63,17 @@ fun App(
         Surface(modifier = modifier.fillMaxSize(), color = GqnTheme.colors.page) {
             val scope = rememberCoroutineScope()
             val model = remember(graph) { AppModel(graph, scope) }
-            LaunchedEffect(model) {
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(model, lifecycle) {
                 onModel(model)
-                model.open()
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    try {
+                        model.open()
+                        awaitCancellation()
+                    } finally {
+                        model.close()
+                    }
+                }
             }
             // the drawn status bar is the system's; every page clears its inset
             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
@@ -80,6 +97,7 @@ fun App(
 class AppModel(
     private val graph: GqnGraph,
     private val scope: CoroutineScope,
+    private val isRestricted: () -> Boolean = graph.isBackgroundRestricted,
 ) {
 
     enum class Screen { MONITOR, ACCOUNT, STATISTICS }
@@ -106,6 +124,20 @@ class AppModel(
         val canSubmit: Boolean
             get() = name.isNotBlank() && verified && !verifying
     }
+
+    private var submitJob: Job? = null
+    private var refreshJob: Job? = null
+    private var pollingJob: Job? = null
+    private var freshnessJob: Job? = null
+    private var dailyJob: Job? = null
+    private var lastSuccessfulSample: Sample? = null
+    private var monitoringStartedAt: Instant? = null
+    var stale by mutableStateOf(false)
+        private set
+    var planSample by mutableStateOf<Sample?>(null)
+        private set
+    var lastError by mutableStateOf<GlmError?>(null)
+        private set
 
     var screen by mutableStateOf(Screen.MONITOR)
         private set
@@ -151,47 +183,104 @@ class AppModel(
 
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
+        graph.poller.restoreClock()
         account = graph.store.accounts().firstOrNull()
         if (account != null) {
             val current = account!!
             dailyUsage = graph.store.dailyUsage(current)?.takeIf {
                 it.date == graph.clock.now().atZone(DISPLAY_ZONE).toLocalDate()
             }
+            if (monitoringStartedAt == null) monitoringStartedAt = clock.now()
+            loadLastSample(account!!)
+            startFreshness()
             poll()
-            loadDailyUsage(force = true)
+            startPolling()
+            requestDailyUsage(force = true)
         }
+    }
+
+    private suspend fun loadLastSample(current: Account) {
+        lastSuccessfulSample = graph.store.latestSuccessful(current)
+        allowances = lastSuccessfulSample?.allowances
+        refreshedAt = lastSuccessfulSample?.fetchedAt
+        updateFreshness()
+    }
+
+    private fun startFreshness() {
+        freshnessJob?.cancel()
+        freshnessJob = scope.launch {
+            while (isActive) {
+                delay(1_000)
+                updateFreshness()
+            }
+        }
+    }
+
+    private fun startPolling() {
+        pollingJob?.cancel()
+        startFreshness()
+        val current = account ?: return
+        pollingJob = scope.launch {
+            graph.poller.monitor(current, lastSuccessfulSample, isRestricted).collect { sample ->
+                acceptSample(sample)
+            }
+        }
+    }
+
+    fun close() {
+        pollingJob?.cancel()
+        freshnessJob?.cancel()
+        refreshJob?.cancel()
+        submitJob?.cancel()
+        dailyJob?.cancel()
     }
 
     /** The refresh action: poll again with the account's key. */
     fun refresh() {
-        scope.launch {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
             poll()
-            loadDailyUsage(force = true)
+            if (pollingJob?.isActive == true) startPolling()
         }
+        requestDailyUsage(force = true)
     }
 
     private suspend fun poll() {
         val current = account ?: return
-        when (val result = graph.apiFor(current.key).allowances()) {
-            is GlmResult.Ok -> {
-                allowances = result.value
-                refused = null
-                refreshedAt = graph.clock.now()
-            }
-            is GlmResult.Err -> {
-                // A dead key is its own state; every other failure keeps the
-                // last data on screen (the stale state is ticket #5's).
-                val error = result.error
-                if (error is GlmError.KeyRefused) refused = error.message
-            }
+        acceptSample(graph.poller.poll(current))
+    }
+
+    private fun acceptSample(sample: Sample) {
+        lastError = sample.error
+        if (sample.allowances != null) {
+            lastSuccessfulSample = sample
+            allowances = sample.allowances
+            refused = null
+            refreshedAt = sample.fetchedAt
+        } else if (sample.error is GlmError.KeyRefused) {
+            refused = sample.error.message
         }
+        updateFreshness()
+    }
+
+    private fun updateFreshness() {
+        val last = lastSuccessfulSample
+        val since = last?.fetchedAt ?: monitoringStartedAt
+        stale = since != null && !clock.now().isBefore(since.plusSeconds(120))
+        planSample = last?.copy(stale = stale)
     }
 
     fun openStatisticsPage() {
         if (hasAccount) {
             screen = Screen.STATISTICS
-            scope.launch { loadDailyUsage() }
+            requestDailyUsage()
         }
+    }
+
+    private fun requestDailyUsage(force: Boolean = false) {
+        if (force) dailyJob?.cancel()
+        if (dailyJob?.isActive == true) return
+        dailyJob = scope.launch { loadDailyUsage(force) }
     }
 
     private suspend fun loadDailyUsage(force: Boolean = false) = dailyMutex.withLock {
@@ -299,13 +388,21 @@ class AppModel(
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
         form = AccountForm()
         screen = Screen.MONITOR
-        scope.launch {
+        submitJob = scope.launch {
             graph.store.addAccount(name, key)
+            pollingJob?.cancel()
+            refreshJob?.cancel()
+            dailyJob?.cancel()
+            dailyUsage = null
             account = Account(name = name, key = key)
             refused = null
+            lastError = null
+            monitoringStartedAt = clock.now()
+            loadLastSample(account!!)
+            startFreshness()
             poll()
-            dailyUsage = null
-            loadDailyUsage()
+            startPolling()
+            requestDailyUsage(force = true)
         }
     }
 

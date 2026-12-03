@@ -3,7 +3,7 @@
 # port 5580). The owner's emulator (emulator-5554) is another session's: this
 # script never addresses it, and every adb call names -s emulator-5580.
 #
-# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key] ...
+# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key][,height=DP] ...
 #   Statistics: open=stats,zm=credits|tokens,zby=model|type; fullh=<pixels> requests a taller capture.
 #   example:
 #     bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
@@ -86,6 +86,7 @@ run_inner() {
         zm=""
         zby=""
         fullh=""
+        height=""
         IFS=',' read -r -a parts <<<"$rest"
         for part in "${parts[@]}"; do
             case "$part" in
@@ -97,6 +98,7 @@ run_inner() {
                 zm=*) zm="${part#zm=}" ;;
                 zby=*) zby="${part#zby=}" ;;
                 fullh=*) fullh="${part#fullh=}" ;;
+                height=*) height="${part#height=}" ;;
                 *) scenario="$part" ;;
             esac
         done
@@ -105,13 +107,20 @@ run_inner() {
         [ "$theme" = "dark" ] && night="yes"
         scale="1.0"
         [ "$ts" = "2" ] && scale="2.0"
-        "$ADB" -s "$SERIAL" shell cmd uimode night "$night" >/dev/null
-        "$ADB" -s "$SERIAL" shell settings put system font_scale "$scale" >/dev/null
-        if [ -n "$fullh" ]; then
+        if [ -n "$height" ] && [ -n "$fullh" ]; then
+            echo "choose height or fullh, not both" >&2
+            exit 1
+        elif [ -n "$height" ]; then
+            [[ "$height" =~ ^[0-9]+$ ]] || { echo "invalid height: $height" >&2; exit 1; }
+            "$ADB" -s "$SERIAL" shell wm size "1200x$((height * 3))" >/dev/null
+        elif [ -n "$fullh" ]; then
+            [[ "$fullh" =~ ^[0-9]+$ ]] || { echo "invalid fullh: $fullh" >&2; exit 1; }
             "$ADB" -s "$SERIAL" shell wm size "1200x$fullh" >/dev/null
         else
             "$ADB" -s "$SERIAL" shell wm size reset >/dev/null
         fi
+        "$ADB" -s "$SERIAL" shell cmd uimode night "$night" >/dev/null
+        "$ADB" -s "$SERIAL" shell settings put system font_scale "$scale" >/dev/null
 
         # start the runner on the scenario; -S forces a fresh instance, so the
         # extras are always read (a plain start delivers to the top instance,
@@ -134,7 +143,7 @@ run_inner() {
         out="$outdir/$name.png"
         "$ADB" -s "$SERIAL" exec-out screencap -p > "$out"
         echo "shoot: $name -> $out"
-        if [ -n "$fullh" ]; then "$ADB" -s "$SERIAL" shell wm size reset >/dev/null; fi
+        if [ -n "$height" ] || [ -n "$fullh" ]; then "$ADB" -s "$SERIAL" shell wm size reset >/dev/null; fi
         sleep 10 # the system's screenshot chip outlives the capture
     done
 }

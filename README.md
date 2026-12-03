@@ -176,11 +176,12 @@ echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
 
 The shoot script starts the AVD headless on port 5580, installs the debug APK
 it is given, and for every argument
-`name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key]`
+`name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
 sets the night mode and the font scale, starts the on-device runner with the
 scenario and the extras, waits for the screen to settle, and captures into
 `<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
-touches `emulator-5554` (the owner's emulator).
+touches `emulator-5554` (the owner's emulator). The optional `height=DP`
+sets a taller 400 dp-wide display for a full-page, 200% text comparison.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
@@ -201,14 +202,16 @@ One Gradle module, `app`; the boundaries are packages under
   (refused key, network failure, throttle 429, malformed payload), and the
   OkHttp implementation: the key bare in `Authorization`, a 15 s timeout,
   every response's `Date` header in the result's metadata, nothing logged.
-- `clock` — `Clock` (the phone's clock plus an offset in a later ticket) and
-  the display zone UTC+8 (`DISPLAY_ZONE`).
-- `poller` — `Poller` and `Sample` (one reading of the endpoints at a poll).
-- `store` — `Store`: the owner's accounts (`Account`: the name he typed and
-  the key) and, later, the Samples kept on the device. `FileAccountStore` is
-  this ticket's small implementation behind the interface (a JSON file, the
-  key through `KeyCipher` / `KeystoreCipher`); the samples' Room store and
-  the rest of the boundary arrive with their tickets.
+- `clock` — the phone clock corrected by the median of five recent poll
+  response offsets and the display zone UTC+8 (`DISPLAY_ZONE`). The latest
+  offset survives a restart.
+- `poller` — `Poller` and `Sample`: polls allowances, records the result,
+  and decides the next interval from the reading and clock. Reset-list polling
+  belongs to ticket #20.
+- `store` — `Store`: accounts and their Samples. `FileAccountStore` keeps
+  encrypted account keys in a JSON file and Samples in private SQLite storage
+  for 90 days. A SHA-256 digest identifies the account in Samples; no key is
+  stored with them. Folding older Samples into curves belongs to ticket #17.
 - `plan` — `Plan` and `ResetPlan`: the algorithm's answer on a Reset in hand.
 - `notify` — `Notifier` and `GqnNotification` (channel, title, text, actions).
 - `service` — `MonitorService` and `MonitoringMode` (the specialUse
@@ -229,8 +232,8 @@ One Gradle module, `app`; the boundaries are packages under
 
 The seam (package `seam`) is what every test drives: `FakeGlmApi` (scripted
 from a scenario, a queue of answers per call when one must change over time,
-a one-shot failure and a lasting failure with any `GlmError`, a record of
-every request: call, method, path, query, headers, body), `FixedClock`
+scripted Date headers and delays, a one-shot failure and a lasting failure
+with any `GlmError`, and a record of every request: call, method, path, query, headers, body), `FixedClock`
 (advanced by a span), `RecordingNotifier` (channel, title, text, actions) and
 `FakeStore` (accounts in memory, seeded by the runner or the test). A scenario
 is a JSON file in `scenarios/` at the repository root — `id`, `now` (+08:00),
@@ -239,7 +242,9 @@ is a JSON file in `scenarios/` at the repository root — `id`, `now` (+08:00),
 drives the JVM tests and the on-device runner. `scenarios/normal.json`
 reproduces the prototype's `state=normal`; `scenarios/badkey.json` holds the
 `state=badkey` numbers (the key's refusal itself is what the runner's `fail`
-extra stages). The debug build (`applicationId` with the `.debug` suffix)
+extra stages). `scenarios/stale.json` supplies the stale-state values and the
+debug runner stages twelve minutes without an answer. The debug build
+(`applicationId` with the `.debug` suffix)
 adds `SeamActivity`: the activity shows the same `App()` on the fake graph,
 following the system theme and font scale like the app. Its intent extras,
 named after the prototype's own address:

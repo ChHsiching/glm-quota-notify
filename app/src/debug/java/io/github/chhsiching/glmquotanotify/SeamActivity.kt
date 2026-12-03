@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
+import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.App
@@ -49,6 +50,7 @@ class SeamActivity : ComponentActivity() {
         val grouping = intent.getStringExtra("zby")
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
         val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
+        if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
         setContent {
             App(
                 graph,
@@ -81,6 +83,16 @@ class SeamActivity : ComponentActivity() {
                             )
                             model.editName(DEMO_NAME)
                             model.pasteKey(DEMO_KEY)
+                        }
+                    }
+                    if (scenarioId == "stale") {
+                        runnerScope.launch {
+                            delay(1_500)
+                            val key = graph.store.accounts().firstOrNull()?.key ?: return@launch
+                            val api = graph.apiFor(key) as FakeGlmApi
+                            api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+                            (graph.clock as FixedClock).set(scenario.now)
+                            model.refresh()
                         }
                     }
                     if (fail == FAIL_REFUSED_ALLOWANCES) {

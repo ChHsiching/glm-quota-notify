@@ -4,20 +4,12 @@ import io.github.chhsiching.glmquotanotify.clock.Clock
 import java.time.Duration
 import java.time.Instant
 
-/**
- * The fixed clock of the test seam: it starts at an instant (the scenario's
- * `now`) and is advanced by a span, so a test can freeze the app at the
- * prototype's time and walk it forward.
- */
+/** The fixed phone clock; tests advance it without waiting for real time. */
 class FixedClock(private var current: Instant) : Clock {
-
-    override fun now(): Instant = current
-
-    fun advance(span: Duration) {
-        current = current.plus(span)
-    }
-
-    fun set(instant: Instant) {
-        current = instant
-    }
+    private var offset: Duration = Duration.ZERO
+    override fun phoneNow(): Instant = current
+    override fun now(): Instant = current.plus(offset)
+    override fun adjustOffset(offset: Duration) { this.offset = offset }
+    fun advance(span: Duration) { current = current.plus(span) }
+    fun set(instant: Instant) { current = instant }
 }
