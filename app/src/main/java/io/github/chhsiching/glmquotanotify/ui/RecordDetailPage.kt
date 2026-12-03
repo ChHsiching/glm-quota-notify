@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -32,11 +34,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import io.github.chhsiching.glmquotanotify.forecast.Forecast
+import io.github.chhsiching.glmquotanotify.forecast.RateSource
+import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
@@ -49,10 +56,18 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun RecordDetailPage(model: AppModel, record: PeriodRecord) {
-    val spacing = .5f + .5f * LocalDensity.current.fontScale
+    val density = LocalDensity.current
+    val scale = density.fontScale
+    val spacing = .5f + .5f * scale
+    val titleBase = GqnTheme.type.display
+    val titleStyle = with(density) { titleBase.copy(
+        fontSize = (24 * scale).dp.toSp(), lineHeight = (32 * scale).dp.toSp(),
+        letterSpacing = (-.6f * scale).dp.toSp(),
+    ) }
     Column(Modifier.fillMaxSize()) {
         PageHead(if (record.kind == PeriodKind.FIVE_HOUR) "5 小时窗口" else "每周周期",
-            onBack = model::closeRecord, titleStart = 16.dp, titleOverlap = (-16 * spacing).dp)
+            onBack = model::closeRecord, titleStart = 16.dp, titleOverlap = (-16 * spacing).dp,
+            titleStyle = titleStyle)
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = (24 * spacing).dp)) {
             Text(if (record.kind == PeriodKind.FIVE_HOUR) windowTitle(record, model.clock.now()) else cycleTitle(record),
@@ -105,7 +120,8 @@ private fun WindowDetail(model: AppModel, record: PeriodRecord) {
     val usage = model.recordUsage
     val detail = usage?.detail
     val hours = if (record.inProgress && detail != null) windowHours(record, detail, model.clock.now()) else emptyList()
-    WindowCurve(record)
+    val forecast = model.forecast?.takeIf { record.inProgress && !model.stale }
+    WindowCurve(record, forecast)
     DetailHeading("详情")
     val rows = buildList {
         add("开始" to windowTitle(record, model.clock.now()).substringBefore(" 至 "))
@@ -193,17 +209,29 @@ private fun windowHours(record: PeriodRecord, detail: UsageDetail, now: Instant)
 }
 
 @Composable
-private fun WindowCurve(record: PeriodRecord) {
+private fun WindowCurve(record: PeriodRecord, forecast: Forecast?) {
     val colors = GqnTheme.colors
     val scale = LocalDensity.current.fontScale
     val left = (42 + 23 * (scale - 1)).dp
-    val top = (18 * scale).dp
     val bottom = (23 * scale).dp
     val points = record.curve.filter { !it.at.isBefore(record.start) && !it.at.isAfter(record.end) }.sortedBy { it.at }
+    val projection = forecast?.window.orEmpty().takeIf { line ->
+        line.size > 1 && line.first().at >= record.start && line.first().at < record.end &&
+            kotlin.math.abs(line.first().remaining - record.remaining) < .5
+    }.orEmpty()
+    val exhausted = if (projection.isNotEmpty() && forecast?.burnRate != null)
+        exhaustionAt(projection.first().remaining, forecast.burnRate.creditsPerHour, projection.first().at, record.end) else null
+    val endLabel = if (projection.isEmpty()) null else if (exhausted != null && exhausted < record.end)
+        "预计 " + Format.hm(exhausted) + " 用完" else "预计剩 " + (projection.last().remaining / record.capacity * 100).roundToInt() + "%"
+    val basis = if (projection.isEmpty() || forecast?.burnRate == null) null else
+        if (forecast.burnRate.source == RateSource.HISTORY) "按近期速度" else "按当前速度"
+    val twoLabelRows = scale >= 1.5f && basis != null && endLabel != null
+    val top = (18 * scale + if (twoLabelRows) 12 * scale else 0f).dp
+    val chartHeight = (146 + 50 * (scale - 1) + if (twoLabelRows) 18 * scale else 0f).dp
     val span = Duration.between(record.start, record.end).toMillis().coerceAtLeast(1).toFloat()
-    Box(Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(12.dp))
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(12.dp))
         .background(colors.fillTile).padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp)
-        .height((140 + 20 * (scale - 1)).dp)
+        .height(chartHeight)
         .semantics { contentDescription = "5 小时剩余额度曲线" }) {
         Canvas(Modifier.fillMaxSize().padding(start = left, top = top, bottom = bottom)) {
             drawRect(colors.warningWash, topLeft = Offset(0f, size.height * .7f),
@@ -216,6 +244,11 @@ private fun WindowCurve(record: PeriodRecord) {
             }
             fun x(at: Instant) = (Duration.between(record.start, at).toMillis() / span).coerceIn(0f, 1f) * size.width
             fun y(value: Double) = (1f - (value / record.capacity.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)) * size.height
+            if (projection.isNotEmpty()) {
+                val fromX = x(projection.first().at)
+                drawRect(colors.series1.copy(alpha = .07f), topLeft = Offset(fromX, 0f),
+                    size = androidx.compose.ui.geometry.Size(size.width - fromX, size.height))
+            }
             if (points.size > 1) {
                 val path = Path()
                 points.forEachIndexed { i, point -> if (i == 0) path.moveTo(x(point.at), y(point.remaining)) else path.lineTo(x(point.at), y(point.remaining)) }
@@ -226,24 +259,51 @@ private fun WindowCurve(record: PeriodRecord) {
                 if (record.inProgress) drawLine(colors.textSecondary.copy(alpha = .45f), Offset(px, 0f), Offset(px, size.height), 1.dp.toPx())
                 drawCircle(colors.series1, radius = 3.dp.toPx(), center = Offset(px, y(last.remaining)))
             }
+            if (projection.isNotEmpty()) {
+                val line = if (exhausted == null) projection else projection.takeWhile { it.at < exhausted } +
+                    io.github.chhsiching.glmquotanotify.forecast.ForecastPoint(exhausted, 0.0)
+                val path = Path()
+                line.forEachIndexed { i, point -> if (i == 0) path.moveTo(x(point.at), y(point.remaining)) else path.lineTo(x(point.at), y(point.remaining)) }
+                drawPath(path, colors.series1, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.5.dp.toPx(), 5.dp.toPx()))))
+                line.lastOrNull()?.let { drawCircle(colors.series1, radius = 3.5.dp.toPx(), center = Offset(x(it.at), y(it.remaining))) }
+            }
         }
         val micro = GqnTheme.type.micro.copy(fontWeight = FontWeight.Normal)
-        Text("100%", Modifier.align(Alignment.TopStart).padding(top = (12 * scale).dp), style = micro, color = colors.textSecondary)
-        Text("50%", Modifier.align(Alignment.CenterStart), style = micro, color = colors.textSecondary)
-        Text("0", Modifier.align(Alignment.BottomStart).padding(bottom = (15 * scale).dp), style = micro, color = colors.textSecondary)
+        Text("100%", Modifier.align(Alignment.TopStart).widthIn(min = left - 6.dp).padding(top = (12 * scale).dp),
+            style = micro, color = colors.textSecondary, textAlign = TextAlign.Right)
+        Text("50%", Modifier.align(Alignment.CenterStart).widthIn(min = left - 6.dp),
+            style = micro, color = colors.textSecondary, textAlign = TextAlign.Right)
+        Text("0", Modifier.align(Alignment.BottomStart).widthIn(min = left - 6.dp).padding(bottom = (15 * scale).dp),
+            style = micro, color = colors.textSecondary, textAlign = TextAlign.Right)
         if (!record.inProgress) {
             Text("重置时剩 " + Format.num(record.remaining) + " 积分", Modifier.align(Alignment.TopEnd), style = micro, color = colors.textSecondary)
         }
+        basis?.let { Text(it, Modifier.align(Alignment.TopStart).padding(start = left), style = micro, color = colors.textSecondary) }
+        endLabel?.let { Text(it, Modifier.align(Alignment.TopEnd).padding(top = if (twoLabelRows) (20 * scale).dp else 0.dp),
+            style = micro, color = colors.textSecondary) }
         Row(Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(start = left), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(Format.hm(record.start), style = micro, color = colors.textSecondary)
             Text(Format.hm(record.end) + " 重置", style = micro, color = colors.textSecondary)
+        }
+        if (scale < 1.4f) {
+            var tick = record.start.atZone(DISPLAY_ZONE).withMinute(0).withSecond(0).withNano(0).plusHours(1).toInstant()
+            while (tick < record.end) {
+                val fraction = Duration.between(record.start, tick).toMillis() / span
+                val x = left.value + (maxWidth - left).value * fraction
+                if (x > left.value + 44 && x < maxWidth.value - 94) {
+                    Text(Format.hm(tick), Modifier.align(Alignment.BottomStart).offset(x = (x - 16).dp),
+                        style = micro, color = colors.textSecondary)
+                }
+                tick = tick.plusSeconds(3600)
+            }
         }
     }
 }
 
 @Composable
 private fun DetailHeading(text: String) {
-    Text(text, Modifier.padding(top = 24.dp, bottom = 8.dp), style = GqnTheme.type.heading,
+    Text(text, Modifier.padding(top = 24.dp, bottom = 8.dp), style = GqnTheme.type.heading.copy(fontWeight = FontWeight.Normal),
         color = GqnTheme.colors.textPrimary)
 }
 
@@ -255,19 +315,26 @@ private fun FactCard(rows: List<Pair<String, String>>) {
     RecordCard {
         rows.forEachIndexed { index, (label, value) ->
             if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rowRule))
-            if (LocalDensity.current.fontScale >= 1.4f) {
-                Column(Modifier.fillMaxWidth().heightIn(min = (48 * spacing).dp)
-                    .padding(horizontal = 16.dp, vertical = (8 * spacing).dp)) {
-                    Text(label, style = type.body.copy(fontWeight = FontWeight.Medium), color = colors.textPrimary)
-                    Text(value, Modifier.fillMaxWidth().padding(top = 4.dp), style = type.body,
-                        color = colors.textSecondary, textAlign = TextAlign.Right)
-                }
-            } else {
-                Row(Modifier.fillMaxWidth().heightIn(min = (48 * spacing).dp)
-                    .padding(horizontal = 16.dp, vertical = (8 * spacing).dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), style = type.body.copy(fontWeight = FontWeight.Medium), color = colors.textPrimary)
-                    Text(value, Modifier.weight(1.4f), style = type.body, color = colors.textSecondary, textAlign = TextAlign.Right)
+            val density = LocalDensity.current
+            val textMeasure = rememberTextMeasurer()
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val innerWidth = maxWidth - 32.dp
+                val valueWidth = with(density) { textMeasure.measure(AnnotatedString(value), style = type.body).size.width.toDp() }
+                val labelWidth = minOf(innerWidth, (160 * density.fontScale).dp)
+                if (labelWidth + 16.dp + valueWidth > innerWidth) {
+                    Column(Modifier.fillMaxWidth().heightIn(min = (48 * spacing).dp)
+                        .padding(horizontal = 16.dp, vertical = (8 * spacing).dp)) {
+                        Text(label, style = type.body, color = colors.textPrimary)
+                        Text(value, Modifier.fillMaxWidth().padding(top = 4.dp), style = type.body,
+                            color = colors.textSecondary, textAlign = TextAlign.Right)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().heightIn(min = (48 * spacing).dp)
+                        .padding(horizontal = 16.dp, vertical = (8 * spacing).dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f), style = type.body, color = colors.textPrimary)
+                        Text(value, style = type.body, color = colors.textSecondary, textAlign = TextAlign.Right)
+                    }
                 }
             }
         }
@@ -311,7 +378,7 @@ private fun DailyCreditChart(days: List<CycleDay>, inProgress: Boolean) {
                 Box(Modifier.weight(1f).fillMaxHeight().semantics {
                     contentDescription = label + "，" + Format.num(day.credits) + " 积分"
                 }, contentAlignment = Alignment.BottomCenter) {
-                    Box(Modifier.fillMaxWidth().widthIn(max = 24.dp)
+                    Box(Modifier.widthIn(max = 24.dp).fillMaxWidth()
                         .height(((128 + 16 * (scale - 1)) * (day.credits / max)).toFloat().dp)
                         .alpha(if (inProgress && index == days.lastIndex) .55f else 1f)
                         .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
@@ -319,7 +386,7 @@ private fun DailyCreditChart(days: List<CycleDay>, inProgress: Boolean) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             days.forEachIndexed { index, day ->
                 if (scale < 1.4f || index == 0 || index == days.lastIndex || index % 2 == 0) {
                     Text(names[day.date.dayOfWeek.value - 1], style = GqnTheme.type.micro.copy(fontWeight = FontWeight.Normal), color = colors.textSecondary)

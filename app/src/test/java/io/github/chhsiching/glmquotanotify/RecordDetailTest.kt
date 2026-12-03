@@ -11,6 +11,8 @@ import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
+import io.github.chhsiching.glmquotanotify.seam.FixedClock
+import java.time.Duration
 import org.junit.Assert.assertTrue
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.ui.App
@@ -196,6 +198,46 @@ class RecordDetailTest {
         compose.onNodeWithText("5 小时窗口").assertDoesNotExist()
         compose.onNodeWithText("记录").performClick()
         compose.onNodeWithText("昨天 10:10 至 15:10").assertDoesNotExist()
+    }
+
+
+    @Test
+    fun `the active window curve displays the current account forecast`() {
+        val scenario = ScenarioReader.readResource("record_detail")
+        val graph = GqnGraph.fake(scenario)
+        runBlocking { scenario.seedSamples(graph.store, graph.store.accounts().single()) }
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.onNodeWithText("记录").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("今天 12:42 至 17:42").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("今天 12:42 至 17:42").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("预计剩 31%").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("按当前速度").assertExists()
+    }
+
+
+    @Test
+    fun `an open active window refreshes its bounded usage after a later poll`() {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = runBlocking { graph.store.accounts().single() }
+        runBlocking { scenario.seedSamples(graph.store, account) }
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        lateinit var appModel: AppModel
+        compose.setContent { App(graph, darkTheme = false, onModel = { appModel = it }) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.onNodeWithText("记录").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("今天 12:42 至 17:42").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("今天 12:42 至 17:42").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("按模型").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle {
+            (graph.clock as FixedClock).advance(Duration.ofSeconds(61))
+            appModel.refresh()
+        }
+        compose.waitUntil(10000) { api.requests.any { it.call == GlmCall.USAGE_DETAIL_TODAY &&
+            it.query["startTime"] == "2026-11-26 12:42:00" && it.query["endTime"] == "2026-11-26 16:21:08" } }
     }
 
 }

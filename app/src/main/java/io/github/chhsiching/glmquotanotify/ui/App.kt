@@ -145,6 +145,7 @@ class AppModel(
     private var dailyJob: Job? = null
     private var recordJob: Job? = null
     private var recordDetailJob: Job? = null
+    private var recordUsageAskedAt: Instant? = null
     private var recordAccount: Account? = null
     private var periodJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
@@ -199,22 +200,25 @@ class AppModel(
     fun openRecord(record: PeriodRecord) {
         if (recordHistory.none { it.kind == record.kind && it.start == record.start }) return
         recordStack = recordStack + (record.kind to record.start)
+        recordUsageAskedAt = null
         requestRecordUsage()
     }
 
     fun closeRecord() {
         if (recordStack.isNotEmpty()) recordStack = recordStack.dropLast(1)
+        recordUsageAskedAt = null
         requestRecordUsage()
     }
 
-    private fun requestRecordUsage() {
+    private fun requestRecordUsage(clear: Boolean = true) {
         recordDetailJob?.cancel()
-        recordUsage = null
+        if (clear) recordUsage = null
         val current = account ?: return
         val record = selectedRecord ?: return
-        if (record.kind == PeriodKind.FIVE_HOUR && !record.inProgress) return
+        if (record.kind == PeriodKind.FIVE_HOUR && (!record.inProgress || !clock.now().isBefore(record.end))) return
         val end = if (record.inProgress) minOf(clock.now(), record.end) else record.end
         if (!end.isAfter(record.start)) return
+        recordUsageAskedAt = clock.now()
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(DISPLAY_ZONE)
         val startTime = fmt.format(record.start)
         val endTime = fmt.format(end)
@@ -223,7 +227,8 @@ class AppModel(
             val detail = if (record.kind == PeriodKind.WEEKLY) api.usageDetailDays(startTime, endTime).valueOrNull()
                 else api.usageDetailToday(startTime, endTime).valueOrNull()
             val models = if (record.kind == PeriodKind.FIVE_HOUR) api.modelUsage(startTime, endTime).valueOrNull() else null
-            if (account == current && selectedRecord?.let { it.kind == record.kind && it.start == record.start } == true) {
+            if (account == current && selectedRecord?.let { it.kind == record.kind && it.start == record.start } == true &&
+                (clear || detail != null || models != null)) {
                 recordUsage = RecordUsage(detail, models)
             }
         }
@@ -425,7 +430,13 @@ class AppModel(
         }
         forecast = estimateForecast(samples, now)
         updateFreshness()
-        if (screen == Screen.STATISTICS) requestRecordData()
+        if (screen == Screen.STATISTICS) {
+            requestRecordData()
+            if (sample.allowances != null && selectedRecord?.let { it.kind == PeriodKind.FIVE_HOUR && it.inProgress } == true &&
+                recordDetailJob?.isActive != true && recordUsageAskedAt?.let { !now.isBefore(it.plusSeconds(60)) } == true) {
+                requestRecordUsage(clear = false)
+            }
+        }
     }
 
     private fun updateFreshness() {
@@ -469,6 +480,7 @@ class AppModel(
     private fun clearRecordData() {
         recordJob?.cancel()
         recordDetailJob?.cancel()
+        recordUsageAskedAt = null
         recordUsage = null
         recordAccount = null
         recordStack = emptyList()
@@ -511,6 +523,7 @@ class AppModel(
     fun closeStatisticsPage() {
         recordStack = emptyList()
         recordDetailJob?.cancel()
+        recordUsageAskedAt = null
         recordUsage = null
         screen = Screen.MONITOR
     }
