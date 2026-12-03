@@ -234,7 +234,7 @@ class ResetManager(
         val message = "${kind}已重置"
         val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, kind, attempt.remainingBefore?.let { it <= 0 } == true)
         e.state.update { it.copy(attempt = null, completedMessage = message, completedSample = sample, completionId = attempt.request.requestId) }
-        if (!alreadyPosted && notifier.canPost("alerts")) {
+        if (!alreadyPosted && store.alertSettings().allowsAlert(clock.now()) && notifier.canPost("alerts")) {
             val prefix = if (store.accounts().size > 1) "${account.name} " else ""
             notifier.post(GqnNotification("alerts", prefix + message, "新额度已可用", accountId = accountId(account)))
         }

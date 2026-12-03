@@ -75,7 +75,7 @@ fun MonitorPage(model: AppModel) {
             .padding(horizontal = 16.dp, vertical = 0.dp)
             .padding(bottom = (24 * spacing).dp),
     ) {
-        if (model.refused != null) RefusalBanner(model.refused!!)
+        if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
         else if (model.stale) StaleBanner(model)
         else {
             ResetFailureBanner(model)
@@ -243,7 +243,7 @@ private fun MonitorHead(model: AppModel) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically) {
                 GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)
-                GhostIcon(GqnIcons.Settings, "设置") { /* Settings is ticket #9's */ }
+                GhostIcon(GqnIcons.Settings, "设置", onClick = model::openSettingsPage)
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -372,7 +372,7 @@ private fun StaleBanner(model: AppModel) {
 }
 /** The banner of a refused key: the sign red, the title, the server's sentence, the way to Settings. */
 @Composable
-private fun RefusalBanner(message: String) {
+private fun RefusalBanner(message: String, onSettings: () -> Unit) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
@@ -396,7 +396,7 @@ private fun RefusalBanner(message: String) {
             Text("Key 已失效", style = type.bodyRelaxed.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
             Text(message, style = type.bodyRelaxed, color = colors.textSecondary)
         }
-        SmallButton("打开设置") { /* Settings is ticket #9's */ }
+        SmallButton("打开设置", onSettings)
     }
 }
 
@@ -640,7 +640,7 @@ private fun EmptyMonitor(model: AppModel) {
                 modifier = Modifier.weight(1f),
             )
             GhostIcon(GqnIcons.Chart, "用量统计", enabled = false) { /* nothing to count without an account */ }
-            GhostIcon(GqnIcons.Settings, "设置") { /* Settings is ticket #9's */ }
+            GhostIcon(GqnIcons.Settings, "设置", onClick = model::openSettingsPage)
         }
         Column(
             Modifier

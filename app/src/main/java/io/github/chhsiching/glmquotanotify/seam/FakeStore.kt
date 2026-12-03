@@ -7,6 +7,7 @@ import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
+import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
@@ -27,6 +28,10 @@ import kotlinx.coroutines.sync.withLock
  * can read what the owner's flow stored.
  */
 class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
+
+    private var settings = AlertSettings()
+    override suspend fun alertSettings(): AlertSettings = sampleMutex.withLock { settings }
+    override suspend fun saveAlertSettings(settings: AlertSettings) { sampleMutex.withLock { this.settings = settings } }
 
     private var offsetMillis = 0L
     override suspend fun serverOffsetMillis(): Long = offsetMillis

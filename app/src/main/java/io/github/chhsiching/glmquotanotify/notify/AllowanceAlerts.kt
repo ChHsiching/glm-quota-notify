@@ -48,17 +48,19 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
 
     private suspend fun acceptLocked(account: Account, sample: Sample) {
         val allowances = sample.allowances ?: return
+        val settings = store.alertSettings()
+        if (!settings.allowsAlert(sample.fetchedAt)) return
         val prefix = if (store.accounts().size > 1) "${account.name} " else ""
         val history = store.history(account, sample.fetchedAt.minusSeconds(7 * 24 * 3600 + 1800)).first()
         val forecast = estimateForecast(history, sample.fetchedAt)
         check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,
-            forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS)
-        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate, forecastEndEnabled = true)
+            forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS, settings = settings)
+        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate, forecastEndEnabled = true, settings = settings)
     }
 
     private suspend fun check(
         account: Account, label: String, allowance: Allowance?, prefix: String,
-        now: Instant, rate: BurnRate?, forecastEndEnabled: Boolean,
+        now: Instant, rate: BurnRate?, forecastEndEnabled: Boolean, settings: AlertSettings,
     ) {
         allowance ?: return
         val remaining = Format.remaining(allowance)
@@ -76,11 +78,13 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
 
         fun notification(channel: String, title: String, text: String) =
             GqnNotification(channel, title, text, accountId = accountId(account))
-        suspend fun postOnce(tier: Int, notification: GqnNotification) {
+        suspend fun postOnce(tier: Int, notification: GqnNotification): Boolean {
             if (tier !in tiers && notifier.canPost(notification.channel)) {
                 notifier.post(notification)
                 tiers.add(tier)
+                return true
             }
+            return false
         }
         if (share <= 0) {
             val text = reset?.takeIf { it > now }
@@ -99,7 +103,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             tiers.add(RECOVERY_EMITTED)
         }
         if (remaining != null && reset != null && reset > now &&
-            Duration.between(now, reset) <= Duration.ofMinutes(30)) {
+            Duration.between(now, reset) <= Duration.ofMinutes(settings.refreshLeadMinutes.toLong())) {
             val time = Format.dur(Duration.between(now, reset), ceil = true)
             postOnce(REFRESH, notification("notices", "${prefix}${label} ${time}后重置", "剩余 ${Format.num(remaining)} 积分未使用"))
         }
@@ -117,24 +121,34 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             }
         }
         if (forecastEndEnabled && end != null && reset != null && end > now && end < reset &&
-            Duration.between(now, end) <= Duration.ofMinutes(30)) {
+            Duration.between(now, end) <= Duration.ofMinutes(settings.exhaustionLeadMinutes.toLong())) {
             val lead = Format.dur(Duration.between(now, end), ceil = true)
             postOnce(FORECAST, notification("alerts", "${prefix}${label} ${lead}后用完", "比重置早 ${Format.dur(Duration.between(end, reset))}"))
         }
-        if (share <= 0.30) {
-            postOnce(LOW_30, notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
-        }
-        if (share <= 0.15) {
-            postOnce(LOW_15, notification("alerts", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
+        val firstPosted = settings.thresholds.first?.let { threshold ->
+            if (share <= threshold / 100.0) {
+                postOnce(threshold, notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
+            } else false
+        } ?: false
+        val urgent = settings.thresholds.urgent
+        val urgentPosted = if (share <= urgent / 100.0) {
+            postOnce(urgent, notification("alerts", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
+        } else false
+        if (settings.everyPercent && (previous == null || newPeriod || share < previous.share)) {
+            val observedPercent = kotlin.math.ceil(share * 100 - 1e-9).toInt()
+            if (observedPercent in 1..14) {
+                val percentTier = PERCENT_BASE + observedPercent
+                if (firstPosted || urgentPosted) tiers.add(percentTier)
+                else postOnce(percentTier, notification("notices", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
+            }
         }
         store.saveAlertProgress(account, label, AlertProgress(reset, share, tiers))
     }
 
     private companion object {
         val locks = ConcurrentHashMap<String, Mutex>()
+        const val PERCENT_BASE = 100
         const val EXHAUSTED = 0
-        const val LOW_15 = 15
-        const val LOW_30 = 30
         const val REFRESH = 31
         const val FORECAST = 32
         const val RECOVERY_PENDING = 33

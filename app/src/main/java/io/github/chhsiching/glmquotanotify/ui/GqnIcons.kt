@@ -69,6 +69,13 @@ object GqnIcons {
     /** The chevron of a row that opens a page. */
     val Chevron: ImageVector = vector("GqnChevron", "M9 5.6l6.4 6.4L9 18.4")
 
+    val Bell: ImageVector = vector("GqnBell", "M10.268 21a2 2 0 0 0 3.464 0 M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326")
+    val Reset: ImageVector = vector("GqnReset", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5")
+    val Gauge: ImageVector = vector("GqnGauge", "M6.72 19.94A9.2 9.2 0 1 1 17.28 19.94 M12 13.4l4.1-4.9 M12 13.4h.01")
+    val Key: ImageVector = vector("GqnKey", "M12.2 15.6a4.6 4.6 0 1 1-9.2 0 4.6 4.6 0 0 1 9.2 0 M9.2 15.6a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 0 1 3.2 0 M11 12.3l9.2-9.2M16.4 7l2.9 2.9M13.4 10l1.9 1.9")
+    val ChevronDown: ImageVector = vector("GqnChevronDown", "M6 9l6 6 6-6")
+    val Check: ImageVector = vector("GqnCheck", "M4.8 12.6l4.8 4.9L19.2 6.8")
+
     /** `settings` (J 82): the gear beside the state word. */
     val Settings: ImageVector = vector(
         "GqnSettings",

@@ -6,6 +6,7 @@ import io.github.chhsiching.glmquotanotify.reset.ResetListRead
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
+import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
@@ -47,6 +48,9 @@ interface Store {
     suspend fun resetAttempt(account: Account): ResetAttempt? = null
     suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = false
     suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = false
+    /** Global alert choices and pause, shared by every account. */
+    suspend fun alertSettings(): AlertSettings
+    suspend fun saveAlertSettings(settings: AlertSettings)
     /** Sent tiers and the last observation of one account and allowance. */
     suspend fun alertProgress(account: Account, allowance: String): AlertProgress? = null
     suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {}

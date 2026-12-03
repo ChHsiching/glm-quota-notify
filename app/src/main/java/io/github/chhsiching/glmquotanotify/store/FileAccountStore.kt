@@ -9,6 +9,10 @@ import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
+import io.github.chhsiching.glmquotanotify.notify.AlertSettings
+import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
+import io.github.chhsiching.glmquotanotify.notify.ResetExpiryAlert
+import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
@@ -26,6 +30,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import java.io.File
 import java.time.Instant
 
@@ -50,6 +57,7 @@ class FileAccountStore(
             execSQL("CREATE TABLE IF NOT EXISTS reset_list_read (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS reset_attempt (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
             execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
@@ -138,6 +146,43 @@ class FileAccountStore(
             db.setTransactionSuccessful()
             matches
         } finally { db.endTransaction() }
+    }
+
+    override suspend fun alertSettings(): AlertSettings = mutex.withLock {
+        val raw = sampleDb.rawQuery("SELECT value FROM alert_settings WHERE id = 1", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: return@withLock AlertSettings()
+        val entry = runCatching { json.parseToJsonElement(raw) as JsonObject }.getOrNull()
+            ?: return@withLock AlertSettings()
+        val thresholds = (entry["thresholds"] as? JsonPrimitive)?.content
+            ?.let { name -> AlertThresholds.entries.find { it.name == name } } ?: AlertThresholds.THIRTY_FIFTEEN
+        val pausedUntil = (entry["pausedUntil"] as? JsonPrimitive)?.longOrNull?.let(Instant::ofEpochMilli)
+        val enabled = (entry["enabled"] as? JsonPrimitive)?.booleanOrNull ?: true
+        val exhaustionLead = (entry["exhaustionLeadMinutes"] as? JsonPrimitive)?.intOrNull
+            ?.takeIf { it in setOf(15, 30, 60) } ?: 30
+        val refreshLead = (entry["refreshLeadMinutes"] as? JsonPrimitive)?.intOrNull
+            ?.takeIf { it in setOf(15, 30, 60) } ?: 30
+        val everyPercent = (entry["everyPercent"] as? JsonPrimitive)?.booleanOrNull ?: false
+        val expiry = (entry["resetExpiryAlert"] as? JsonPrimitive)?.content
+            ?.let { name -> ResetExpiryAlert.entries.find { it.name == name } } ?: ResetExpiryAlert.OBTAINED_AND_ONE_HOUR
+        val peak = (entry["peakHoursAlert"] as? JsonPrimitive)?.content
+            ?.let { name -> PeakHoursAlert.entries.find { it.name == name } } ?: PeakHoursAlert.TEN_MINUTES
+        AlertSettings(enabled = enabled, thresholds = thresholds, exhaustionLeadMinutes = exhaustionLead,
+            refreshLeadMinutes = refreshLead, everyPercent = everyPercent, resetExpiryAlert = expiry,
+            peakHoursAlert = peak, pausedUntil = pausedUntil)
+    }
+
+    override suspend fun saveAlertSettings(settings: AlertSettings) = mutex.withLock {
+        val entry = mutableMapOf<String, JsonElement>("thresholds" to JsonPrimitive(settings.thresholds.name), "enabled" to JsonPrimitive(settings.enabled))
+        entry["exhaustionLeadMinutes"] = JsonPrimitive(settings.exhaustionLeadMinutes)
+        entry["everyPercent"] = JsonPrimitive(settings.everyPercent)
+        entry["refreshLeadMinutes"] = JsonPrimitive(settings.refreshLeadMinutes)
+        entry["resetExpiryAlert"] = JsonPrimitive(settings.resetExpiryAlert.name)
+        entry["peakHoursAlert"] = JsonPrimitive(settings.peakHoursAlert.name)
+        settings.pausedUntil?.let { entry["pausedUntil"] = JsonPrimitive(it.toEpochMilli()) }
+        val values = ContentValues().apply { put("id", 1); put("value", JsonObject(entry).toString()) }
+        check(sampleDb.insertWithOnConflict("alert_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+        Unit
     }
 
     override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? = mutex.withLock {

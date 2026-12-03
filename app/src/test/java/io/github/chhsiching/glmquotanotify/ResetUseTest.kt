@@ -425,4 +425,31 @@ class ResetUseTest {
         assertThat((graph.notifier as RecordingNotifier).recorded.any { it.title == "5 小时额度已重置" }).isTrue()
     }
 
+
+    @Test
+    fun `manual Reset feedback honors disabled and paused alerts`() = runTest {
+        for (paused in listOf(false, true)) {
+            val scenario = ScenarioReader.readResource("normal")
+            val graph = GqnGraph.fake(scenario)
+            val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+            val account = graph.store.accounts().single()
+            val normal = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            api.script(GlmCall.ALLOWANCES, normal.replace("\"remaining\":7440", "\"remaining\":0"))
+            val sample = graph.poller.poll(account)
+            val settings = if (paused) io.github.chhsiching.glmquotanotify.notify.AlertSettings(pausedUntil = graph.clock.now().plusSeconds(3600))
+                else io.github.chhsiching.glmquotanotify.notify.AlertSettings(enabled = false)
+            graph.store.saveAlertSettings(settings)
+            api.script(GlmCall.ALLOWANCES, normal.replace("\"remaining\":7440", "\"remaining\":12000"))
+            backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+            runCurrent()
+            (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertThat(graph.resets.observation(account).value.completedMessage).isEqualTo("5 小时额度已重置")
+            graph.store.saveAlertSettings(io.github.chhsiching.glmquotanotify.notify.AlertSettings())
+            graph.poller.poll(account)
+            assertThat((graph.notifier as RecordingNotifier).recorded.none { it.title == "5 小时额度已重置" }).isTrue()
+        }
+    }
+
 }
