@@ -1,0 +1,5 @@
+{
+  "normal": {"notificationsAllowed": true, "batteryExempt": true, "exactAlarmAllowed": true, "vendorSettingsApplicable": true},
+  "pending": {"notificationsAllowed": false, "batteryExempt": false, "exactAlarmAllowed": false, "vendorSettingsApplicable": true},
+  "degraded": {"notificationsAllowed": true, "batteryExempt": false, "exactAlarmAllowed": false, "vendorSettingsApplicable": true}
+}

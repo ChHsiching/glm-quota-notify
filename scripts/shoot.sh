@@ -97,6 +97,7 @@ run_inner() {
         sec=""
         mode=""
         state=""
+        setup=""
         zm=""
         zby=""
         ztab=""
@@ -123,6 +124,7 @@ run_inner() {
                 sec=*) sec="${part#sec=}" ;;
                 mode=*) mode="${part#mode=}" ;;
                 state=*) state="${part#state=}" ;;
+                setup=*) setup="${part#setup=}" ;;
                 zm=*) zm="${part#zm=}" ;;
                 zby=*) zby="${part#zby=}" ;;
                 ztab=*) ztab="${part#ztab=}" ;;
@@ -175,6 +177,7 @@ run_inner() {
         if [ -n "$sec" ]; then extra+=(-e sec "$sec"); fi
         if [ -n "$mode" ]; then extra+=(-e mode "$mode"); fi
         if [ -n "$state" ]; then extra+=(-e state "$state"); fi
+        if [ -n "$setup" ]; then extra+=(-e setup "$setup"); fi
         if [ -n "$zm" ]; then extra+=(-e zm "$zm"); fi
         if [ -n "$zby" ]; then extra+=(-e zby "$zby"); fi
         if [ -n "$ztab" ]; then extra+=(-e ztab "$ztab"); fi
