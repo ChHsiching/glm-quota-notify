@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Shoots the app's screens on this project's own headless emulator (gqn_shot,
+# port 5580). The owner's emulator (emulator-5554) is another session's: this
+# script never addresses it, and every adb call names -s emulator-5580.
+#
+# usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2] ...
+#   example:
+#     bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
+#       /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
+#       head-light=normal,theme=light head-dark=normal,theme=dark head-ts2=normal,theme=light,ts=2
+#
+# An emulator session is heavy: the whole run holds the lock of this shared
+# machine (heavy.sh), and the emulator is shut down at the end, always — also
+# when a step fails. With GQN_LOCK_HELD=1 the script assumes the caller
+# already holds the lock.
+set -euo pipefail
+
+IMPL=/c/Users/Administrator/Git/gqn-impl
+SDK="${ANDROID_SDK_ROOT:-$LOCALAPPDATA/Android/Sdk}"
+SDK="${SDK//\\//}"
+EMULATOR="$SDK/emulator/emulator.exe"
+ADB="$SDK/platform-tools/adb.exe"
+SERIAL=emulator-5580
+AVD=gqn_shot
+BOOT_TIMEOUT=600
+
+run_inner() {
+    apk="$1"; shift
+    outdir="$1"; shift
+    mkdir -p "$outdir"
+
+    echo "shoot: starting $AVD headless on port 5580"
+    "$EMULATOR" -avd "$AVD" -port 5580 -no-window -gpu swiftshader_indirect \
+        -no-audio -no-boot-anim -no-snapshot &
+    emu_pid=$!
+
+    cleanup() {
+        echo "shoot: shutting the emulator down"
+        "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+        wait "$emu_pid" 2>/dev/null || true
+    }
+    trap cleanup EXIT
+
+    # wait for the boot
+    waited=0
+    until "$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+        sleep 2
+        waited=$((waited + 2))
+        if [ "$waited" -ge "$BOOT_TIMEOUT" ]; then
+            echo "shoot: the emulator did not finish booting in ${BOOT_TIMEOUT}s" >&2
+            exit 1
+        fi
+    done
+    "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null || true
+    echo "shoot: boot complete after ${waited}s"
+
+    echo "shoot: installing $(basename "$apk")"
+    "$ADB" -s "$SERIAL" install -r "$apk" >/dev/null
+
+    for spec in "$@"; do
+        name="${spec%%=*}"
+        rest="${spec#*=}"
+        scenario="normal"
+        theme="light"
+        ts="1"
+        IFS=',' read -r -a parts <<<"$rest"
+        for part in "${parts[@]}"; do
+            case "$part" in
+                theme=light|theme=dark) theme="${part#theme=}" ;;
+                ts=1|ts=2) ts="${part#ts=}" ;;
+                *) scenario="$part" ;;
+            esac
+        done
+
+        night="no"
+        [ "$theme" = "dark" ] && night="yes"
+        scale="1.0"
+        [ "$ts" = "2" ] && scale="2.0"
+        "$ADB" -s "$SERIAL" shell cmd uimode night "$night" >/dev/null
+        "$ADB" -s "$SERIAL" shell settings put system font_scale "$scale" >/dev/null
+
+        # start the runner on the scenario; it follows the system theme and
+        # the font scale, and the activity is recreated by the changes above
+        "$ADB" -s "$SERIAL" shell am start -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
+            -e scenario "$scenario" >/dev/null
+
+        # let the screen settle
+        sleep 3
+        "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null
+        sleep 2
+
+        out="$outdir/$name.png"
+        "$ADB" -s "$SERIAL" exec-out screencap -p > "$out"
+        echo "shoot: $name -> $out"
+    done
+}
+
+if [ "${GQN_LOCK_HELD:-0}" != "1" ]; then
+    echo "shoot: holding the lock for the whole session"
+    exec env GQN_LOCK_HELD=1 bash "$IMPL/tools/heavy.sh" "#2 shoot" -- "$0" "$@"
+else
+    run_inner "$@"
+fi

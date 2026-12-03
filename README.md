@@ -1,0 +1,140 @@
+# glm-quota-notify
+
+A monitor for a GLM Coding Plan subscription on Android: it watches the
+allowances, tells when each runs out, and says when a Reset in hand is best
+used, so heavy agent tasks can be planned instead of being killed mid-run by
+exhaustion. Local-first (ADR-0001): the app polls the GLM APIs directly,
+decides locally, and posts local notifications; no cloud, no push channels.
+Every screen is drawn in ZCode's design language (ADR-0004), reproduced from
+the HTML prototype on the branch `prototype/ui`.
+
+## Build and test
+
+You need JDK 17 (`JAVA_HOME`, on the owner's machine `C:\jdk17` — the Android
+Studio JDK's path contains parentheses and breaks the SDK's batch scripts) and
+the Android SDK (platform android-36, build-tools). `local.properties` points
+at the SDK and stays out of git.
+
+```bash
+./gradlew --no-daemon :app:testDebugUnitTest   # the whole suite
+./gradlew --no-daemon :app:assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
+```
+
+On the owner's shared machine every Gradle command and every emulator session
+runs under the lock, one at a time:
+
+```bash
+bash /c/Users/Administrator/Git/gqn-impl/tools/heavy.sh "#2 build" -- ./gradlew --no-daemon :app:assembleDebug
+```
+
+Keep the heap sizes `gradle.properties` sets (the test tasks run with 1536m at
+most), and pass `--no-daemon` to every invocation.
+
+CI (`.github/workflows/ci.yml`) runs the suite and builds the debug APK on
+every push and pull request, and keeps the APK as an artifact for 14 days.
+
+## The design documents
+
+- `GLOSSARY.md` — the vocabulary of the code, the comments and the screens
+  (Allowance, Five-Hour Window, Weekly Cycle, Reset, Burn Rate, Sample, ...).
+- `docs/adr/` — the architecture decisions (local-first Android-only,
+  specialUse foreground service, Kotlin + Compose, ZCode's design language).
+- `docs/design/` — the reset decision and its reference model.
+- `docs/research/` — the research documents, among them the ZCode design
+  system and the GLM Coding Plan's UI facts that `notes/api-shapes.md`
+  condenses for the implementers.
+- The prototype (read-only, branch `prototype/ui`) is the reference every
+  screen is compared with; none of its code is promoted into the app.
+
+## The rule of the key
+
+The API key is never committed, never logged, and never sent anywhere but the
+official GLM endpoints, bare in the `Authorization` header (no `Bearer`). Its
+on-device storage arrives with the Keystore ticket; until then the app ships
+with no key at all. A test (`GlmApiNeverLogsKeyTest`) drives the real
+transport over a local mock server and proves that what is logged holds no
+key. No test ever calls the real GLM API: every test drives the seam's fakes.
+
+## Screenshots: the AVD and the shoot script
+
+The screenshot emulator is an AVD named `gqn_shot` (not committed; the first
+run creates it). It is the prototype's reference device: 400 x 869 dp at three
+pixels per dp, portrait, hardware keyboard on.
+
+```bash
+export JAVA_HOME=C:/jdk17
+echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
+  create avd -n gqn_shot -k "system-images;android-36;google_apis;x86_64" -d pixel_6
+# then set in %USERPROFILE%\.android\avd\gqn_shot.avd\config.ini:
+#   hw.lcd.width=1200   hw.lcd.height=2607   hw.lcd.density=480
+#   hw.ramSize=2048     hw.keyboard=yes      showDeviceFrame=no
+```
+
+The shoot script starts the AVD headless on port 5580, installs the debug APK
+it is given, and for every argument `name=scenario[,theme=light|dark][,ts=1|2]`
+sets the night mode and the font scale, starts the on-device runner with the
+scenario, waits for the screen to settle, and captures into `<outdir>/<name>.png`.
+At the end it shuts the AVD down, always. It never touches `emulator-5554`
+(the owner's emulator).
+
+```bash
+bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
+  /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
+  head-light=normal,theme=light head-dark=normal,theme=dark head-ts2=normal,theme=light,ts=2
+```
+
+Pair the shots with the prototype's (`gqn-impl/tools/protoshot.py`,
+`gqn-impl/tools/pair.py`) and look at every pair.
+
+## The packages, for the implementers of the later tickets
+
+One Gradle module, `app`; the boundaries are packages under
+`io.github.chhsiching.glmquotanotify`, each an interface, wired by one object:
+
+- `api` — `GlmApi` (the five usage calls and the two reset calls, one suspend
+  method each), the request and response types, the sealed `GlmError`
+  (refused key, network failure, throttle 429, malformed payload), and the
+  OkHttp implementation: the key bare in `Authorization`, a 15 s timeout,
+  every response's `Date` header in the result's metadata, nothing logged.
+- `clock` — `Clock` (the phone's clock plus an offset in a later ticket) and
+  the display zone UTC+8 (`DISPLAY_ZONE`).
+- `poller` — `Poller` and `Sample` (one reading of the endpoints at a poll).
+- `store` — `Store`: Samples kept on the device (Room in its ticket).
+- `plan` — `Plan` and `ResetPlan`: the algorithm's answer on a Reset in hand.
+- `notify` — `Notifier` and `GqnNotification` (channel, title, text, actions).
+- `service` — `MonitorService` and `MonitoringMode` (the specialUse
+  foreground service of ADR-0002 in its ticket).
+- `ui` — `App()` (takes the graph), `PageHead` (every page's head), the icons
+  copied as `ImageVector` from the prototype, and `ui/theme` (`GqnColors`,
+  `GqnType`, `GqnShapes`, `GqnDimens`, `GqnTheme`): every value from the
+  design tokens, Material3 underneath, no Material default where a token
+  defines a value.
+- `graph` — `GqnGraph`: the one object that wires them. Two factories: `real`
+  (what the phone ships) and `fake` (the seam's fakes). The boundaries whose
+  tickets have not landed stand in as `UnbuiltBoundary`, which refuses
+  loudly on first use.
+
+The seam (package `seam`) is what every test drives: `FakeGlmApi` (scripted
+from a scenario, a queue of answers per call when one must change over time,
+a one-shot failure with any `GlmError`, a record of every request: call,
+method, path, query, headers, body), `FixedClock` (advanced by a span) and
+`RecordingNotifier` (channel, title, text, actions). A scenario is a JSON
+file in `scenarios/` at the repository root — `id`, `now` (+08:00),
+`accounts[]` with `name`, `plan` and the payloads per call, optional
+`events[]` — wired as both test resources and debug assets, so one file
+drives the JVM tests and the on-device runner. `scenarios/normal.json`
+reproduces the prototype's `state=normal`. The debug build (`applicationId`
+with the `.debug` suffix) adds `SeamActivity`: the intent extra `scenario`
+names a scenario, the activity shows the same `App()` on the fake graph,
+following the system theme and font scale like the app. It is not a launcher
+entry.
+
+## Tests
+
+JUnit 4 + Truth, `kotlinx-coroutines-test`, Robolectric for the Compose UI
+tests. The theme's values are asserted against the research document
+(`docs/research/2026-11-27-zcode-design-system.md`, parsed at test time) and
+against a verbatim copy of the design notes' Compose tables. The seam tests
+script the seven calls, the queue, the four errors, the clock, the notifier,
+and one test drives all three. A mock-server test drives the real transport,
+and `GlmApiNeverLogsKeyTest` proves a key never reaches the log.
