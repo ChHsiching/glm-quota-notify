@@ -1,0 +1,1416 @@
+{
+  "id": "records",
+  "now": "2026-11-26T16:20:07+08:00",
+  "accounts": [
+    {
+      "name": "小明",
+      "plan": "pro",
+      "payloads": {
+        "allowances": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "level": "pro",
+            "limits": [
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 3,
+                "number": 5,
+                "usage": 12000,
+                "currentValue": 4560,
+                "remaining": 7440,
+                "percentage": 38,
+                "nextResetTime": 1795686120000
+              },
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 6,
+                "number": 1,
+                "usage": 60000,
+                "currentValue": 31800,
+                "remaining": 28200,
+                "percentage": 53,
+                "nextResetTime": 1796045700000
+              }
+            ]
+          }
+        },
+        "usageDetailToday": {
+          "code": 200,
+          "data": {
+            "summary": {
+              "totalCredits": {
+                "value": 4560
+              },
+              "cacheHitRate": {
+                "value": 56.920213126539174
+              }
+            },
+            "modelUsage": {
+              "xTime": [
+                "00:00",
+                "01:00",
+                "02:00",
+                "03:00",
+                "04:00",
+                "05:00",
+                "06:00",
+                "07:00",
+                "08:00",
+                "09:00",
+                "10:00",
+                "11:00",
+                "12:00",
+                "13:00",
+                "14:00",
+                "15:00",
+                "16:00"
+              ],
+              "modelDataList": [
+                {
+                  "modelCode": "glm-5.4",
+                  "modelName": "GLM-5.4",
+                  "totalTokens": 11773388.261292677,
+                  "totalCredits": 3074.242125945066,
+                  "totalCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    253.70073324831296,
+                    845.6691108277098,
+                    845.6691108277098,
+                    845.6691108277098,
+                    283.53406021362383
+                  ],
+                  "cachedInputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    48.515872262925726,
+                    161.71957420975244,
+                    161.71957420975244,
+                    161.71957420975244,
+                    54.22097946421422
+                  ],
+                  "uncachedInputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    147.57207807488004,
+                    491.9069269162668,
+                    491.9069269162668,
+                    491.9069269162668,
+                    164.92546132998166
+                  ],
+                  "outputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    57.61278291050719,
+                    192.04260970169062,
+                    192.04260970169062,
+                    192.04260970169062,
+                    64.38761941942795
+                  ],
+                  "totalTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    971594.6605177728,
+                    3238648.8683925755,
+                    3238648.8683925755,
+                    3238648.8683925755,
+                    1085846.9955971774
+                  ],
+                  "cachedInputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    537086.2230515991,
+                    1790287.410171997,
+                    1790287.410171997,
+                    1790287.410171997,
+                    600243.5844660002
+                  ],
+                  "uncachedInputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    390660.2420424618,
+                    1302200.806808206,
+                    1302200.806808206,
+                    1302200.806808206,
+                    436598.9927270846
+                  ],
+                  "outputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    43848.19542371171,
+                    146160.65141237236,
+                    146160.65141237236,
+                    146160.65141237236,
+                    49004.41840409263
+                  ]
+                },
+                {
+                  "modelCode": "glm-5.3",
+                  "modelName": "GLM-5.3",
+                  "totalTokens": 3453542.9730244298,
+                  "totalCredits": 1414.2775904258021,
+                  "totalCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    116.71275293496343,
+                    389.0425097832114,
+                    389.0425097832114,
+                    389.0425097832114,
+                    130.43730814120448
+                  ],
+                  "cachedInputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    21.182553165548494,
+                    70.60851055182832,
+                    70.60851055182832,
+                    70.60851055182832,
+                    23.673464510015773
+                  ],
+                  "uncachedInputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    67.43648447091147,
+                    224.78828156970488,
+                    224.78828156970488,
+                    224.78828156970488,
+                    75.36651551517605
+                  ],
+                  "outputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    28.093715298503472,
+                    93.64571766167823,
+                    93.64571766167823,
+                    93.64571766167823,
+                    31.397328116012677
+                  ],
+                  "totalTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    285002.4001578959,
+                    950008.0005263198,
+                    950008.0005263198,
+                    950008.0005263198,
+                    318516.5712875744
+                  ],
+                  "cachedInputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    151733.76607290303,
+                    505779.22024301015,
+                    505779.22024301015,
+                    505779.22024301015,
+                    169576.53300925368
+                  ],
+                  "uncachedInputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    119014.17345599896,
+                    396713.91151999653,
+                    396713.91151999653,
+                    396713.91151999653,
+                    133009.3586679544
+                  ],
+                  "outputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    14254.460628993942,
+                    47514.86876331314,
+                    47514.86876331314,
+                    47514.86876331314,
+                    15930.679610366378
+                  ]
+                },
+                {
+                  "modelCode": "glm-5.3-flash",
+                  "modelName": "GLM-5.3-Flash",
+                  "totalTokens": 963660.2009512169,
+                  "totalCredits": 71.4802836291316,
+                  "totalCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    5.898884871969293,
+                    19.662949573230975,
+                    19.662949573230975,
+                    19.662949573230975,
+                    6.592550037469386
+                  ],
+                  "cachedInputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.8335532824146397,
+                    2.778510941382132,
+                    2.778510941382132,
+                    2.778510941382132,
+                    0.9315729739578427
+                  ],
+                  "uncachedInputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    3.6918078514019204,
+                    12.306026171339735,
+                    12.306026171339735,
+                    12.306026171339735,
+                    4.125937108001961
+                  ],
+                  "outputCreditsUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.3735237381527334,
+                    4.578412460509111,
+                    4.578412460509111,
+                    4.578412460509111,
+                    1.5350399555095826
+                  ],
+                  "totalTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    79525.71384024713,
+                    265085.7128008238,
+                    265085.7128008238,
+                    265085.7128008238,
+                    88877.34870849842
+                  ],
+                  "cachedInputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    36251.684214067674,
+                    120838.94738022558,
+                    120838.94738022558,
+                    120838.94738022558,
+                    40514.613746647854
+                  ],
+                  "uncachedInputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    39092.55917833242,
+                    130308.5305944414,
+                    130308.5305944414,
+                    130308.5305944414,
+                    43689.55456319188
+                  ],
+                  "outputTokensUsage": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    4181.470447847032,
+                    13938.234826156773,
+                    13938.234826156773,
+                    13938.234826156773,
+                    4673.180398658674
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "usageDetailDays": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "summary": {
+              "totalCredits": {
+                "value": 28200,
+                "trend": -5
+              },
+              "cacheHitRate": {
+                "value": 62,
+                "trend": 2
+              },
+              "averageDailyCredits": {
+                "value": 4028.6,
+                "trend": 0
+              }
+            },
+            "modelUsage": {
+              "xTime": [
+                "11-20",
+                "11-21",
+                "11-22",
+                "11-23",
+                "11-24",
+                "11-25",
+                "11-26"
+              ],
+              "periodTypes": [
+                "day"
+              ],
+              "modelDataList": [
+                {
+                  "modelCode": "GLM-5.4",
+                  "modelName": "GLM-5.4",
+                  "totalTokens": 100000,
+                  "totalCredits": 15480,
+                  "totalCreditsUsage": [
+                    2800,
+                    2600,
+                    2100,
+                    2400,
+                    2800,
+                    1800,
+                    980
+                  ]
+                },
+                {
+                  "modelCode": "GLM-5.3",
+                  "modelName": "GLM-5.3",
+                  "totalTokens": 52000,
+                  "totalCredits": 8040,
+                  "totalCreditsUsage": [
+                    1500,
+                    1400,
+                    1100,
+                    1300,
+                    1500,
+                    900,
+                    340
+                  ]
+                },
+                {
+                  "modelCode": "GLM-5.3-Flash",
+                  "modelName": "GLM-5.3-Flash",
+                  "totalTokens": 30000,
+                  "totalCredits": 4680,
+                  "totalCreditsUsage": [
+                    900,
+                    800,
+                    700,
+                    700,
+                    800,
+                    600,
+                    180
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "activity": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "summary": {
+              "totalTokens": 3850000,
+              "peakDailyTokens": 32000,
+              "peakDailyTokensDate": "2026-11-26",
+              "totalUsageDurationMs": 987000000,
+              "currentStreakDays": 14,
+              "longestStreakDays": 14
+            },
+            "series": [
+              {
+                "date": "2026-11-13",
+                "totalTokens": 12000,
+                "modelCallCount": 80,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-14",
+                "totalTokens": 9000,
+                "modelCallCount": 60,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-15",
+                "totalTokens": 0,
+                "modelCallCount": 0,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-16",
+                "totalTokens": 15000,
+                "modelCallCount": 95,
+                "mcpCalls": 2
+              },
+              {
+                "date": "2026-11-17",
+                "totalTokens": 18000,
+                "modelCallCount": 110,
+                "mcpCalls": 1
+              },
+              {
+                "date": "2026-11-18",
+                "totalTokens": 22000,
+                "modelCallCount": 130,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-19",
+                "totalTokens": 14000,
+                "modelCallCount": 90,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-20",
+                "totalTokens": 82000,
+                "modelCallCount": 900,
+                "mcpCalls": 3
+              },
+              {
+                "date": "2026-11-21",
+                "totalTokens": 90000,
+                "modelCallCount": 980,
+                "mcpCalls": 1
+              },
+              {
+                "date": "2026-11-22",
+                "totalTokens": 10000,
+                "modelCallCount": 70,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-23",
+                "totalTokens": 86000,
+                "modelCallCount": 560,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-24",
+                "totalTokens": 88000,
+                "modelCallCount": 380,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-25",
+                "totalTokens": 62000,
+                "modelCallCount": 240,
+                "mcpCalls": 0
+              },
+              {
+                "date": "2026-11-26",
+                "totalTokens": 32000,
+                "modelCallCount": 120,
+                "mcpCalls": 0
+              }
+            ]
+          }
+        },
+        "modelUsage": {
+          "code": 200,
+          "data": {
+            "totalUsage": {
+              "totalTokensUsage": 16190591.435268324,
+              "totalModelCallCount": 334
+            }
+          }
+        },
+        "resets": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "customerId": 12345678901234567,
+            "targetType": "PERSONAL",
+            "organizationId": null,
+            "projectId": null,
+            "lastFiveHourResetTime": null,
+            "lastWeekResetTime": null,
+            "fiveHourResets": [
+              {
+                "recordId": 1,
+                "grantType": "GLOBAL",
+                "expireTime": "2026-12-22 23:59:59",
+                "available": true
+              }
+            ],
+            "weekResets": [
+              {
+                "recordId": 2,
+                "grantType": "GLOBAL",
+                "expireTime": "2026-12-22 23:59:59",
+                "available": true
+              }
+            ]
+          }
+        },
+        "resetUse": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": null
+        }
+      },
+      "priorDayPayloads": {
+        "usageDetailToday": {
+          "code": 200,
+          "data": {
+            "summary": {
+              "totalCredits": {
+                "value": 10800
+              },
+              "cacheHitRate": {
+                "value": 64.41029846027106
+              }
+            },
+            "modelUsage": {
+              "xTime": [],
+              "modelDataList": []
+            }
+          }
+        },
+        "modelUsage": {
+          "code": 200,
+          "data": {
+            "totalUsage": {
+              "totalTokensUsage": 53275133.254255235,
+              "totalModelCallCount": 727
+            }
+          }
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "at": -6893167,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 55200,
+              "remaining": 4800,
+              "nextResetTime": 1788788100000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -6288367,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 49800,
+              "remaining": 10200,
+              "nextResetTime": 1789392900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -5683567,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 58100,
+              "remaining": 1900,
+              "nextResetTime": 1789997700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -5078767,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 47400,
+              "remaining": 12600,
+              "nextResetTime": 1790602500000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -4473967,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 52000,
+              "remaining": 8000,
+              "nextResetTime": 1791207300000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -3869167,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 56400,
+              "remaining": 3600,
+              "nextResetTime": 1791812100000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -3264367,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 51300,
+              "remaining": 8700,
+              "nextResetTime": 1792416900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -2659567,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 54900,
+              "remaining": 5100,
+              "nextResetTime": 1793021700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -2054767,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 46200,
+              "remaining": 13800,
+              "nextResetTime": 1793626500000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -1449967,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 57600,
+              "remaining": 2400,
+              "nextResetTime": 1794231300000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -845167,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 52800,
+              "remaining": 7200,
+              "nextResetTime": 1794836100000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -544807,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 0,
+              "remaining": 60000,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -526867,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 11900,
+              "remaining": 100,
+              "nextResetTime": 1795154400000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 11900,
+              "remaining": 48100,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -526687,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 11900,
+              "remaining": 48100,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -508747,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 11900,
+              "remaining": 100,
+              "nextResetTime": 1795172520000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 23800,
+              "remaining": 36200,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -506407,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 23800,
+              "remaining": 36200,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -488467,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 11800,
+              "remaining": 200,
+              "nextResetTime": 1795192800000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 35600,
+              "remaining": 24400,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -453007,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 35600,
+              "remaining": 24400,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -436107,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 10523.3333333333,
+              "remaining": 1476.6666666667,
+              "nextResetTime": 1795246200000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -435067,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 11000,
+              "remaining": 1000,
+              "nextResetTime": 1795246200000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 46600,
+              "remaining": 13400,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -257527,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 46600,
+              "remaining": 13400,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -240367,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 57600,
+              "remaining": 2400,
+              "nextResetTime": 1795440900000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -239587,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 11900,
+              "remaining": 100,
+              "nextResetTime": 1795441680000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 900,
+              "remaining": 59100,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -198907,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 900,
+              "remaining": 59100,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -180967,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 11900,
+              "remaining": 100,
+              "nextResetTime": 1795500300000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 12800,
+              "remaining": 47200,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -180847,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 12800,
+              "remaining": 47200,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -162907,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 3640,
+              "remaining": 8360,
+              "nextResetTime": 1795518360000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 16440,
+              "remaining": 43560,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -108607,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 16440,
+              "remaining": 43560,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -90667,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 10800,
+              "remaining": 1200,
+              "nextResetTime": 1795590600000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 27240,
+              "remaining": 32760,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -13087,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 27240,
+              "remaining": 32760,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": -360,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 4220,
+              "remaining": 7780,
+              "nextResetTime": 1795686120000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": 0,
+      "change": {
+        "allowances": {
+          "level": "pro",
+          "limits": [
+            {
+              "unit": 3,
+              "usage": 12000,
+              "currentValue": 4560,
+              "remaining": 7440,
+              "nextResetTime": 1795686120000
+            },
+            {
+              "unit": 6,
+              "usage": 60000,
+              "currentValue": 31800,
+              "remaining": 28200,
+              "nextResetTime": 1796045700000
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -107,3 +107,18 @@ object ScenarioReader {
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
+
+/** Seed the same historical readings in the test and the debug runner. */
+suspend fun Scenario.seedSamples(
+    store: io.github.chhsiching.glmquotanotify.store.Store,
+    account: io.github.chhsiching.glmquotanotify.store.Account,
+) {
+    events.forEach { event ->
+        val payload = event.change["allowances"] as? JsonObject ?: return@forEach
+        store.add(account, io.github.chhsiching.glmquotanotify.poller.Sample(
+            now.plusSeconds(event.offsetSeconds),
+            io.github.chhsiching.glmquotanotify.api.GlmJson.allowances(payload),
+            null,
+        ))
+    }
+}
