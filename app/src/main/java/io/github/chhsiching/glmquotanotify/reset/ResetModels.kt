@@ -1,0 +1,70 @@
+package io.github.chhsiching.glmquotanotify.reset
+
+import io.github.chhsiching.glmquotanotify.api.Allowance
+import io.github.chhsiching.glmquotanotify.api.GlmError
+import io.github.chhsiching.glmquotanotify.api.Allowances
+import io.github.chhsiching.glmquotanotify.api.ResetList
+import io.github.chhsiching.glmquotanotify.api.ResetRecord
+import io.github.chhsiching.glmquotanotify.api.ResetUseRequest
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/** The API's two Reset kinds. */
+enum class ResetKind { FIVE_HOUR, WEEK }
+
+data class AvailableReset(val kind: ResetKind, val record: ResetRecord, val expiresAt: Instant)
+
+enum class ResetPhase { IN_FLIGHT, ACCEPTED, FAILED }
+
+/** A list attempt is shared by recreated readers of the same account. */
+data class ResetListRead(
+    val requestId: String,
+    val startedAt: Instant,
+    val reading: Boolean,
+    val list: ResetList?,
+    val trusted: Boolean,
+    val error: GlmError?,
+) {
+    fun mayStart(now: Instant, force: Boolean): Boolean {
+        val withinMinute = now.isBefore(startedAt.plusSeconds(60))
+        return !(withinMinute && (!force || reading || error is GlmError.Throttled))
+    }
+}
+
+/** Written before the POST, so process death cannot make an unknown outcome retryable. */
+data class ResetAttempt(
+    val request: ResetUseRequest,
+    val submittedAt: Instant,
+    val availableCount: Int,
+    val remainingBefore: Double?,
+    val phase: ResetPhase,
+    val acceptedAt: Instant? = null,
+    val failure: String? = null,
+)
+
+/** Only available, unexpired records with a parseable Beijing expiry are in hand. */
+fun ResetList.available(now: Instant): List<AvailableReset> {
+    fun records(kind: ResetKind, rows: List<ResetRecord>) = rows.mapNotNull { record ->
+        val expires = try {
+            LocalDateTime.parse(record.expireTime, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                .atZone(DISPLAY_ZONE).toInstant()
+        } catch (_: Exception) { null }
+        if (record.available && expires != null && expires > now) AvailableReset(kind, record, expires) else null
+    }
+    return (records(ResetKind.FIVE_HOUR, fiveHourResets) + records(ResetKind.WEEK, weekResets))
+        .sortedWith(compareBy<AvailableReset> { it.expiresAt }.thenBy { it.record.recordId })
+}
+
+fun Allowance.remainingCredits(): Double? = remaining ?: if (usage != null && used != null) usage - used else null
+
+/** The amount a Reset can make usable, accounting for the Weekly Cycle. */
+fun Allowances.resetGain(kind: ResetKind): Double {
+    val row = if (kind == ResetKind.FIVE_HOUR) fiveHour else weekly
+    val cap = row?.usage ?: return 0.0
+    val left = row.remainingCredits() ?: return 0.0
+    if (!cap.isFinite() || !left.isFinite() || cap <= 0) return 0.0
+    val ceiling = if (kind == ResetKind.FIVE_HOUR) minOf(cap, weekly?.remainingCredits() ?: return 0.0) else cap
+    return (ceiling - left).coerceAtLeast(0.0)
+}

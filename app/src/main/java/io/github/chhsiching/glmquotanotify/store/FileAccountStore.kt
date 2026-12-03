@@ -3,6 +3,11 @@ package io.github.chhsiching.glmquotanotify.store
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
+import io.github.chhsiching.glmquotanotify.reset.ResetListRead
+import io.github.chhsiching.glmquotanotify.api.ResetList
+import io.github.chhsiching.glmquotanotify.api.GlmError
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
@@ -49,12 +54,98 @@ class FileAccountStore(
     private val sampleDb: SQLiteDatabase by lazy {
         dir.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
+            execSQL("CREATE TABLE IF NOT EXISTS reset_list_read (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS reset_attempt (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
             execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
         }
+    }
+
+    private fun readListRead(db: SQLiteDatabase, id: String): ResetListRead? =
+        db.rawQuery("SELECT data FROM reset_list_read WHERE account = ?", arrayOf(id)).use { cursor ->
+            if (cursor.moveToFirst()) ResetListReadCodec.decode(cursor.getString(0)) else null
+        }
+
+    private fun putListRead(db: SQLiteDatabase, id: String, read: ResetListRead) {
+        val values = ContentValues().apply { put("account", id); put("data", ResetListReadCodec.encode(read)) }
+        check(db.insertWithOnConflict("reset_list_read", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+    }
+
+    override suspend fun resetListRead(account: Account): ResetListRead? = mutex.withLock {
+        readListRead(sampleDb, accountId(account))
+    }
+
+    override suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = mutex.withLock {
+        val db = sampleDb
+        val id = accountId(account)
+        db.beginTransaction()
+        try {
+            val old = readListRead(db, id)
+            val allowed = old == null || old.mayStart(at, force)
+            if (allowed) putListRead(db, id, ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error))
+            db.setTransactionSuccessful()
+            allowed
+        } finally { db.endTransaction() }
+    }
+
+    override suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = mutex.withLock {
+        val db = sampleDb
+        val id = accountId(account)
+        db.beginTransaction()
+        try {
+            val old = readListRead(db, id)
+            val updated = if (old?.requestId == requestId)
+                old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
+            else null
+            if (updated != null) putListRead(db, id, updated)
+            db.setTransactionSuccessful()
+            updated
+        } finally { db.endTransaction() }
+    }
+
+    private fun readResetAttempt(db: SQLiteDatabase, id: String): ResetAttempt? =
+        db.rawQuery("SELECT data FROM reset_attempt WHERE account = ?", arrayOf(id)).use { cursor ->
+            if (cursor.moveToFirst()) ResetAttemptCodec.decode(cursor.getString(0)) else null
+        }
+
+    private fun putResetAttempt(db: SQLiteDatabase, id: String, attempt: ResetAttempt) {
+        val values = ContentValues().apply { put("account", id); put("data", ResetAttemptCodec.encode(attempt)) }
+        check(db.insertWithOnConflict("reset_attempt", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+    }
+
+    override suspend fun resetAttempt(account: Account): ResetAttempt? = mutex.withLock {
+        readResetAttempt(sampleDb, accountId(account))
+    }
+
+    override suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = mutex.withLock {
+        val db = sampleDb
+        val id = accountId(account)
+        db.beginTransaction()
+        try {
+            val previous = readResetAttempt(db, id)
+            val allowed = previous == null || previous.phase == ResetPhase.FAILED
+            if (allowed) putResetAttempt(db, id, attempt)
+            db.setTransactionSuccessful()
+            allowed
+        } finally { db.endTransaction() }
+    }
+
+    override suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = mutex.withLock {
+        val db = sampleDb
+        val id = accountId(account)
+        db.beginTransaction()
+        try {
+            val matches = readResetAttempt(db, id)?.request?.requestId == requestId
+            if (matches) {
+                if (attempt == null) db.delete("reset_attempt", "account = ?", arrayOf(id))
+                else putResetAttempt(db, id, attempt)
+            }
+            db.setTransactionSuccessful()
+            matches
+        } finally { db.endTransaction() }
     }
 
     override suspend fun alertSettings(): AlertSettings = mutex.withLock {

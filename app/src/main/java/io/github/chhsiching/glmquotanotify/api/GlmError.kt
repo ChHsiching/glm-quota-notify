@@ -21,7 +21,7 @@ sealed class GlmError {
 
     /** The payload was not usable: bad JSON, or the envelope refused for a
      *  reason the four answers above do not cover. */
-    data class Malformed(val message: String) : GlmError()
+    data class Malformed(val message: String, val definiteRefusal: Boolean = false) : GlmError()
 
     companion object {
         fun fromIo(e: IOException): Network = Network(e.message ?: e.javaClass.simpleName)

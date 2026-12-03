@@ -58,7 +58,9 @@ internal object GlmJson {
         return if (code == 401L || msg.contains("令牌已过期或验证不正确")) {
             GlmError.KeyRefused(message = msg)
         } else {
-            GlmError.Malformed(message = msg.ifEmpty { "envelope refused" })
+            val success = (root["success"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+            val refused = success == false || (code != null && code in 400L..499L)
+            GlmError.Malformed(message = msg.ifEmpty { "envelope refused" }, definiteRefusal = refused)
         }
     }
 

@@ -1,6 +1,10 @@
 package io.github.chhsiching.glmquotanotify.store
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
+import io.github.chhsiching.glmquotanotify.reset.ResetListRead
+import io.github.chhsiching.glmquotanotify.api.ResetList
+import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
@@ -36,6 +40,14 @@ fun accountId(account: Account): String = MessageDigest.getInstance("SHA-256")
  * for 90 days and are addressed by account.
  */
 interface Store {
+    /** Atomic list-read claims preserve the cadence across recreated readers. */
+    suspend fun resetListRead(account: Account): ResetListRead? = null
+    suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = false
+    suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = null
+    /** Compare-and-set gates for a Reset attempt, scoped by account. */
+    suspend fun resetAttempt(account: Account): ResetAttempt? = null
+    suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = false
+    suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = false
     /** Global alert choices and pause, shared by every account. */
     suspend fun alertSettings(): AlertSettings
     suspend fun saveAlertSettings(settings: AlertSettings)

@@ -87,6 +87,6 @@ class ServerTimeTest {
         assertThat(opening.isCompleted).isTrue()
         assertThat(model.allowances).isNotNull()
         assertThat(model.refreshedAt).isEqualTo(scenario.now)
-        assertThat(api.requests.none { it.call == GlmCall.RESETS }).isTrue()
+        assertThat(api.requests.count { it.call == GlmCall.RESETS }).isEqualTo(1)
     }
 }
