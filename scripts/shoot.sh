@@ -206,11 +206,11 @@ run_inner() {
                     "$ADB" -s "$SERIAL" exec-out screencap -p > "$outdir/$name-timeout.png"
                     exit 1
                 fi
-                if [[ "$notif" = low30 || "$notif" = resetsoon ]]; then sleep 1; fi
+                if [[ "$notif" = low30 || "$notif" = resetsoon || "$notif" = peaksoon || "$notif" = peakend ]]; then sleep 1; fi
             else
                 sleep 3
             fi
-            if [[ "$notif" = low30 || "$notif" = resetsoon || "$notif" = fgs ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
+            if [[ "$notif" = low30 || "$notif" = resetsoon || "$notif" = peaksoon || "$notif" = peakend || "$notif" = fgs ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
                 "$ADB" -s "$SERIAL" shell cmd statusbar expand-notifications >/dev/null
                 sleep 2
                 ready=0

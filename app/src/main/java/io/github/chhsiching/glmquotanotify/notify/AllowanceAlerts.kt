@@ -1,6 +1,8 @@
 package io.github.chhsiching.glmquotanotify.notify
 
 import io.github.chhsiching.glmquotanotify.api.Allowance
+import io.github.chhsiching.glmquotanotify.api.GlmError
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.forecast.BurnRate
 import io.github.chhsiching.glmquotanotify.forecast.RateSource
 import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
@@ -15,6 +17,7 @@ import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.Format
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +26,16 @@ import kotlinx.coroutines.flow.first
 /** The last observation and sent tiers for one account and allowance. */
 data class AlertProgress(val resetTime: Instant?, val share: Double, val sent: Set<Int>)
 
-/** Decides alerts from successful Samples and remembers each tier across restarts. */
+/** Account-scoped events sent for the current tariff day. */
+data class PollAlertProgress(
+    val peakStartDay: String? = null,
+    val peakEndDay: String? = null,
+    val consecutiveFailures: Int = 0,
+    val failureSent: Boolean = false,
+    val keyRefusedSent: Boolean = false,
+)
+
+/** Decides alerts from Samples and remembers each event across restarts. */
 class AllowanceAlerts(private val store: Store, private val notifier: Notifier) {
     suspend fun accept(account: Account, sample: Sample) = lock(account).withLock {
         acceptLocked(account, sample)
@@ -49,18 +61,70 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
 
     private suspend fun acceptLocked(account: Account, sample: Sample) {
         if (store.wasRemoved(account)) return
-        if (store.monitoringMode() == MonitoringMode.ON_DEMAND) return
-        val allowances = sample.allowances ?: return
         val settings = store.alertSettings()
-        if (!settings.allowsAlert(sample.fetchedAt)) return
         val accounts = store.accounts()
         val displayName = accounts.firstOrNull { it.key == account.key }?.name ?: account.name
         val prefix = if (accounts.size > 1) "$displayName " else ""
+        val allowed = store.monitoringMode() != MonitoringMode.ON_DEMAND && settings.allowsAlert(sample.fetchedAt)
+        checkFailure(account, sample, prefix, allowed)
+        if (!allowed) return
+        checkPeak(account, sample.fetchedAt, settings, prefix)
+        val allowances = sample.allowances ?: return
         val history = store.history(account, sample.fetchedAt.minusSeconds(7 * 24 * 3600 + 1800)).first()
         val forecast = estimateForecast(history, sample.fetchedAt)
         check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,
             forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS, settings = settings)
         check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate, forecastEndEnabled = true, settings = settings)
+    }
+
+    private suspend fun checkFailure(account: Account, sample: Sample, prefix: String, allowed: Boolean) {
+        val previous = store.pollAlertProgress(account)
+        var progress = when {
+            sample.allowances != null || sample.error is GlmError.KeyRefused ->
+                previous.copy(consecutiveFailures = 0, failureSent = false)
+            sample.error != null -> previous.copy(consecutiveFailures = (previous.consecutiveFailures + 1).coerceAtMost(2))
+            else -> previous
+        }
+        val refused = sample.error as? GlmError.KeyRefused
+        if (refused != null && !progress.keyRefusedSent && allowed && notifier.canPost("alerts")) {
+            notifier.post(GqnNotification("alerts", "${prefix}Key 已失效", refused.message, accountId = accountId(account), contentDestination = NotificationDestination.EditAccount))
+            progress = progress.copy(keyRefusedSent = true)
+        }
+        if (sample.error != null && sample.error !is GlmError.KeyRefused && progress.consecutiveFailures >= 2 &&
+            !progress.failureSent && allowed && notifier.canPost("alerts")) {
+            val latest = store.latestSuccessful(account)
+            val age = latest?.let { Format.dur(Duration.between(it.fetchedAt, sample.fetchedAt)) + "前" }
+            val text = if (sample.error is GlmError.Network) {
+                if (age == null) "网络连接失败" else "网络连接失败，数据为 $age"
+            } else if (age == null) "无法更新额度" else "最近一次更新在 $age"
+            val title = if (prefix.isEmpty()) "无法更新额度" else "${prefix.removeSuffix(" ")}额度无法更新"
+            notifier.post(GqnNotification("alerts", title, text, actions = listOf(NotificationAction("重试", NotificationDestination.Retry)), accountId = accountId(account)))
+            progress = progress.copy(failureSent = true)
+        }
+        if (progress != previous) store.savePollAlertProgress(account, progress)
+    }
+
+    private suspend fun checkPeak(account: Account, now: Instant, settings: AlertSettings, prefix: String) {
+        val lead = when (settings.peakHoursAlert) {
+            PeakHoursAlert.TEN_MINUTES -> 10L
+            PeakHoursAlert.THIRTY_MINUTES -> 30L
+            PeakHoursAlert.OFF -> return
+        }
+        val local = now.atZone(DISPLAY_ZONE)
+        if (local.dayOfWeek.value > 5 || !notifier.canPost("notices")) return
+        val day = local.toLocalDate().toString()
+        val time = local.toLocalTime()
+        val progress = store.pollAlertProgress(account)
+        when {
+            !time.isBefore(LocalTime.of(14, 0).minusMinutes(lead)) && time.isBefore(LocalTime.of(14, 0)) && (progress.peakStartDay == null || day > progress.peakStartDay) -> {
+                notifier.post(GqnNotification("notices", "${prefix}${lead} 分钟后进入高峰时段", "按标准积分消耗，持续到 18:00", accountId = accountId(account)))
+                store.savePollAlertProgress(account, progress.copy(peakStartDay = day))
+            }
+            !time.isBefore(LocalTime.of(18, 0)) && (progress.peakEndDay == null || day > progress.peakEndDay) -> {
+                notifier.post(GqnNotification("notices", "${prefix}高峰时段已结束", "非高峰时段积分消耗 50%", accountId = accountId(account)))
+                store.savePollAlertProgress(account, progress.copy(peakEndDay = day))
+            }
+        }
     }
 
     private suspend fun check(

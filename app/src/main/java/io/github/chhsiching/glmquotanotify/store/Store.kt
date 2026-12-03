@@ -8,6 +8,7 @@ import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
+import io.github.chhsiching.glmquotanotify.notify.PollAlertProgress
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
@@ -68,6 +69,9 @@ interface Store {
     /** Sent tiers and the last observation of one account and allowance. */
     suspend fun alertProgress(account: Account, allowance: String): AlertProgress? = null
     suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {}
+    /** Account-scoped alert events that survive process restarts. */
+    suspend fun pollAlertProgress(account: Account): PollAlertProgress = PollAlertProgress()
+    suspend fun savePollAlertProgress(account: Account, progress: PollAlertProgress) {}
     /** The most recently computed server offset, in milliseconds. */
     suspend fun serverOffsetMillis(): Long = 0L
     suspend fun saveServerOffsetMillis(offset: Long) {}

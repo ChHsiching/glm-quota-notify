@@ -40,26 +40,46 @@ class AndroidNotifier(private val context: Context) : Notifier {
     override suspend fun post(notification: GqnNotification) {
         if (!canPost(notification.channel)) return
         val id = nextId.incrementAndGet()
-        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        notification.accountId?.let { intent.putExtra(EXTRA_ACCOUNT_ID, it) }
-        val openMonitor = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        fun pending(destination: NotificationDestination): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            notification.accountId?.let { intent.putExtra(EXTRA_ACCOUNT_ID, it) }
+            intent.putExtra(EXTRA_DESTINATION, destination.wireName())
+            return PendingIntent.getActivity(context, nextId.incrementAndGet(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val openContent = pending(notification.contentDestination)
         val builder = NotificationCompat.Builder(context, notification.channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(notification.title)
             .setContentText(notification.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notification.text))
-            .setContentIntent(openMonitor)
+            .setContentIntent(openContent)
             .setAutoCancel(true)
             .setPriority(if (notification.channel == ALERTS) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
-        notification.actions.forEach { action -> builder.addAction(0, action, openMonitor) }
+        notification.actions.forEach { action -> builder.addAction(0, action.label, pending(action.destination)) }
         manager.notify(id, builder.build())
     }
 
     companion object {
         const val EXTRA_ACCOUNT_ID = "io.github.chhsiching.glmquotanotify.ACCOUNT_ID"
+        const val EXTRA_DESTINATION = "io.github.chhsiching.glmquotanotify.DESTINATION"
         const val ALERTS = "alerts"
         const val NOTICES = "notices"
         const val SERVICE = "resident"
         private val nextId = AtomicInteger((System.currentTimeMillis() and 0x7fffffff).toInt())
     }
+}
+
+fun NotificationDestination.wireName(): String = when (this) {
+    NotificationDestination.Monitor -> "monitor"
+    NotificationDestination.Retry -> "retry"
+    NotificationDestination.EditAccount -> "edit-account"
+}
+
+fun notificationDestination(value: String?): NotificationDestination = when (value) {
+    "retry" -> NotificationDestination.Retry
+    "edit-account" -> NotificationDestination.EditAccount
+    else -> NotificationDestination.Monitor
 }

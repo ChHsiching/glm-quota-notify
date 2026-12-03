@@ -55,7 +55,7 @@ class FixedClockAndRecordingNotifierTest {
                 channel = "alerts",
                 title = "5 小时额度剩余 9%",
                 text = "按当前速度，预计 16:56 用完，比重置早 45 分钟",
-                actions = listOf("使用重置额度"),
+                actions = listOf(io.github.chhsiching.glmquotanotify.notify.NotificationAction("使用重置额度", io.github.chhsiching.glmquotanotify.notify.NotificationDestination.Monitor)),
             ),
         )
         notifier.post(GqnNotification(channel = "resident", title = "额度监控运行中", text = "62% 17:42 重置"))
@@ -63,7 +63,7 @@ class FixedClockAndRecordingNotifierTest {
         assertThat(notifier.recorded[0].channel).isEqualTo("alerts")
         assertThat(notifier.recorded[0].title).isEqualTo("5 小时额度剩余 9%")
         assertThat(notifier.recorded[0].text).contains("比重置早 45 分钟")
-        assertThat(notifier.recorded[0].actions).containsExactly("使用重置额度")
+        assertThat(notifier.recorded[0].actions.map { it.label }).containsExactly("使用重置额度")
         assertThat(notifier.recorded[1].actions).isEmpty()
     }
 }
