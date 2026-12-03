@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
 
     private fun route(intent: Intent?) {
         intent?.getStringExtra(AndroidNotifier.EXTRA_ACCOUNT_ID)?.let { id ->
-            notificationRoute = AccountRoute(id, ++routeSequence, notificationDestination(intent.getStringExtra(AndroidNotifier.EXTRA_DESTINATION)))
+            notificationRoute = AccountRoute(id, ++routeSequence, notificationDestination(intent))
         }
     }
 }
