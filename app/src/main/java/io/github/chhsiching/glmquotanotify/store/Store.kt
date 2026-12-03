@@ -66,7 +66,18 @@ interface Store {
     /** Compare-and-set gates for a Reset attempt, scoped by account. */
     suspend fun resetAttempt(account: Account): ResetAttempt? = null
     suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = false
+    /** Authorization and the durable automatic attempt are claimed atomically. */
+    suspend fun beginAutomaticReset(account: Account, attempt: ResetAttempt,
+        permit: io.github.chhsiching.glmquotanotify.reset.AutomaticResetPermit): Boolean = false
     suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = false
+    /** Completion and its pending feedback are recorded with the attempt's removal. */
+    suspend fun completeReset(account: Account, requestId: String,
+        completion: io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion?): Boolean = updateReset(account, requestId, null)
+    suspend fun automaticResetCompletion(account: Account): io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion? = null
+    suspend fun takeAutomaticResetToast(account: Account): io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion? = null
+    /** Automatic Reset is an explicit, account-scoped authorization. */
+    suspend fun automaticResetEnabled(account: Account): Boolean = false
+    suspend fun saveAutomaticResetEnabled(account: Account, enabled: Boolean) {}
     /** Global alert choices and pause, shared by every account. */
     suspend fun alertSettings(): AlertSettings
     suspend fun saveAlertSettings(settings: AlertSettings)
