@@ -160,6 +160,27 @@ class AlertSettingsTest {
         assertThat(notifier.recorded.map { it.title }).contains("5 小时额度 1 小时后重置")
     }
 
+    @Test
+    fun `per percent notices also use percentage only allowance responses`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        model.openSettingsPage()
+        runCurrent()
+        model.setAlertThresholds(AlertThresholds.FIFTEEN_ONLY)
+        model.setEveryPercent(true)
+        runCurrent()
+        listOf(84, 85, 86, 87).forEach { used ->
+            api.script(GlmCall.ALLOWANCES, """{"code":200,"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"percentage":$used}]}}""")
+            graph.poller.poll(account)
+            clock.advance(Duration.ofSeconds(10))
+        }
+        val notices = (graph.notifier as RecordingNotifier).recorded.filter { it.channel == "notices" }
+        assertThat(notices.map { it.title }).containsExactly("5 小时额度剩余 14%", "5 小时额度剩余 13%").inOrder()
+    }
+
     private fun allowanceResponse(window: Int, weekly: Int) = """
         {"code":200,"success":true,"data":{"level":"pro","limits":[
           {"type":"CREDIT_LIMIT","unit":3,"number":5,"usage":12000,"currentValue":${12000 - window},"remaining":$window,"nextResetTime":1795686120000},
