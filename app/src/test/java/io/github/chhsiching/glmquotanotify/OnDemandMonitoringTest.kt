@@ -51,6 +51,8 @@ class OnDemandMonitoringTest {
         val sample = graph.poller.poll(account)
         backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
         runCurrent()
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
         (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
         advanceTimeBy(2_000)
         runCurrent()

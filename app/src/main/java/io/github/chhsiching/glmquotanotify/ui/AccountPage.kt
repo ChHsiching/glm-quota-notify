@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,15 +14,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +35,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 
 /**
@@ -154,14 +161,49 @@ fun AccountPage(model: AppModel) {
         }
     }
     if (model.confirmingAccountRemoval) {
-        AlertDialog(
-            onDismissRequest = model::cancelAccountRemoval,
-            title = { Text("移除 ${model.form.editing?.name.orEmpty()}？") },
-            text = { Text("不再监控该账号\n移除后无法恢复") },
-            confirmButton = { TextButton(onClick = model::confirmAccountRemoval) { Text("移除", color = colors.dangerText) } },
-            dismissButton = { TextButton(onClick = model::cancelAccountRemoval) { Text("取消") } },
-            containerColor = colors.card,
-        )
+        Dialog(onDismissRequest = model::cancelAccountRemoval, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            val screenHeight = LocalConfiguration.current.screenHeightDp
+            val maxHeight = (screenHeight * 0.9f).dp
+            val shift = with(LocalDensity.current) { (screenHeight * 0.05f).dp.roundToPx() }
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect {
+                window?.let {
+                    val attributes = it.attributes
+                    if (attributes.y != -shift) {
+                        attributes.y = -shift
+                        it.attributes = attributes
+                    }
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = maxHeight)
+                .clip(RoundedCornerShape(16.dp)).background(colors.sheet)
+                .border(1.dp, colors.line, RoundedCornerShape(16.dp))
+                .verticalScroll(rememberScrollState()).padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(GqnIcons.Triangle, contentDescription = null, tint = colors.warning,
+                        modifier = Modifier.size((20 * textScale).dp))
+                    Text("移除 ${model.form.editing?.name.orEmpty()}？", style = type.heading.copy(fontWeight = FontWeight(600)), color = colors.textPrimary)
+                }
+                Text("不再监控该账号\n移除后无法恢复", Modifier.padding(top = 16.dp),
+                    style = type.bodyLoose, color = colors.textSecondary)
+                RemovalAction("移除", destructive = true, onClick = model::confirmAccountRemoval,
+                    modifier = Modifier.padding(top = 20.dp))
+                RemovalAction("取消", destructive = false, onClick = model::cancelAccountRemoval,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemovalAction(label: String, destructive: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = GqnTheme.colors
+    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
+    Box(modifier.fillMaxWidth().heightIn(min = (44 * spacing).dp).clip(RoundedCornerShape(8.dp))
+        .background(if (destructive) colors.danger else colors.buttonSecondary)
+        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center) {
+        Text(label, style = GqnTheme.type.bodyRelaxed, color = if (destructive) colors.onDanger else colors.textPrimary)
     }
 }
 

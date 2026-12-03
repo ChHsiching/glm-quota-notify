@@ -5,6 +5,7 @@ import io.github.chhsiching.glmquotanotify.plan.PlanTrigger
 import io.github.chhsiching.glmquotanotify.plan.ResetPlan
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.reset.remainingCredits
+import io.github.chhsiching.glmquotanotify.reset.forReset
 import java.time.Duration
 import java.time.Instant
 
@@ -63,13 +64,12 @@ internal fun confirmationPlanNote(model: AppModel, kind: ResetKind): Pair<String
     }
     if (plan.action != PlanAction.KEEP) return null
     val data = model.allowances ?: return null
-    val remaining = (if (kind == ResetKind.FIVE_HOUR) data.fiveHour else data.weekly)?.remainingCredits() ?: return null
-    val refresh = (if (kind == ResetKind.FIVE_HOUR) data.fiveHour else data.weekly)?.resetTime
+    val remaining = data.forReset(kind)?.remainingCredits() ?: return null
+    val refresh = data.forReset(kind)?.resetTime
     if (refresh != null) {
-        val cost = if (kind == ResetKind.FIVE_HOUR && remaining > 0) "当前还剩 ${Format.num(remaining)} 积分，重置会丢掉。" else ""
         val wait = if (remaining <= 0) "${Format.whenText(refresh, model.serverNow)} 刷新后可用"
             else "等 ${Format.whenText(refresh, model.serverNow)} 刷新"
-        return "$cost$wait，不使用重置额度" to true
+        return "$wait，不使用重置额度" to true
     }
-    return "现在重置会丢掉 ${Format.num(remaining)} 积分" to true
+    return "不使用重置额度" to true
 }

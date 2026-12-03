@@ -6,11 +6,12 @@ import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
 import io.github.chhsiching.glmquotanotify.reset.ResetFate
 import io.github.chhsiching.glmquotanotify.reset.ResetFateKind
+import io.github.chhsiching.glmquotanotify.reset.blocksResetRepeat
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
-import io.github.chhsiching.glmquotanotify.reset.failedTarget
+import io.github.chhsiching.glmquotanotify.reset.mayClaimAutomaticReset
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.PollAlertProgress
@@ -133,20 +134,24 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         val old = resetAttempts[id]
         if (old == null || old.request.requestId != requestId) false else {
             ResetKind.entries.firstOrNull { it.name == old.request.resetType }?.let { kind ->
-                fates.putIfAbsent(Triple(id, kind, old.request.recordId), ResetFate(kind, old.request.recordId,
-                    old.submittedAt, ResetFateKind.BLOCKED))
+                fates[Triple(id, kind, old.request.recordId)] = ResetFate(kind, old.request.recordId,
+                    old.targetExpiresAt ?: old.submittedAt, ResetFateKind.USED)
             }
             resetAttempts.remove(id)
             if (completion != null) automaticCompletions[id] = completion
             true
         }
     }
+    private fun usedReset(id: String, attempt: ResetAttempt): Boolean = fates.any { (key, fate) ->
+        key.first == id && key.second.name == attempt.request.resetType && key.third == attempt.request.recordId &&
+            blocksResetRepeat(fate.outcome, fate.expiresAt, attempt.targetExpiresAt)
+    }
     private val resetAttempts = mutableMapOf<String, ResetAttempt>()
     override suspend fun resetAttempt(account: Account): ResetAttempt? = sampleMutex.withLock { resetAttempts[accountId(account)] }
     override suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = sampleMutex.withLock {
         val id = accountId(account)
         val previous = resetAttempts[id]
-        if (id in removedAccounts || (previous != null && previous.phase != ResetPhase.FAILED)) false
+        if (id in removedAccounts || (previous != null && previous.phase != ResetPhase.FAILED) || usedReset(id, attempt)) false
         else { resetAttempts[id] = attempt; true }
     }
     override suspend fun beginAutomaticReset(account: Account, attempt: ResetAttempt,
@@ -154,10 +159,8 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         synchronized(io.github.chhsiching.glmquotanotify.reset.AutomaticResetGuard.lock) {
             val id = accountId(account)
             val previous = resetAttempts[id]
-            if (id in removedAccounts || automaticReset[id] != true ||
-                (mode == MonitoringMode.ON_DEMAND && !permit.isOpen()) || !permit.valid() ||
-                (previous != null && (previous.phase != ResetPhase.FAILED ||
-                    previous.failedTarget(attempt.request.resetType, attempt.request.recordId, attempt.request.grantType)))) false
+            if (!mayClaimAutomaticReset(id in removedAccounts, usedReset(id, attempt), automaticReset[id] == true,
+                    mode, previous, attempt, permit)) false
             else { resetAttempts[id] = attempt; true }
         }
     }
@@ -168,8 +171,8 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
             val old = resetAttempts[id]!!
             if (attempt == null) {
                 ResetKind.entries.firstOrNull { it.name == old.request.resetType }?.let { kind ->
-                    fates.putIfAbsent(Triple(id, kind, old.request.recordId), ResetFate(kind, old.request.recordId,
-                        old.submittedAt, ResetFateKind.BLOCKED))
+                    fates[Triple(id, kind, old.request.recordId)] = ResetFate(kind, old.request.recordId,
+                        old.targetExpiresAt ?: old.submittedAt, ResetFateKind.USED)
                 }
                 resetAttempts.remove(id)
             } else resetAttempts[id] = attempt

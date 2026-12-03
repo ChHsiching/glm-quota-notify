@@ -95,6 +95,9 @@ object GqnIcons {
     val ArrowRight: ImageVector = vector("GqnArrowRight", "M5 12h14 M12 5l7 7-7 7")
     val Close: ImageVector = vector("GqnClose", "M6 6l12 12 M18 6L6 18")
 
+    /** The warning triangle on destructive confirmations. */
+    val Triangle: ImageVector = vector("GqnTriangle", "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z M12 9v4 M12 17h.01")
+
     /** `info` (J 91): the sign of the monitor's banner. */
     val Info: ImageVector = vector(
         "GqnInfo",

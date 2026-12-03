@@ -1,7 +1,8 @@
 package io.github.chhsiching.glmquotanotify.forecast
 
 import io.github.chhsiching.glmquotanotify.api.Allowance
-import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import io.github.chhsiching.glmquotanotify.clock.PeakHours
+import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import java.time.Duration
 import java.time.Instant
@@ -14,21 +15,9 @@ data class ForecastPoint(val at: Instant, val remaining: Double)
 data class Forecast(val burnRate: BurnRate?, val recentActivity: RecentActivity, val window: List<ForecastPoint>)
 
 /** The current price, with the weekday rule applied in the server's display zone. */
-internal fun creditPrice(at: Instant): Double {
-    val time = at.atZone(DISPLAY_ZONE)
-    return if (time.dayOfWeek.value <= 5 && time.hour >= 14 && time.hour < 18) 1.0 else 0.5
-}
+internal fun creditPrice(at: Instant): Double = PeakHours.price(at)
 
-private fun nextPriceChange(at: Instant): Instant {
-    val local = at.atZone(DISPLAY_ZONE)
-    if (creditPrice(at) == 1.0) return local.toLocalDate().atTime(18, 0).atZone(DISPLAY_ZONE).toInstant()
-    for (dayOffset in 0L..7L) {
-        val day = local.toLocalDate().plusDays(dayOffset)
-        val start = day.atTime(14, 0).atZone(DISPLAY_ZONE).toInstant()
-        if (day.dayOfWeek.value <= 5 && start > at) return start
-    }
-    error("no Peak Hours start in eight days")
-}
+private fun nextPriceChange(at: Instant): Instant = PeakHours.nextBoundary(at)
 
 private data class Interval(val start: Instant, val end: Instant, val spent: Double) {
     val seconds: Double get() = Duration.between(start, end).toMillis() / 1000.0
@@ -77,8 +66,7 @@ fun exhaustionAt(remaining: Double, rate: Double, from: Instant, until: Instant)
     return null
 }
 
-private fun Allowance.observedRemaining(): Double? =
-    remaining ?: if (usage != null && used != null) usage - used else null
+private fun Allowance.observedRemaining(): Double? = remainingCredits()
 
 fun estimateForecast(samples: List<Sample>, now: Instant): Forecast {
     val readings = samples.filter { it.allowances?.fiveHour?.observedRemaining() != null && !it.fetchedAt.isAfter(now) }

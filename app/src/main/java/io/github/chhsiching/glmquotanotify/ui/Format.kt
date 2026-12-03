@@ -2,6 +2,8 @@ package io.github.chhsiching.glmquotanotify.ui
 
 import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import io.github.chhsiching.glmquotanotify.clock.PeakHours
+import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -38,8 +40,7 @@ internal object Format {
 
     /** What is left of an allowance: the server's own `remaining`, else the
      *  arithmetic of the payload (never a number the payload does not hold). */
-    fun remaining(allowance: Allowance): Double? =
-        allowance.remaining ?: if (allowance.usage != null && allowance.used != null) allowance.usage - allowance.used else null
+    fun remaining(allowance: Allowance): Double? = allowance.remainingCredits()
 
     /** The percentage left of one allowance, computed from the credits when
      *  they are there (the rounding of `percentage` is approximate), else
@@ -83,19 +84,7 @@ internal object Format {
     data class Peak(val on: Boolean, val next: Instant)
 
     fun peak(t: Instant): Peak {
-        val c = t.atZone(DISPLAY_ZONE)
-        val weekday = c.dayOfWeek.value // 1 = Monday … 7 = Sunday
-        val minutes = c.hour * 60.0 + c.minute + c.second / 60.0
-        if (weekday <= 5 && minutes >= 840 && minutes < 1080) {
-            return Peak(on = true, next = c.toLocalDate().atTime(18, 0).atZone(DISPLAY_ZONE).toInstant())
-        }
-        for (i in 0..7) {
-            val day = c.toLocalDate().plusDays(i.toLong())
-            if (day.dayOfWeek.value > 5) continue
-            val at14 = day.atTime(14, 0).atZone(DISPLAY_ZONE).toInstant()
-            if (at14 > t) return Peak(on = false, next = at14)
-        }
-        error("no Peak Hours start in eight days")
+        return Peak(on = PeakHours.isPeak(t), next = PeakHours.nextBoundary(t))
     }
 
     /** The Peak Hours row: its key and its value, the value following the clock (app.js `peakRow` / L794-797). */

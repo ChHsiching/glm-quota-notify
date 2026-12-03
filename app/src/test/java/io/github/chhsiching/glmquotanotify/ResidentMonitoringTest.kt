@@ -86,6 +86,7 @@ class ResidentMonitoringTest {
         runCurrent()
         model.close()
         runCurrent()
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
         (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
         advanceTimeBy(2_000)
         runCurrent()

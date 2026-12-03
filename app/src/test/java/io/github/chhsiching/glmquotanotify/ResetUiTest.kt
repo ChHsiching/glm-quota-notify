@@ -33,6 +33,7 @@ class ResetUiTest {
         compose.onNodeWithText("重置 5 小时额度？").assertIsDisplayed()
         compose.onNodeWithText("可恢复 4,560 积分").assertIsDisplayed()
         compose.onNodeWithText("现在重置会丢掉 7,440 积分").assertIsDisplayed()
+        compose.onNodeWithText("5 小时额度 1 小时 22 分钟后刷新").assertIsDisplayed()
         compose.onNodeWithText("首次请求后开始计时").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
@@ -76,7 +77,7 @@ class ResetUiTest {
         compose.setContent { App(graph, darkTheme = false) }
         compose.waitForIdle()
         compose.onNodeWithText("重置 5 小时额度").performScrollTo().performClick()
-        compose.onNodeWithText("重置").performClick()
+        compose.onNodeWithText("重置").performScrollTo().performClick()
         compose.waitForIdle()
         assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
     }

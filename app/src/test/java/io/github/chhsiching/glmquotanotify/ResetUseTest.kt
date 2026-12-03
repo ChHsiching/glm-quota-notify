@@ -135,6 +135,7 @@ class ResetUseTest {
         val notifier = graph.notifier as RecordingNotifier
         backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
         runCurrent()
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
         assertThat(api.requests.count { it.call == GlmCall.RESETS }).isEqualTo(2)
         assertThat(api.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(1)
         assertThat(notifier.recorded.none { it.title == "5 小时额度已重置" }).isTrue()
@@ -387,6 +388,7 @@ class ResetUseTest {
         val model = AppModel(reopened, backgroundScope)
         model.open()
         runCurrent()
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
         (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
         advanceTimeBy(2_000)
         runCurrent()
@@ -399,6 +401,7 @@ class ResetUseTest {
     @Test
     fun `cancellation while saving a completed Reset preserves its feedback`() = runTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
         val account = graph.store.accounts().single()
         val sample = graph.poller.poll(account)
         val saving = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -416,6 +419,7 @@ class ResetUseTest {
         val use = backgroundScope.launch { manager.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
         runCurrent()
         assertThat(manager.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.ACCEPTED)
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
         (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
         advanceTimeBy(2_000)
         runCurrent()

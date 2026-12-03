@@ -38,6 +38,14 @@ class AutomaticResetPermit(
     val valid: () -> Boolean,
 )
 
+/** Evaluated inside each store's atomic claim boundary. */
+fun mayClaimAutomaticReset(
+    removed: Boolean, used: Boolean, enabled: Boolean, mode: MonitoringMode,
+    previous: ResetAttempt?, attempt: ResetAttempt, permit: AutomaticResetPermit,
+): Boolean = !removed && !used && enabled && (mode == MonitoringMode.RESIDENT || permit.isOpen()) && permit.valid() &&
+    (previous == null || (previous.phase == ResetPhase.FAILED &&
+        !previous.failedTarget(attempt.request.resetType, attempt.request.recordId, attempt.request.grantType)))
+
 /** Executes only the current account's published plan, through the Reset use gate. */
 class AutomaticReset(private val clock: Clock, private val store: Store, private val resets: ResetManager, private val planner: Plan,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
@@ -217,11 +225,11 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
         val anchor = shown.anchor
         val nowMs = now.toEpochMilli().toDouble()
         fun blocked(): Boolean {
-            val allowance = if (anchor.blockedKind == ResetKind.FIVE_HOUR) shown.allowances.fiveHour else shown.allowances.weekly
+            val allowance = shown.allowances.forReset(anchor.blockedKind)
             return allowance?.remainingCredits()?.let { it <= 0 } == true
         }
         fun refreshed(): Boolean = anchor.refreshes.any { boundary ->
-            val allowance = if (boundary.kind == ResetKind.FIVE_HOUR) shown.allowances.fiveHour else shown.allowances.weekly
+            val allowance = shown.allowances.forReset(boundary.kind)
             val next = allowance?.resetTime?.toEpochMilli()?.toDouble()
             nowMs >= boundary.at && shown.fetchedAt.toEpochMilli().toDouble() >= boundary.at && next != null && next > boundary.at
         }

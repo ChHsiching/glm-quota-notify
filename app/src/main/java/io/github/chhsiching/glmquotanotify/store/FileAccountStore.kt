@@ -8,11 +8,12 @@ import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
 import io.github.chhsiching.glmquotanotify.reset.ResetFate
 import io.github.chhsiching.glmquotanotify.reset.ResetFateKind
+import io.github.chhsiching.glmquotanotify.reset.blocksResetRepeat
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
-import io.github.chhsiching.glmquotanotify.reset.failedTarget
+import io.github.chhsiching.glmquotanotify.reset.mayClaimAutomaticReset
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.PollAlertProgress
@@ -263,7 +264,8 @@ class FileAccountStore(
             put("expires", fate.expiresAt.toEpochMilli()); put("outcome", fate.outcome.name)
             if (fate.credits == null) putNull("credits") else put("credits", fate.credits)
         }
-        db.insertWithOnConflict("reset_fate", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        db.insertWithOnConflict("reset_fate", null, values,
+            if (fate.outcome == ResetFateKind.USED) SQLiteDatabase.CONFLICT_REPLACE else SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     override suspend fun resetFates(account: Account): List<ResetFate> = mutex.withLock {
@@ -275,6 +277,13 @@ class FileAccountStore(
             }
         }
     }
+
+    private fun usedReset(db: SQLiteDatabase, id: String, attempt: ResetAttempt): Boolean =
+        db.rawQuery("SELECT expires, outcome FROM reset_fate WHERE account = ? AND kind = ? AND record_id = ?",
+            arrayOf(id, attempt.request.resetType, attempt.request.recordId.toString())).use { cursor ->
+            cursor.moveToFirst() && blocksResetRepeat(ResetFateKind.valueOf(cursor.getString(1)),
+                Instant.ofEpochMilli(cursor.getLong(0)), attempt.targetExpiresAt)
+        }
 
     private fun readResetAttempt(db: SQLiteDatabase, id: String): ResetAttempt? =
         db.rawQuery("SELECT data FROM reset_attempt WHERE account = ?", arrayOf(id)).use { cursor ->
@@ -297,7 +306,7 @@ class FileAccountStore(
         db.beginTransaction()
         try {
             val previous = readResetAttempt(db, id)
-            val allowed = previous == null || previous.phase == ResetPhase.FAILED
+            val allowed = !usedReset(db, id, attempt) && (previous == null || previous.phase == ResetPhase.FAILED)
             if (allowed) putResetAttempt(db, id, attempt)
             db.setTransactionSuccessful()
             allowed
@@ -315,10 +324,8 @@ class FileAccountStore(
                     it.moveToFirst() && it.getInt(0) != 0
                 }
                 val previous = readResetAttempt(db, id)
-                val allowed = id !in removedAccounts && enabled &&
-                    (readMonitoringMode(db) == MonitoringMode.RESIDENT || permit.isOpen()) && permit.valid() &&
-                    (previous == null || (previous.phase == ResetPhase.FAILED &&
-                        !previous.failedTarget(attempt.request.resetType, attempt.request.recordId, attempt.request.grantType)))
+                val allowed = mayClaimAutomaticReset(id in removedAccounts, usedReset(db, id, attempt), enabled,
+                    readMonitoringMode(db), previous, attempt, permit)
                 if (allowed) putResetAttempt(db, id, attempt)
                 db.setTransactionSuccessful()
                 allowed
@@ -335,7 +342,7 @@ class FileAccountStore(
             if (matches) {
                 if (attempt == null) {
                     ResetKind.entries.firstOrNull { it.name == old?.request?.resetType }?.let { kind ->
-                        putResetFate(db, id, ResetFate(kind, old!!.request.recordId, old.submittedAt, ResetFateKind.BLOCKED))
+                        putResetFate(db, id, ResetFate(kind, old!!.request.recordId, old.targetExpiresAt ?: old.submittedAt, ResetFateKind.USED))
                     }
                     db.delete("reset_attempt", "account = ?", arrayOf(id))
                 }
@@ -382,7 +389,7 @@ class FileAccountStore(
             val matches = attempt?.request?.requestId == requestId
             if (matches) {
                 ResetKind.entries.firstOrNull { it.name == attempt?.request?.resetType }?.let { kind ->
-                    putResetFate(db, id, ResetFate(kind, attempt!!.request.recordId, attempt.submittedAt, ResetFateKind.BLOCKED))
+                    putResetFate(db, id, ResetFate(kind, attempt!!.request.recordId, attempt.targetExpiresAt ?: attempt.submittedAt, ResetFateKind.USED))
                 }
                 db.delete("reset_attempt", "account = ?", arrayOf(id))
                 if (completion != null) {

@@ -75,6 +75,11 @@ class MultiAccountUiTest {
         compose.onNodeWithText("账号").performClick()
         compose.onNodeWithText("小明").performClick()
         compose.onNodeWithText("移除账号").performClick()
+        compose.onNodeWithText("不再监控该账号", substring = true).assertIsDisplayed()
+        val remove = compose.onNodeWithText("移除").fetchSemanticsNode().boundsInRoot
+        val cancel = compose.onNodeWithText("取消").fetchSemanticsNode().boundsInRoot
+        assertThat(remove.width).isEqualTo(cancel.width)
+        assertThat(remove.bottom).isAtMost(cancel.top)
         compose.onNodeWithText("取消").performClick()
         assertThat(runBlocking { graph.store.accounts() }).containsExactly(first, second)
         compose.onNodeWithText("移除账号").performClick()

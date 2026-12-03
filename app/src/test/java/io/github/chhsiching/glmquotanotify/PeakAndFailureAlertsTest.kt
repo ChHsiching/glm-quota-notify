@@ -32,6 +32,26 @@ class PeakAndFailureAlertsTest {
         assertThat(notices.single().accountId).isEqualTo(io.github.chhsiching.glmquotanotify.store.accountId(account))
     }
     @Test
+    fun `a fresh monitor hours after peak end does not issue a stale notice`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val account = graph.store.accounts().single()
+        val clock = graph.clock as FixedClock
+        val notifier = graph.notifier as RecordingNotifier
+        clock.set(Instant.parse("2026-11-26T14:00:00Z"))
+        graph.poller.poll(account)
+        assertThat(notifier.recorded.map { it.title }).doesNotContain("高峰时段已结束")
+        clock.set(Instant.parse("2026-11-27T10:00:00Z"))
+        graph.poller.poll(account)
+        assertThat(notifier.recorded.count { it.title == "高峰时段已结束" }).isEqualTo(1)
+    }
+    @Test
+    fun `the peak end preview fixture emits its notice`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("alert-peakend"))
+        graph.poller.poll(graph.store.accounts().single())
+        assertThat((graph.notifier as RecordingNotifier).recorded.map { it.title }).contains("高峰时段已结束")
+    }
+
+    @Test
     fun `two consecutive failures notify once until an answer`() = runTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val account = graph.store.accounts().single()
