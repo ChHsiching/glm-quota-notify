@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
+import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.store.Account
@@ -88,12 +89,16 @@ class AppModel(
         val name: String = "",
         val key: String = "",
         val verifying: Boolean = false,
+        /** the key checked out with the quota call: the action may add it */
+        val verified: Boolean = false,
+        /** what the check answered, the prototype's plan line */
+        val planNote: String? = null,
         val note: FormNote? = null,
         /** the last verification was refused: the action waits for a changed key */
         val keyRefused: Boolean = false,
     ) {
         val canSubmit: Boolean
-            get() = name.isNotBlank() && key.isNotBlank() && !verifying && !keyRefused
+            get() = name.isNotBlank() && verified && !verifying
     }
 
     var screen by mutableStateOf(Screen.MONITOR)
@@ -164,51 +169,84 @@ class AppModel(
         form = form.copy(name = value)
     }
 
-    /** A changed key clears the refusal: the action may verify again. */
+    /**
+     * A changed key clears the verification: the action waits for the key to
+     * check out again. As the prototype does (the field's input listener), a
+     * typed key that grows to the length of a real one is verified once.
+     */
     fun editKey(value: String) {
-        form = form.copy(key = value, keyRefused = false, note = null)
-    }
-
-    /** The debug runner opens the form in the state a refused verification leaves it in. */
-    fun prefillAccountForm(name: String, key: String, refused: Boolean) {
-        form = AccountForm(
-            name = name,
-            key = key,
-            keyRefused = refused,
-            note = if (refused) FormNote.Warn("Key 无效") else null,
-        )
+        val becameLongEnough = form.key.trim().length < KEY_MIN_LENGTH && value.trim().length >= KEY_MIN_LENGTH
+        form = form.copy(key = value, keyRefused = false, verified = false, planNote = null, note = null)
+        if (becameLongEnough) verify(value.trim())
     }
 
     /**
-     * 添加: one quota request with the typed key. An accepted key stores the
-     * account — named by what the owner typed — and shows the monitor; a
-     * refused key keeps the page and its note.
+     * 粘贴: the clipboard's text into the key field, checked at once with one
+     * quota request (the prototype's paste verifies as it fills); the answer
+     * is the plan line, `Key 无效`, or `该账号没有 Coding Plan`.
+     */
+    fun pasteKey(text: String?) {
+        val key = text?.trim().orEmpty()
+        if (key.isEmpty()) return
+        form = form.copy(key = key, keyRefused = false, verified = false, planNote = null, note = null)
+        verify(key)
+    }
+
+    private fun verify(key: String) {
+        form = form.copy(verifying = true, note = FormNote.Plain("正在验证…"))
+        scope.launch {
+            when (val result = graph.apiFor(key).allowances()) {
+                is GlmResult.Ok -> {
+                    val a = result.value
+                    val five = a.fiveHour?.usage
+                    val week = a.weekly?.usage
+                    val tier = a.tier
+                    form = if (five != null && week != null && tier != null) {
+                        val line = "${tierName(tier)} 套餐，5 小时 ${Format.num(five)} 积分，每周 ${Format.num(week)} 积分"
+                        form.copy(verifying = false, verified = true, planNote = line, note = FormNote.Plain(line))
+                    } else {
+                        form.copy(verifying = false, note = FormNote.Warn("该账号没有 Coding Plan"))
+                    }
+                }
+                is GlmResult.Err -> {
+                    val error = result.error
+                    form = if (error is GlmError.KeyRefused) {
+                        form.copy(verifying = false, keyRefused = true, note = FormNote.Warn("Key 无效"))
+                    } else {
+                        form.copy(verifying = false, note = FormNote.Plain("无法验证，请重试"))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 添加: the account is stored — named by what the owner typed — and the
+     * monitor opens on one poll with its key. Only a key that checked out
+     * reaches the action (the prototype's disabled 添加).
      */
     fun submitAccount() {
         val name = form.name.trim()
         val key = form.key.trim()
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
-        form = form.copy(verifying = true, note = FormNote.Plain("正在验证…"))
+        form = AccountForm()
+        screen = Screen.MONITOR
         scope.launch {
-            when (val result = graph.apiFor(key).allowances()) {
-                is GlmResult.Ok -> {
-                    graph.store.addAccount(name, key)
-                    account = Account(name = name, key = key)
-                    allowances = result.value
-                    refused = null
-                    refreshedAt = graph.clock.now()
-                    form = AccountForm()
-                    screen = Screen.MONITOR
-                }
-                is GlmResult.Err -> {
-                    val error = result.error
-                    form = form.copy(
-                        verifying = false,
-                        keyRefused = error is GlmError.KeyRefused,
-                        note = if (error is GlmError.KeyRefused) FormNote.Warn("Key 无效") else null,
-                    )
-                }
-            }
+            graph.store.addAccount(name, key)
+            account = Account(name = name, key = key)
+            refused = null
+            poll()
         }
+    }
+
+    private fun tierName(tier: PlanTier): String = when (tier) {
+        PlanTier.PRO -> "Pro"
+        PlanTier.LITE -> "Lite"
+        PlanTier.MAX -> "Max"
+    }
+
+    private companion object {
+        /** the shortest string the prototype verifies (app.js `accVerify`) */
+        const val KEY_MIN_LENGTH = 20
     }
 }

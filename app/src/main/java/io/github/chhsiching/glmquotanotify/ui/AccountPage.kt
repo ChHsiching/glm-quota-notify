@@ -45,9 +45,10 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
  * The account page of ticket #4 (`open=account&acc=new` / `acc=invalid` in
  * the prototype map): the page head with the back arrow and 添加账号, the
  * form card with the name and the key (its paste action), the rule of the
- * key, the verification's note and the full-width action. The action
- * verifies the key with one quota request; a refused key keeps the page with
- * `Key 无效`, an accepted key stores the account and shows the monitor.
+ * key, the verification's note and the full-width action. The paste action
+ * verifies the key with one quota request, as the prototype's does: the plan
+ * line opens the 添加 action, `Key 无效` or `该账号没有 Coding Plan` keep it
+ * shut; 添加 then stores the account and shows the monitor.
  */
 @Composable
 fun AccountPage(model: AppModel) {
@@ -78,6 +79,15 @@ fun AccountPage(model: AppModel) {
                     placeholder = "账号名称",
                     description = "名称",
                 )
+                if (model.form.verified && model.form.name.isBlank()) {
+                    // the prototype's accNameNote: the key checked out, the name is what is missing
+                    Text(
+                        "未填写名称",
+                        style = type.body,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 FormField(
                     label = "API key",
                     value = model.form.key,
@@ -86,7 +96,7 @@ fun AccountPage(model: AppModel) {
                     description = "API key",
                     password = true,
                     modifier = Modifier.padding(top = 16.dp),
-                    trailing = { PasteButton(onPaste = { pasted -> if (pasted != null) model.editKey(pasted) }) },
+                    trailing = { PasteButton(onPaste = model::pasteKey) },
                 )
             }
             Text(

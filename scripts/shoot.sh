@@ -30,7 +30,9 @@ run_inner() {
     mkdir -p "$outdir"
 
     echo "shoot: starting $AVD headless on port 5580"
-    "$EMULATOR" -avd "$AVD" -port 5580 -no-window -gpu swiftshader_indirect \
+    # no -gpu flag: the AVD's config.ini decides (hw.gpu.enabled=no, like the owner's own AVDs);
+    # forcing swiftshader here made the emulator reserve 4 GB and never finish booting here
+    "$EMULATOR" -avd "$AVD" -port 5580 -no-window \
         -no-audio -no-boot-anim -no-snapshot &
     emu_pid=$!
 
@@ -91,13 +93,15 @@ run_inner() {
         "$ADB" -s "$SERIAL" shell cmd uimode night "$night" >/dev/null
         "$ADB" -s "$SERIAL" shell settings put system font_scale "$scale" >/dev/null
 
-        # start the runner on the scenario; it follows the system theme and
+        # start the runner on the scenario; -S forces a fresh instance, so the
+        # extras are always read (a plain start delivers to the top instance,
+        # whose recreation is not guaranteed); it follows the system theme and
         # the font scale, and the activity is recreated by the changes above
         extra=(-e scenario "$scenario")
-        [ -n "$open" ] && extra+=(-e open "$open")
-        [ -n "$acc" ] && extra+=(-e acc "$acc")
-        [ -n "$fail" ] && extra+=(-e fail "$fail")
-        "$ADB" -s "$SERIAL" shell am start -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
+        if [ -n "$open" ]; then extra+=(-e open "$open"); fi
+        if [ -n "$acc" ]; then extra+=(-e acc "$acc"); fi
+        if [ -n "$fail" ]; then extra+=(-e fail "$fail"); fi
+        "$ADB" -s "$SERIAL" shell am start -S -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             "${extra[@]}" >/dev/null
 
         # let the screen settle; the previous shot's screenshot chip must be gone

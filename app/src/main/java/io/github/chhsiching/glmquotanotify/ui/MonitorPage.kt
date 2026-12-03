@@ -447,6 +447,7 @@ private fun EmptyMonitor(model: AppModel) {
                     "添加账号",
                     onClick = model::openAccountPage,
                     modifier = Modifier.padding(top = (20 * spacing).dp),
+                    minWidth = 160.dp,
                 )
             }
         }

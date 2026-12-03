@@ -32,9 +32,11 @@ import org.robolectric.shadows.ShadowLog
  * The first-run flow of ticket #4, driven through the seam: the monitor
  * without an account and its one action; the account page's new state with
  * the name field, the key field with its paste action, the rule of the key
- * and the full-width action; the action verifying the key with one quota
- * request — the refused key keeps the page with `Key 无效`, the accepted one
- * stores the account, named by what the owner typed, and shows the monitor.
+ * and the full-width action. The paste checks the key with one quota request,
+ * as the prototype's paste does: the plan line opens the 添加 action, a
+ * refused key keeps the page with `Key 无效`, a key without a Coding Plan
+ * says so; 添加 stores the account, named by what the owner typed, and shows
+ * the monitor.
  */
 @RunWith(AndroidJUnit4::class)
 class FirstRunTest {
@@ -59,6 +61,14 @@ class FirstRunTest {
     }
 
     private fun text(value: String) = compose.onNodeWithText(value)
+
+    private fun paste() {
+        val context: android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("key", key))
+        text("粘贴").performClick()
+        compose.waitForIdle()
+    }
 
     private val key = "5f2c8e91d4a7b3f0e6c1a9d8b2f4e7c3.aB3xY9kL2mQ5wR7t"
 
@@ -86,29 +96,60 @@ class FirstRunTest {
         compose.onAllNodesWithText("API key").assertCountEquals(2)
         text("粘贴").assertIsDisplayed()
         text("key 仅保存在本机，仅发送至智谱官方接口").assertIsDisplayed()
-        // the action waits until a name and a key are there
+        // the action waits until a name and a checked key are there
         text("添加").assertIsNotEnabled()
     }
 
     @Test
-    fun `adding an account sends the key bare, stores the typed name and shows the monitor`() {
+    fun `paste checks the key with one quota request and shows the plan line`() {
         val graph = emptyGraph()
         setContent(graph)
         text("添加账号").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithContentDescription("名称").performTextInput("小明的作业机")
-        compose.onNodeWithContentDescription("API key").performTextInput(key)
-        text("添加").assertIsEnabled()
-        text("添加").performClick()
-        compose.waitForIdle()
+        text("添加").assertIsNotEnabled()
+        paste()
 
-        // what left the phone: one quota request with the typed key, no Bearer
+        // what left the phone: one quota request with the pasted key, bare in the header
         val fake = graph.apiFor(key) as FakeGlmApi
         assertThat(fake.requests).hasSize(1)
         assertThat(fake.requests[0].headers["Authorization"]).isEqualTo(key)
         assertThat(fake.requests[0].headers["Authorization"]).doesNotContain("Bearer")
         assertThat(fake.requests[0].path).isEqualTo("/api/monitor/usage/quota/limit")
+
+        // the prototype's answer, then the action wakes
+        text("Pro 套餐，5 小时 12,000 积分，每周 60,000 积分").assertIsDisplayed()
+        text("添加").assertIsEnabled()
+    }
+
+    @Test
+    fun `the checked key without a name asks for one`() {
+        val graph = emptyGraph()
+        setContent(graph)
+        text("添加账号").performClick()
+        compose.waitForIdle()
+
+        paste()
+        text("未填写名称").assertIsDisplayed()
+        text("添加").assertIsNotEnabled()
+
+        compose.onNodeWithContentDescription("名称").performTextInput("小明的作业机")
+        compose.onAllNodesWithText("未填写名称").assertCountEquals(0)
+        text("添加").assertIsEnabled()
+    }
+
+    @Test
+    fun `adding stores the typed name, sends no second, checks and shows the monitor`() {
+        val graph = emptyGraph()
+        setContent(graph)
+        text("添加账号").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("名称").performTextInput("小明的作业机")
+        paste()
+        text("添加").performClick()
+        compose.waitForIdle()
 
         // the account is named by what the owner typed, never by the plan's name
         val stored = runBlocking { graph.store.accounts() }
@@ -125,39 +166,39 @@ class FirstRunTest {
     }
 
     @Test
-    fun `paste puts the clipboard into the key field`() {
-        val context: android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
-        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("key", key))
-
-        setContent(emptyGraph())
-        text("添加账号").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("名称").performTextInput("小明的作业机")
-        text("添加").assertIsNotEnabled()
-        text("粘贴").performClick()
-        compose.waitForIdle()
-        // the pasted key fills the field: the action wakes
-        text("添加").assertIsEnabled()
-    }
-
-    @Test
     fun `a refused key shows Key 无效 and keeps the page`() {
         val graph = emptyGraph()
         setContent(graph)
         text("添加账号").performClick()
         compose.waitForIdle()
+        (graph.apiFor(key) as FakeGlmApi).failAlways(GlmCall.ALLOWANCES, GlmError.KeyRefused("令牌已过期或验证不正确"))
 
         compose.onNodeWithContentDescription("名称").performTextInput("小明的作业机")
-        compose.onNodeWithContentDescription("API key").performTextInput(key)
-        (graph.apiFor(key) as FakeGlmApi).failAlways(GlmCall.ALLOWANCES, GlmError.KeyRefused("令牌已过期或验证不正确"))
-        text("添加").performClick()
-        compose.waitForIdle()
+        paste()
 
         // the refused state: the prototype's sentence, the page kept, no account stored
         text("Key 无效").assertIsDisplayed()
         text("名称").assertIsDisplayed()
-        text("API key").assertIsDisplayed()
+        text("添加").assertIsNotEnabled()
+        assertThat(runBlocking { graph.store.accounts() }).isEmpty()
+    }
+
+    @Test
+    fun `a key without a Coding Plan says so and keeps the action shut`() {
+        val graph = emptyGraph()
+        setContent(graph)
+        text("添加账号").performClick()
+        compose.waitForIdle()
+
+        // a healthy answer that carries no allowance row: no Coding Plan on this key
+        (graph.apiFor(key) as FakeGlmApi).script(
+            GlmCall.ALLOWANCES,
+            """{"code":200,"msg":"操作成功","success":true,"data":{"level":"pro","limits":[]}}""",
+        )
+        compose.onNodeWithContentDescription("名称").performTextInput("小明的作业机")
+        paste()
+
+        text("该账号没有 Coding Plan").assertIsDisplayed()
         text("添加").assertIsNotEnabled()
         assertThat(runBlocking { graph.store.accounts() }).isEmpty()
     }

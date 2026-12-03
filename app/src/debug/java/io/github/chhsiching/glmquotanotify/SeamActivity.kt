@@ -52,10 +52,21 @@ class SeamActivity : ComponentActivity() {
                 graph,
                 onModel = { model ->
                     when (acc) {
-                        "new" -> model.openAccountPage()
+                        // the prototype's ?acc=new draws the form with the key pasted and checked out
+                        "new" -> {
+                            model.openAccountPage()
+                            model.editName(DEMO_NAME)
+                            model.pasteKey(DEMO_KEY)
+                        }
+                        // ?acc=invalid: the same paste, the key refused
                         "invalid" -> {
                             model.openAccountPage()
-                            model.prefillAccountForm(name = DEMO_NAME, key = DEMO_KEY, refused = true)
+                            (graph.apiFor(DEMO_KEY) as FakeGlmApi).failAlways(
+                                GlmCall.ALLOWANCES,
+                                GlmError.KeyRefused(REFUSED_KEY_SENTENCE),
+                            )
+                            model.editName(DEMO_NAME)
+                            model.pasteKey(DEMO_KEY)
                         }
                     }
                     if (fail == FAIL_REFUSED_ALLOWANCES) {
