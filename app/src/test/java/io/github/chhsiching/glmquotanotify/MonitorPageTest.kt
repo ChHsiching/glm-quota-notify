@@ -451,4 +451,21 @@ class MonitorPageTest {
         text("5 小时余量紧张").assertIsDisplayed()
     }
 
+
+    @Test
+    fun `a separately threatened week uses the historical pace when recent coverage is unknown`() {
+        val graph = GqnGraph.fake(scenario)
+        val clock = graph.clock as FixedClock
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        clock.set(scenario.now.minusSeconds(7200))
+        fakeOf(graph).script(GlmCall.ALLOWANCES, body.replace("\"remaining\":7440", "\"remaining\":11107"))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now.minusSeconds(6600))
+        kotlinx.coroutines.runBlocking { graph.poller.poll(graph.store.accounts().single()) }
+        clock.set(scenario.now)
+        setContent(graph)
+
+        text("17:37 用完").assertIsDisplayed()
+    }
+
 }

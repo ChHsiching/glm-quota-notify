@@ -408,7 +408,7 @@ private fun weeklyFact(data: Allowances, model: AppModel): String? {
     val state = model.stateWord
     if (!model.stale && model.refused == null && state != "正在确认额度" &&
         !state.endsWith("额度已用完") && state != "未开始计时" &&
-        model.forecast?.recentActivity == RecentActivity.ACTIVE) {
+        model.forecast?.let { it.recentActivity != RecentActivity.NO_REQUESTS && it.burnRate != null } == true) {
         val end = model.paceEnd(data.weekly, true)
         if (end != null) {
             if (model.weekIsCause() && (state == "每周余量紧张" || state == "重置前将用完")) return null
