@@ -115,6 +115,7 @@ class SeamActivity : ComponentActivity() {
                             Log.e("GqnPreview", "no matching notification: $notification")
                         }
                     }
+                    if (open == "settings") model.openSettingsPage()
                     if (open == "stats") {
                         model.configureStatistics(measure == "tokens", grouping == "type")
                         model.configureRecordStatistics(tab == "record", waste == "w12")

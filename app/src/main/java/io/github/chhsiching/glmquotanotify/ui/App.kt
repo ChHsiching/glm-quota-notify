@@ -29,6 +29,10 @@ import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.forecast.Forecast
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.notify.AlertSettings
+import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
+import io.github.chhsiching.glmquotanotify.notify.ResetExpiryAlert
+import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
 import io.github.chhsiching.glmquotanotify.statistics.ActivityUsage
 import io.github.chhsiching.glmquotanotify.statistics.activityUsage
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
@@ -104,6 +108,7 @@ fun App(
                     AppModel.Screen.MONITOR -> MonitorPage(model)
                     AppModel.Screen.ACCOUNT -> AccountPage(model)
                     AppModel.Screen.STATISTICS -> StatisticsPage(model)
+                    AppModel.Screen.SETTINGS -> SettingsPage(model)
                 }
             }
         }
@@ -123,7 +128,85 @@ class AppModel(
     private val isRestricted: () -> Boolean = graph.isBackgroundRestricted,
 ) {
 
-    enum class Screen { MONITOR, ACCOUNT, STATISTICS }
+    enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS }
+
+    var alertSettings by mutableStateOf(AlertSettings())
+        private set
+
+    var settingsSection by mutableStateOf(SettingsSection.ALERTS)
+        private set
+    var settingsLoaded by mutableStateOf(false)
+        private set
+    private var settingsLoadJob: Job? = null
+
+    fun openSettingsPage() {
+        screen = Screen.SETTINGS
+        settingsSection = SettingsSection.ALERTS
+        settingsLoaded = false
+        settingsLoadJob?.cancel()
+        settingsLoadJob = scope.launch {
+            alertSettings = graph.store.alertSettings()
+            settingsLoaded = true
+        }
+        startFreshness()
+    }
+
+    fun selectSettingsSection(section: SettingsSection) { settingsSection = section }
+
+    fun closeSettingsPage() {
+        screen = Screen.MONITOR
+        if (!hasAccount) freshnessJob?.cancel()
+    }
+
+    fun setResetExpiryAlert(choice: ResetExpiryAlert) {
+        alertSettings = alertSettings.copy(resetExpiryAlert = choice)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun setPeakHoursAlert(choice: PeakHoursAlert) {
+        alertSettings = alertSettings.copy(peakHoursAlert = choice)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun setRefreshLead(minutes: Int) {
+        if (minutes !in setOf(15, 30, 60)) return
+        alertSettings = alertSettings.copy(refreshLeadMinutes = minutes)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun setEveryPercent(enabled: Boolean) {
+        alertSettings = alertSettings.copy(everyPercent = enabled)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun setExhaustionLead(minutes: Int) {
+        if (minutes !in setOf(15, 30, 60)) return
+        alertSettings = alertSettings.copy(exhaustionLeadMinutes = minutes)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun setAlertsEnabled(enabled: Boolean) {
+        alertSettings = alertSettings.copy(enabled = enabled)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun pauseAlerts() {
+        alertSettings = alertSettings.copy(pausedUntil = graph.clock.now().plusSeconds(3600))
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
+
+    fun setAlertThresholds(thresholds: AlertThresholds) {
+        alertSettings = alertSettings.copy(thresholds = thresholds)
+        val settings = alertSettings
+        scope.launch { graph.store.saveAlertSettings(settings) }
+    }
 
     /** One line under the account form's fields: the refusal in the danger
      *  tone, the warning of the moment in the secondary tone. */
