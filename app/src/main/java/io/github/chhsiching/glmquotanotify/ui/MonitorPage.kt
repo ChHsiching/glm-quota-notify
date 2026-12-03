@@ -57,7 +57,7 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
  * pill, the statistics and the settings, the line of the last refresh; a
  * tile per allowance with the percentage left, the reset time and the meter;
  * the pace line, the daily usage row and the Peak Hours row. The reset
- * buttons, the curve and the automatic-reset row belong to later tickets.
+ * buttons and the automatic-reset row belong to later tickets.
  * Without an account the page is the empty state with its one action.
  */
 @Composable
@@ -90,6 +90,7 @@ fun MonitorPage(model: AppModel) {
             else -> null
         }
         ResetActions(model, preferred)
+        if (model.allowances != null) AllowanceCurve(model, model.stateWord == "未开始计时" || model.stateWord == "每周额度已用完" || model.weekIsCause())
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
         PeakRow(now = model.serverNow)
     }
