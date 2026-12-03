@@ -204,10 +204,15 @@ class AppModel(
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val api = graph.apiFor(current.key)
         val cached = graph.store.dailyUsage(current)?.takeIf { it.date == now.toLocalDate() }
-        val today = api.usageDetailToday(start.format(fmt), now.format(fmt)).valueOrNull() ?: cached?.today
-        val todayModels = api.modelUsage(start.format(fmt), now.format(fmt)).valueOrNull() ?: cached?.todayModels
-        val yesterday = api.usageDetailToday(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull() ?: cached?.yesterday
-        val yesterdayModels = api.modelUsage(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull() ?: cached?.yesterdayModels
+        val fetchedToday = api.usageDetailToday(start.format(fmt), now.format(fmt)).valueOrNull()
+        val fetchedTodayModels = api.modelUsage(start.format(fmt), now.format(fmt)).valueOrNull()
+        val fetchedYesterday = api.usageDetailToday(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull()
+        val fetchedYesterdayModels = api.modelUsage(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull()
+        val today = fetchedToday ?: cached?.today
+        val todayModels = fetchedTodayModels ?: cached?.todayModels
+        // A comparison must use responses from the same elapsed-time cutoff.
+        val yesterday = if (fetchedToday != null) fetchedYesterday else cached?.yesterday
+        val yesterdayModels = if (fetchedTodayModels != null) fetchedYesterdayModels else cached?.yesterdayModels
         if (account == current) {
             graph.store.saveDailyUsage(current, DailyUsage(today, todayModels, yesterday, yesterdayModels,
                 allowances?.tier ?: cached?.tier, now.toLocalDate()))

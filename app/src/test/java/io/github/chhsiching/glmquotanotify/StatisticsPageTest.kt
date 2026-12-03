@@ -172,6 +172,24 @@ class StatisticsPageTest {
 
 
     @Test
+    fun `a failed prior period does not compare a fresh figure with an older cached cutoff`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        api.script(GlmCall.USAGE_DETAIL_TODAY, detail(4560, 62))
+        api.script(GlmCall.USAGE_DETAIL_TODAY, detail(3040, 52))
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.waitForIdle()
+
+        api.script(GlmCall.USAGE_DETAIL_TODAY, detail(8000, 80))
+        api.script(GlmCall.USAGE_DETAIL_TODAY, "not a payload")
+        compose.onNodeWithContentDescription("刷新额度").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.onNodeWithText("8,000").assertExists()
+        compose.onNodeWithText("较昨日同时段 +163%").assertDoesNotExist()
+    }
+
+    @Test
     fun `opening statistics on a new day requests and shows the new day`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
