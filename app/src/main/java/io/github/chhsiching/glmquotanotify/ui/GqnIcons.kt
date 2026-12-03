@@ -75,6 +75,7 @@ object GqnIcons {
     val Key: ImageVector = vector("GqnKey", "M12.2 15.6a4.6 4.6 0 1 1-9.2 0 4.6 4.6 0 0 1 9.2 0 M9.2 15.6a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 0 1 3.2 0 M11 12.3l9.2-9.2M16.4 7l2.9 2.9M13.4 10l1.9 1.9")
     val ChevronDown: ImageVector = vector("GqnChevronDown", "M6 9l6 6 6-6")
     val Check: ImageVector = vector("GqnCheck", "M4.8 12.6l4.8 4.9L19.2 6.8")
+    val Copy: ImageVector = vector("GqnCopy", "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2 M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2")
 
     /** `settings` (J 82): the gear beside the state word. */
     val Settings: ImageVector = vector(

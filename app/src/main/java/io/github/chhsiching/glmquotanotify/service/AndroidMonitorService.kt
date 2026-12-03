@@ -216,9 +216,7 @@ class DegradedPollJobService : JobService() {
             if (graph.store.monitoringMode() == MonitoringMode.RESIDENT && control?.running != true &&
                 control?.schedule?.appVisible != true) {
                 graph.poller.restoreClock()
-                for (account in graph.store.accounts()) {
-                    if (graph.store.accounts().contains(account)) graph.poller.poll(account)
-                }
+                pollConfiguredOnce(graph.store, graph.poller)
             }
             jobFinished(params, false)
         }

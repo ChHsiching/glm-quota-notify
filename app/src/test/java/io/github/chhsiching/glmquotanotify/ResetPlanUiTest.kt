@@ -11,6 +11,7 @@ import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.plan.PlanReason
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.ui.AppModel
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
@@ -44,6 +45,44 @@ class ResetPlanUiTest {
         compose.onNodeWithText("取消").performClick()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
     }
+    @Test
+    fun `switching accounts replaces the reset recommendation with that accounts observation`() {
+        val scenario = ScenarioReader.readResource("plan-resetq")
+        val first = Account(scenario.account.name, "first-plan-test-key")
+        val second = Account("Second", "second-plan-test-key")
+        val graph = GqnGraph.fake(scenario, listOf(first, second))
+        (graph.apiFor(second.key) as FakeGlmApi).failAlways(GlmCall.RESETS, GlmError.Throttled(null))
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitUntil(5000) { model?.resetPlanScene != null }
+
+        compose.runOnIdle { model!!.selectAccount(second) }
+        compose.waitUntil(5000) { model?.account == second && model?.resetObservation?.error != null }
+        compose.waitForIdle()
+        assertThat(model!!.resetPlanScene).isNull()
+        assertThat(model!!.resetPlan?.reason).isEqualTo(PlanReason.RESET_LIST_UNTRUSTED)
+
+        compose.runOnIdle { model!!.selectAccount(first) }
+        compose.waitUntil(5000) { model?.account == first && model?.resetPlanScene != null }
+        assertThat(model!!.resetPlanScene!!.resets).hasSize(2)
+    }
+
+    @Test
+    fun `removing the last account clears its reset plan`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("plan-resetq"))
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitUntil(5000) { model?.resetPlanScene != null }
+        compose.runOnIdle {
+            model!!.editAccount(model!!.account!!)
+            model!!.askToRemoveAccount()
+            model!!.confirmAccountRemoval()
+        }
+        compose.waitUntil(5000) { model?.account == null }
+        assertThat(model!!.resetPlan).isNull()
+        assertThat(model!!.resetPlanScene).isNull()
+    }
+
     @Test
     fun `a weekly recommendation names its kind in the row and confirmation`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("plan-out"))

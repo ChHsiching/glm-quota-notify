@@ -76,6 +76,7 @@ fun MonitorPage(model: AppModel) {
             .padding(horizontal = 16.dp, vertical = 0.dp)
             .padding(bottom = (24 * spacing).dp),
     ) {
+        AccountTopBar(model)
         if (model.backgroundRestricted) DegradedBanner(model::openSettingsPage)
         else if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
         else if (model.stale) StaleBanner(model)
@@ -98,6 +99,7 @@ fun MonitorPage(model: AppModel) {
         ResetActions(model, preferred)
         if (model.allowances != null) AllowanceCurve(model, model.stateWord == "未开始计时" || model.stateWord == "每周额度已用完" || model.weekIsCause())
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
+        OtherAccounts(model)
         PeakRow(model)
     }
 }
@@ -330,7 +332,7 @@ private fun PlanPill(tier: PlanTier) {
 
 /** The two icons beside the state word: a 24 dp ghost button with a 16 dp glyph. */
 @Composable
-private fun GhostIcon(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun GhostIcon(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = GqnTheme.colors
     val textScale = LocalDensity.current.fontScale
     Box(
@@ -633,6 +635,16 @@ private fun TodayUsageRow(usage: DailyUsage, onClick: () -> Unit) {
                 Text(calls, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
                 Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
             }
+        } else if (LocalDensity.current.fontScale >= 1.8f) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(credits, style = type.body, color = colors.textPrimary)
+                Text(tokens, style = type.body, color = colors.textPrimary)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(calls, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
+                    Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textSecondary,
+                        modifier = Modifier.size((16 * LocalDensity.current.fontScale).dp))
+                }
+            }
         } else {
             FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -662,10 +674,18 @@ private fun PeakRow(model: AppModel) {
     val spacing = 0.5f + 0.5f * scale
     val (key, value) = Format.peakRow(model.serverNow)
     Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(12.dp)).background(colors.fill)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = (44 * spacing).dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(key, style = type.body, color = colors.textSecondary)
-            Text(value, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right, modifier = Modifier.weight(1f))
+        val fact = Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = (44 * spacing).dp)
+        if (scale >= 1.6f) {
+            Column(fact.padding(vertical = 8.dp)) {
+                Text(key, style = type.body, color = colors.textSecondary)
+                Text(value, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right,
+                    modifier = Modifier.fillMaxWidth(.9f).align(Alignment.End))
+            }
+        } else {
+            Row(fact, verticalAlignment = Alignment.CenterVertically) {
+                Text(key, style = type.body, color = colors.textSecondary)
+                Text(value, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Right, modifier = Modifier.weight(1f))
+            }
         }
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
             model.openSettingsPage()

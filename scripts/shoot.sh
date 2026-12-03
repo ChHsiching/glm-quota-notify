@@ -90,6 +90,8 @@ run_inner() {
         ts="1"
         open=""
         acc=""
+        accounts=""
+        sec=""
         fail=""
         notif=""
         sec=""
@@ -114,6 +116,8 @@ run_inner() {
                 ts=1|ts=2) ts="${part#ts=}" ;;
                 open=*) open="${part#open=}" ;;
                 acc=*) acc="${part#acc=}" ;;
+                accounts=*) accounts="${part#accounts=}" ;;
+                sec=*) sec="${part#sec=}" ;;
                 fail=*) fail="${part#fail=}" ;;
                 notif=*) notif="${part#notif=}" ;;
                 sec=*) sec="${part#sec=}" ;;
@@ -164,6 +168,8 @@ run_inner() {
         extra=(-e scenario "$scenario")
         if [ -n "$open" ]; then extra+=(-e open "$open"); fi
         if [ -n "$acc" ]; then extra+=(-e acc "$acc"); fi
+        if [ -n "$accounts" ]; then extra+=(-e accounts "$accounts"); fi
+        if [ -n "$sec" ]; then extra+=(-e sec "$sec"); fi
         if [ -n "$fail" ]; then extra+=(-e fail "$fail"); fi
         if [ -n "$notif" ]; then extra+=(-e notif "$notif"); fi
         if [ -n "$sec" ]; then extra+=(-e sec "$sec"); fi
@@ -177,7 +183,7 @@ run_inner() {
         if [ -n "$zstep" ]; then extra+=(-e zstep "$zstep"); fi
         if [ -n "$window_index" ]; then extra+=(-e w "$window_index"); fi
         if [ -n "$cycle_index" ]; then extra+=(-e c "$cycle_index"); fi
-        if [ -n "$notif" ]; then "$ADB" -s "$SERIAL" logcat -c; fi
+        if [ -n "$notif" ] || [ -n "$accounts" ]; then "$ADB" -s "$SERIAL" logcat -c; fi
         "$ADB" -s "$SERIAL" shell am start -S -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             "${extra[@]}" >/dev/null
 
@@ -230,6 +236,21 @@ run_inner() {
                 sleep 1
             fi
         else
+            if [ -n "$accounts" ]; then
+                ready=0
+                for attempt in {1..40}; do
+                    if "$ADB" -s "$SERIAL" logcat -d -s 'GqnPreview:I' '*:S' | grep -F "accounts-ready:$accounts:$open" >/dev/null; then
+                        ready=1
+                        break
+                    fi
+                    sleep 1
+                done
+                if [ "$ready" != "1" ]; then
+                    echo "shoot: account preview did not become ready: $name" >&2
+                    "$ADB" -s "$SERIAL" logcat -d -s 'GqnPreview:I' 'AndroidRuntime:E' '*:S' || true
+                    exit 1
+                fi
+            fi
             # Let the screen settle; the previous shot's screenshot chip must be gone.
             sleep 4
             "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null

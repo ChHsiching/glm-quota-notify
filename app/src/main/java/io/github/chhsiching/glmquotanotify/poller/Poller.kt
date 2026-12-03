@@ -24,6 +24,9 @@ interface Poller {
     fun samples(): Flow<Sample>
     suspend fun restoreClock()
     suspend fun poll(account: Account): Sample
+    /** Waits for any allowance poll before removing its account-local data. */
+    suspend fun removeAccount(account: Account)
+    suspend fun replaceAccount(account: Account, name: String, key: String): Boolean
     fun interval(allowances: Allowances?, restricted: Boolean): Duration
     fun interval(allowances: Allowances?, restricted: Boolean, resets: ResetList?): Duration = interval(allowances, restricted)
     /** Polls on the adaptive cadence until the collecting coroutine is cancelled. */

@@ -111,6 +111,8 @@ fun SettingsPage(
                     }
                 } else if (model.settingsSection == SettingsSection.RESETS) {
                     ResetSettings(model)
+                } else if (model.settingsSection == SettingsSection.ACCOUNTS) {
+                    Column(Modifier.padding(top = 16.dp)) { AccountsSettings(model) }
                 } else if (model.settingsSection == SettingsSection.BACKGROUND) {
                     BackgroundSettings(model, onOpenSelfCheck, onOpenSetup)
                 } else {
