@@ -23,6 +23,7 @@ import io.github.chhsiching.glmquotanotify.setup.SetupAccess
 import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.seam.seedResetAttempt
+import io.github.chhsiching.glmquotanotify.seam.seedAutomaticCompletion
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
 import io.github.chhsiching.glmquotanotify.ui.SettingsSection
@@ -104,6 +105,20 @@ class SeamActivity : ComponentActivity() {
             else -> GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
         }
         if (mode == "ondemand") runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
+        if (notification == "autoreset") {
+            val account = runBlocking { graph.store.accounts().single() }
+            val fake = graph.apiFor(account.key) as FakeGlmApi
+            val list = scenario.account.payloads.getValue(GlmCall.RESETS).toString()
+            val allowance = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            fake.script(GlmCall.RESETS, list)
+            fake.script(GlmCall.RESETS, list)
+            fake.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
+            fake.script(GlmCall.ALLOWANCES, allowance)
+            fake.script(GlmCall.ALLOWANCES, allowance.replace("\"remaining\":7440", "\"remaining\":12000")
+                .replace("\"currentValue\":4560", "\"currentValue\":0")
+                .replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":null"))
+            runBlocking { graph.store.saveAutomaticResetEnabled(account, true) }
+        }
         if (notification == "failed" || notification == "badkey") {
             val fake = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
             if (notification == "failed") {
@@ -141,6 +156,7 @@ class SeamActivity : ComponentActivity() {
                 val account = graph.store.accounts().first()
                 scenario.seedSamples(graph.store, account)
                 scenario.seedResetAttempt(graph.store, account)
+                scenario.seedAutomaticCompletion(graph.store, account)
             }
         }
         if (notification == "fgs") {
@@ -196,6 +212,7 @@ class SeamActivity : ComponentActivity() {
                                 "weekout" -> "alerts" to "每周额度已用完"
                                 "resetsoon" -> "notices" to "5 小时额度 25 分钟后重置"
                                 "recovered" -> "alerts" to "5 小时额度已重置"
+                                "autoreset" -> "notices" to "5 小时额度已自动重置"
                                 "peaksoon" -> "notices" to "10 分钟后进入高峰时段"
                                 "peakend" -> "notices" to "高峰时段已结束"
                                 "failed" -> "alerts" to "无法更新额度"

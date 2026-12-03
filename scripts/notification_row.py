@@ -14,6 +14,7 @@ TITLES = {
     "weekout": "每周额度已用完",
     "resetsoon": "5 小时额度 25 分钟后重置",
     "recovered": "5 小时额度已重置",
+    "autoreset": "5 小时额度已自动重置",
     "fgs": "额度监控运行中",
     "peaksoon": "10 分钟后进入高峰时段",
     "peakend": "高峰时段已结束",

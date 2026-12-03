@@ -41,9 +41,14 @@ class AutomaticResetPermit(
 /** Executes only the current account's published plan, through the Reset use gate. */
 class AutomaticReset(private val clock: Clock, private val store: Store, private val resets: ResetManager, private val planner: Plan,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
+    private data class RefreshBoundary(val kind: ResetKind, val at: Double)
+    private data class TriggerAnchor(
+        val key: PlanKey, val record: AvailableReset, val trigger: PlanTrigger, val at: Double,
+        val blockedKind: ResetKind, val refreshes: List<RefreshBoundary>,
+    )
     private data class Shown(
         val plan: ResetPlan, val scene: PlanScene, val allowances: Allowances,
-        val fetchedAt: Instant, val record: AvailableReset, val revision: Long,
+        val fetchedAt: Instant, val record: AvailableReset, val revision: Long, val anchor: TriggerAnchor,
     )
     private class Entry {
         val writes = Mutex()
@@ -51,6 +56,7 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
         var version = 0L
         var settingWritePending = false
         var shown: Shown? = null
+        var anchor: TriggerAnchor? = null
         var planVersion = 0L
         var latestSample: Sample? = null
         var latestRevision = 0L
@@ -129,18 +135,40 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
             val eligible = matchesLatest && (expectedRevision == null || expectedRevision == revision)
             val result = assemblePlan(planner, now, allowances, forecast, observation, stale, present,
                 if (eligible) e.keys else e.keys.toMutableMap())
+            var displayed = result
             if (eligible && (fetchedAt == null || e.lastFetchedAt == null || !fetchedAt.isBefore(e.lastFetchedAt))) {
                 val plan = result.plan
                 val scene = result.scene
                 val record = observation.list?.available(now)?.firstOrNull { it.kind == plan.kind }
-                val shown = if (plan.key != null && scene != null && allowances != null && fetchedAt != null &&
-                    record != null && plan.winner?.firstSpend?.recordId == record.record.recordId.toString())
-                    Shown(plan, scene, allowances, fetchedAt, record, revision) else null
+                val shown = if (plan.key != null && plan.trigger != null && plan.at != null && scene != null &&
+                    allowances != null && fetchedAt != null && record != null &&
+                    plan.winner?.firstSpend?.recordId == record.record.recordId.toString()) {
+                    val retained = e.anchor?.takeIf { it.key == plan.key && it.record == record }
+                    val segment = plan.winner.segments.lastOrNull { it.to <= plan.at + 1.0 }
+                    val blockedKind = when {
+                        plan.kind == ResetKind.FIVE_HOUR -> ResetKind.FIVE_HOUR
+                        segment?.weeklyAfter?.let { it <= 0.000001 } == true -> ResetKind.WEEK
+                        segment?.windowAfter?.let { it <= 0.000001 } == true -> ResetKind.FIVE_HOUR
+                        scene.weeklyRemaining <= 0 -> ResetKind.WEEK
+                        else -> ResetKind.FIVE_HOUR
+                    }
+                    val refreshes = listOfNotNull(
+                        scene.windowRefresh?.takeIf { it <= plan.at }?.let { RefreshBoundary(ResetKind.FIVE_HOUR, it) },
+                        scene.weeklyRefresh.takeIf { it <= plan.at }?.let { RefreshBoundary(ResetKind.WEEK, it) },
+                    )
+                    val anchor = retained ?: TriggerAnchor(plan.key, record, plan.trigger, plan.at, blockedKind, refreshes)
+                    e.anchor = anchor
+                    val shownPlan = if (anchor.trigger == PlanTrigger.AT_TIME && now.toEpochMilli().toDouble() < anchor.at)
+                        plan.copy(action = PlanAction.USE_LATER, trigger = anchor.trigger, at = anchor.at) else plan
+                    if (shownPlan !== plan) displayed = result.copy(plan = shownPlan,
+                        byKind = result.byKind + (record.kind to shownPlan))
+                    Shown(shownPlan, scene, allowances, fetchedAt, record, revision, anchor)
+                } else null
                 if (e.shown?.plan?.key != shown?.plan?.key || e.shown?.record != shown?.record) e.planVersion++
                 e.shown = shown
                 if (fetchedAt != null) e.lastFetchedAt = fetchedAt
             }
-            result
+            displayed
         }
 
     /** Reuse the newest poll when an older Reset-list read finishes late. */
@@ -186,27 +214,23 @@ class AutomaticReset(private val clock: Clock, private val store: Store, private
             !now.isBefore(shown.record.expiresAt) || shown.allowances.resetGain(shown.record.kind) <= 0) return false
         val plan = shown.plan
         if (plan.action !in setOf(PlanAction.USE_NOW, PlanAction.USE_LATER)) return false
-        val at = plan.at ?: return false
-        return when (plan.trigger) {
-            PlanTrigger.NOW -> true
-            PlanTrigger.AT_TIME -> now.toEpochMilli().toDouble() >= at
+        val anchor = shown.anchor
+        val nowMs = now.toEpochMilli().toDouble()
+        fun blocked(): Boolean {
+            val allowance = if (anchor.blockedKind == ResetKind.FIVE_HOUR) shown.allowances.fiveHour else shown.allowances.weekly
+            return allowance?.remainingCredits()?.let { it <= 0 } == true
+        }
+        fun refreshed(): Boolean = anchor.refreshes.any { boundary ->
+            val allowance = if (boundary.kind == ResetKind.FIVE_HOUR) shown.allowances.fiveHour else shown.allowances.weekly
+            val next = allowance?.resetTime?.toEpochMilli()?.toDouble()
+            nowMs >= boundary.at && shown.fetchedAt.toEpochMilli().toDouble() >= boundary.at && next != null && next > boundary.at
+        }
+        return when (anchor.trigger) {
+            PlanTrigger.NOW -> nowMs >= anchor.at && blocked()
+            PlanTrigger.AT_TIME -> nowMs >= anchor.at && blocked()
             PlanTrigger.BEFORE_EXPIRY -> !now.isBefore(shown.record.expiresAt.minusSeconds(15 * 60))
-            PlanTrigger.AT_EXHAUSTION, PlanTrigger.AFTER_REFRESH_THEN_EXHAUSTION -> {
-                if (now.toEpochMilli().toDouble() < at) false else {
-                    val segment = plan.winner?.segments?.lastOrNull { it.to <= at + 1.0 }
-                    val weekBlocked = segment?.weeklyAfter?.let { it <= 0 } == true
-                    val windowBlocked = segment?.windowAfter?.let { it <= 0 } == true
-                    val window = shown.allowances.fiveHour?.remainingCredits()?.let { it <= 0 } == true
-                    val week = shown.allowances.weekly?.remainingCredits()?.let { it <= 0 } == true
-                    when {
-                        shown.record.kind == ResetKind.FIVE_HOUR -> window
-                        weekBlocked -> week
-                        windowBlocked -> window
-                        else -> window || week
-                    }
-                }
-            }
-            null -> false
+            PlanTrigger.AT_EXHAUSTION -> blocked()
+            PlanTrigger.AFTER_REFRESH_THEN_EXHAUSTION -> refreshed() && blocked()
         }
     }
 

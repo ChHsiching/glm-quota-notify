@@ -12,6 +12,8 @@ import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.plan.PlanAction
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
+import io.github.chhsiching.glmquotanotify.seam.FixedClock
+import java.time.Duration
 import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
@@ -88,6 +90,12 @@ class AutomaticResetUiTest {
         assertThat(automatic.text).isEqualTo("消耗 1 次重置额度")
         compose.onNodeWithText("刚才已自动重置每周额度").assertExists()
         assertThat(notifier.recorded.none { it.title == "每周额度已重置" }).isTrue()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(599))
+        compose.mainClock.advanceTimeBy(1100)
+        compose.onNodeWithText("已自动重置每周额度", substring = true).assertExists()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(1))
+        compose.mainClock.advanceTimeBy(1100)
+        compose.onNodeWithText("已自动重置每周额度", substring = true).assertDoesNotExist()
     }
 
     @Test
