@@ -183,6 +183,10 @@ scenario and the extras, waits for the screen to settle, and captures into
 touches `emulator-5554` (the owner's emulator). The optional `height=DP`
 sets a taller 400 dp-wide display for a full-page, 200% text comparison.
 The optional `scroll=tail` captures the bottom when the emulator caps that height.
+The optional `cur=week` taps the weekly curve selector before capture. The
+`curve-normal`, `curve-low`, `curve-pace`, and `curve-out` fake scenarios
+seed the prototype curve readings for chart comparisons. `curve-week` adds
+prior weekend readings shaped by the prototype for the weekly comparison.
 Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
 for the oldest cycle, matching the prototype addresses. The reminder settings page
 uses `open=settings`.
@@ -284,7 +288,8 @@ named after the prototype's own address:
 - `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and
   `zby=model|type` — opens the corresponding usage trend. The `statistics_ranges`
   scenario supplies the prototype's fixed figures for the recent ranges and an
-  earlier week;
+  earlier week. `statistics_activity` adds its twenty-week activity series and
+  the hourly series used to compare the 30-day view;
 - `fail=allowances:key` — stages the key's refusal on the quota call and
   drives one refresh after the open poll, so the screen reaches the monitor's
   dead-key state with the scenario's last numbers (the state the prototype's
