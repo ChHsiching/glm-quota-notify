@@ -41,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.PlanTier
+import io.github.chhsiching.glmquotanotify.forecast.RateSource
+import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
+import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
+import io.github.chhsiching.glmquotanotify.forecast.remainingAt
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnShapes
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
@@ -50,8 +54,8 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
  * `state=normal` and `state=badkey`: the head with the state word, the plan
  * pill, the statistics and the settings, the line of the last refresh; a
  * tile per allowance with the percentage left, the reset time and the meter;
- * the Peak Hours row. The pace line, the reset buttons, the curve, the cost
- * row and the automatic-reset row belong to later tickets and are not drawn.
+ * the pace line, the daily usage row and the Peak Hours row. The reset
+ * buttons, the curve and the automatic-reset row belong to later tickets.
  * Without an account the page is the empty state with its one action.
  */
 @Composable
@@ -72,10 +76,50 @@ fun MonitorPage(model: AppModel) {
         if (model.refused != null) RefusalBanner(model.refused!!)
         else if (model.stale) StaleBanner(model)
         MonitorHead(model)
-        model.allowances?.let { data -> AllowanceTiles(data, now = model.clock.now()) }
+        model.allowances?.let { data -> AllowanceTiles(data, model) }
+        PaceLine(model)
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
-        PeakRow(now = model.clock.now())
+        PeakRow(now = model.serverNow)
     }
+}
+
+@Composable
+private fun PaceLine(model: AppModel) {
+    if (model.stale || model.refused != null || model.stateWord == "正在确认额度" ||
+        model.stateWord == "未开始计时" || model.stateWord.endsWith("额度已用完")) return
+    val forecast = model.forecast ?: return
+    if (forecast.recentActivity == RecentActivity.NO_REQUESTS) {
+        Text(
+            "近 30 分钟无请求",
+            style = GqnTheme.type.bodyRelaxed,
+            color = GqnTheme.colors.textSecondary,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        return
+    }
+    val rate = forecast.burnRate ?: return
+    val basis = if (rate.source == RateSource.HISTORY) "按近期速度" else "按当前速度"
+    val weekly = model.weekIsCause() && (model.stateWord == "每周余量紧张" || model.stateWord == "重置前将用完")
+    val allowance = (if (weekly) model.allowances?.weekly else model.allowances?.fiveHour) ?: return
+    val cap = allowance.usage ?: return
+    val reset = allowance.resetTime ?: return
+    val remaining = Format.remaining(allowance) ?: return
+    val now = model.serverNow
+    if (cap <= 0 || reset <= now) return
+    val at = exhaustionAt(remaining, rate.creditsPerHour, now, reset)
+    val sentence = if (at == null || at >= reset) {
+        val left = remainingAt(remaining, rate.creditsPerHour, now, reset)
+        "$basis，重置时剩 ${Math.round(left / cap * 100)}%"
+    } else {
+        "$basis，预计 ${Format.whenText(at, now)} 用完" +
+            if (weekly) "" else "，比重置早 ${Format.dur(java.time.Duration.between(at, reset))}"
+    }
+    Text(
+        sentence,
+        style = GqnTheme.type.bodyRelaxed,
+        color = if (model.stateWord == "重置前将用完") GqnTheme.colors.warningText else GqnTheme.colors.textSecondary,
+        modifier = Modifier.padding(top = 12.dp),
+    )
 }
 
 /** The state word of the head: 余量充足 when the poll answered, 无法获取额度
@@ -84,9 +128,62 @@ private val AppModel.stateWord: String
     get() = when {
         refused != null -> "无法获取额度"
         stale -> "数据已过期"
+        listOfNotNull(allowances?.fiveHour, allowances?.weekly).any { waitingForRefresh(it, serverNow, refreshedAt) } -> "正在确认额度"
+        allowances?.weekly?.let { Format.remaining(it)?.let { left -> left <= 0 } } == true -> "每周额度已用完"
+        allowances?.fiveHour?.let { Format.remaining(it)?.let { left -> left <= 0 } } == true -> "5 小时额度已用完"
+        allowances?.fiveHour != null && allowances?.fiveHour?.resetTime == null -> "未开始计时"
+        lowLevel(allowances?.weekly) < 3 && weekIsCause() -> "每周余量紧张"
+        lowLevel(allowances?.fiveHour) < 3 -> "5 小时余量紧张"
+        lowLevel(allowances?.weekly) < 3 -> "每周余量紧张"
+        hasPaceWarning() -> "重置前将用完"
         allowances != null -> "余量充足"
         else -> ""
     }
+
+private fun waitingForRefresh(allowance: Allowance, now: java.time.Instant, fetchedAt: java.time.Instant?): Boolean {
+    val reset = allowance.resetTime ?: return false
+    return fetchedAt != null && now >= reset && fetchedAt < reset
+}
+
+private fun lowFraction(allowance: Allowance): Double? {
+    val cap = allowance.usage
+    val left = Format.remaining(allowance)
+    if (cap != null && cap > 0 && left != null) return left / cap
+    return allowance.percentageUsed?.let { (100.0 - it) / 100.0 }
+}
+
+private fun AppModel.weekIsCause(): Boolean {
+    val data = allowances ?: return false
+    val windowLevel = lowLevel(data.fiveHour)
+    val weeklyLevel = lowLevel(data.weekly)
+    if (weeklyLevel != windowLevel) return weeklyLevel < windowLevel
+    if ((forecast?.burnRate?.creditsPerHour ?: 0.0) <= 0) return false
+    val windowLeft = data.fiveHour?.let(Format::remaining) ?: return data.weekly != null
+    val weeklyLeft = data.weekly?.let(Format::remaining) ?: return false
+    return weeklyLeft < windowLeft
+}
+
+private fun AppModel.paceEnd(allowance: Allowance?, weekly: Boolean): java.time.Instant? {
+    val rate = forecast?.burnRate?.creditsPerHour ?: return null
+    val reset = allowance?.resetTime ?: return null
+    val left = Format.remaining(allowance) ?: return null
+    val now = serverNow
+    if (reset <= now || left <= 0) return null
+    val at = exhaustionAt(left, rate, now, reset) ?: return null
+    val untilReset = java.time.Duration.between(now, reset).toMillis().toDouble()
+    val cutoff = if (weekly) minOf(untilReset * 0.8, 5 * 3600_000.0) else untilReset * 0.8
+    return at.takeIf { java.time.Duration.between(now, it).toMillis() < cutoff }
+}
+
+private fun AppModel.hasPaceWarning(): Boolean =
+    paceEnd(allowances?.fiveHour, false) != null || paceEnd(allowances?.weekly, true) != null
+
+private fun lowLevel(allowance: Allowance?): Int = when {
+    allowance?.let(::lowFraction) == null -> 3
+    lowFraction(allowance)!! <= 0.15 -> 1
+    lowFraction(allowance)!! <= 0.30 -> 2
+    else -> 3
+}
 
 @Composable
 private fun MonitorHead(model: AppModel) {
@@ -106,7 +203,17 @@ private fun MonitorHead(model: AppModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(model.stateWord, style = type.heading, color = colors.textPrimary)
+                val level = if (model.stateWord == "每周余量紧张") {
+                    model.allowances?.weekly?.let(::lowFraction)
+                } else model.allowances?.fiveHour?.let(::lowFraction)
+                val stateColor = when {
+                    model.stateWord.endsWith("额度已用完") -> colors.dangerText
+                    model.stateWord == "重置前将用完" -> colors.warningText
+                    model.stateWord.endsWith("余量紧张") && level != null && level <= 0.15 -> colors.dangerText
+                    model.stateWord.endsWith("余量紧张") -> colors.warningText
+                    else -> colors.textPrimary
+                }
+                Text(model.stateWord, style = type.heading, color = stateColor)
                 model.allowances?.tier?.let { PlanPill(it) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -202,7 +309,7 @@ private fun StaleBanner(model: AppModel) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
-    val age = model.refreshedAt?.let { java.time.Duration.between(it, model.clock.now()).seconds.coerceAtLeast(0) }
+    val age = model.refreshedAt?.let { java.time.Duration.between(it, model.serverNow).seconds.coerceAtLeast(0) }
     val message = when {
         model.lastError is io.github.chhsiching.glmquotanotify.api.GlmError.Network -> "网络连接失败"
         age != null -> {
@@ -275,16 +382,18 @@ private fun SmallButton(text: String, onClick: () -> Unit) {
 
 /** The tiles: one per allowance, gap 12, 16 under the head. */
 @Composable
-private fun AllowanceTiles(data: Allowances, now: java.time.Instant) {
+private fun AllowanceTiles(data: Allowances, model: AppModel) {
+    val now = model.serverNow
+    val fetchedAt = model.refreshedAt
     Column(
         Modifier.fillMaxWidth().padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         data.fiveHour?.let { window ->
-            AllowanceTile(title = "5 小时剩余", allowance = window, weekly = false, fact = null, now = now)
+            AllowanceTile(title = "5 小时剩余", allowance = window, weekly = false, fact = null, now = now, waiting = waitingForRefresh(window, now, fetchedAt))
         }
         data.weekly?.let { weekly ->
-            AllowanceTile(title = "每周剩余", allowance = weekly, weekly = true, fact = weeklyFact(data), now = now)
+            AllowanceTile(title = "每周剩余", allowance = weekly, weekly = true, fact = weeklyFact(data, model), now = now, waiting = waitingForRefresh(weekly, now, fetchedAt))
         }
     }
 }
@@ -293,8 +402,19 @@ private fun AllowanceTiles(data: Allowances, now: java.time.Instant) {
  * The week's left-over whole Five-Hour Windows, when the week still covers
  * one: `还可用 2 个 5 小时窗口`, otherwise `不足 1 个 5 小时窗口`.
  */
-private fun weeklyFact(data: Allowances): String? {
-    val weeklyLeft = data.weekly?.remaining ?: return null
+private fun weeklyFact(data: Allowances, model: AppModel): String? {
+    val weeklyLeft = data.weekly?.let(Format::remaining) ?: return null
+    if (weeklyLeft <= 0) return null
+    val state = model.stateWord
+    if (!model.stale && model.refused == null && state != "正在确认额度" &&
+        !state.endsWith("额度已用完") && state != "未开始计时" &&
+        model.forecast?.let { it.recentActivity != RecentActivity.NO_REQUESTS && it.burnRate != null } == true) {
+        val end = model.paceEnd(data.weekly, true)
+        if (end != null) {
+            if (model.weekIsCause() && (state == "每周余量紧张" || state == "重置前将用完")) return null
+            return Format.whenText(end, model.serverNow) + " 用完"
+        }
+    }
     val windowCap = data.fiveHour?.usage ?: return null
     if (windowCap <= 0) return null
     val windows = Math.floor(weeklyLeft / windowCap + 1e-9).toInt()
@@ -302,15 +422,15 @@ private fun weeklyFact(data: Allowances): String? {
 }
 
 @Composable
-private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, fact: String?, now: java.time.Instant) {
+private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, fact: String?, now: java.time.Instant, waiting: Boolean) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     val cap = allowance.usage
-    val remaining = Format.remaining(allowance)
-    val fraction = if (remaining != null && cap != null && cap > 0) (remaining / cap).toFloat().coerceIn(0f, 1f) else 0f
-    val low = remaining != null && cap != null && cap > 0 && fraction <= 0.30f
-    val critical = low && fraction <= 0.15f
+    val share = lowFraction(allowance)
+    val fraction = share?.toFloat()?.coerceIn(0f, 1f) ?: 0f
+    val low = share != null && share <= 0.30
+    val critical = share != null && share <= 0.15
     Column(
         Modifier
             .fillMaxWidth()
@@ -349,7 +469,7 @@ private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, 
                 color = if (critical) colors.dangerText else if (low) colors.warningText else colors.textPrimary,
                 modifier = Modifier.alignByBaseline(),
             )
-            TileTime(allowance, weekly, now)?.let {
+            TileTime(allowance, weekly, now, waiting)?.let {
                 Text(
                     it,
                     style = type.bodyRelaxed,
@@ -424,7 +544,8 @@ private fun TodayUsageRow(usage: DailyUsage, onClick: () -> Unit) {
 }
 
 /** The moment the allowance refreshes; an idle window has none and says how it starts instead. */
-private fun TileTime(allowance: Allowance, weekly: Boolean, now: java.time.Instant): String? = when {
+private fun TileTime(allowance: Allowance, weekly: Boolean, now: java.time.Instant, waiting: Boolean): String? = when {
+    waiting -> "正在更新额度"
     allowance.resetTime != null -> Format.whenText(allowance.resetTime, now) + " 重置"
     !weekly -> "首次请求后开始计时"
     else -> null

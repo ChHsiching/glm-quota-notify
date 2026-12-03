@@ -24,6 +24,8 @@ import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
+import io.github.chhsiching.glmquotanotify.forecast.Forecast
+import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
@@ -32,6 +34,7 @@ import io.github.chhsiching.glmquotanotify.statistics.wasteFor
 import io.github.chhsiching.glmquotanotify.statistics.PeriodUsage
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -42,6 +45,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -141,6 +145,10 @@ class AppModel(
     private var periodJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
+    var serverNow by mutableStateOf(graph.clock.now())
+        private set
+    var forecast by mutableStateOf<Forecast?>(null)
+        private set
     var stale by mutableStateOf(false)
         private set
     var planSample by mutableStateOf<Sample?>(null)
@@ -300,6 +308,7 @@ class AppModel(
     }
 
     private suspend fun loadLastSample(current: Account) {
+        forecast = null
         lastSuccessfulSample = graph.store.latestSuccessful(current)
         allowances = lastSuccessfulSample?.allowances
         refreshedAt = lastSuccessfulSample?.fetchedAt
@@ -352,7 +361,12 @@ class AppModel(
         acceptSample(graph.poller.poll(current))
     }
 
-    private fun acceptSample(sample: Sample) {
+    private suspend fun acceptSample(sample: Sample) {
+        val current = account ?: return
+        if (sample.accountId != accountId(current)) return
+        val now = clock.now()
+        val samples = graph.store.history(current, now.minusSeconds(7 * 24 * 3600 + 1800)).first()
+        if (account != current) return
         lastError = sample.error
         if (sample.allowances != null) {
             lastSuccessfulSample = sample
@@ -362,14 +376,16 @@ class AppModel(
         } else if (sample.error is GlmError.KeyRefused) {
             refused = sample.error.message
         }
+        forecast = estimateForecast(samples, now)
         updateFreshness()
         if (screen == Screen.STATISTICS) requestRecordData()
     }
 
     private fun updateFreshness() {
+        serverNow = clock.now()
         val last = lastSuccessfulSample
         val since = last?.fetchedAt ?: monitoringStartedAt
-        stale = since != null && !clock.now().isBefore(since.plusSeconds(120))
+        stale = since != null && !serverNow.isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
     }
 

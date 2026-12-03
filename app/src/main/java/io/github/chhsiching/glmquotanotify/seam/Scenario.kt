@@ -17,7 +17,8 @@ import kotlinx.serialization.json.jsonObject
  * Shape: `id`, `now` (ISO 8601 with the +08:00 offset), `accounts[]` with
  * `name`, `plan` and the payloads per call (the literal response bodies of
  * the seven calls), and optional `events[]` with a time offset and change.
- * Allowance changes can seed the historical Samples used by the records page.
+ * Allowance changes seed records history; a negative event with `windowRemaining`
+ * and optional `weeklyRemaining` seeds an earlier forecast Sample for this account.
  */
 data class Scenario(
     val id: String,

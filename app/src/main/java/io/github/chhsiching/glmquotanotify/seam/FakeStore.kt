@@ -20,7 +20,7 @@ import kotlinx.coroutines.sync.withLock
  * to a disk. The real store encrypts at rest; this fake exists so the tests
  * can read what the owner's flow stored.
  */
-class FakeStore(initial: List<Account> = emptyList()) : Store {
+class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
 
     private var offsetMillis = 0L
     override suspend fun serverOffsetMillis(): Long = offsetMillis
@@ -28,7 +28,7 @@ class FakeStore(initial: List<Account> = emptyList()) : Store {
 
     private val entries = initial.toMutableList()
     private val sampleMutex = Mutex()
-    private val samples = mutableListOf<Sample>()
+    private val samples = initialSamples.toMutableList()
     private val folded = mutableMapOf<Triple<String, PeriodKind, Instant>, PeriodReading>()
     private val usage = mutableMapOf<String, DailyUsage>()
 
