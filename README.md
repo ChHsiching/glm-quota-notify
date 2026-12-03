@@ -257,6 +257,10 @@ named after the prototype's own address:
   stored account; `new` opens the account page empty, `invalid` opens it in
   the state a refused verification leaves (name 新账号, the demo key, the
   note `Key 无效`);
+- `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and
+  `zby=model|type` — opens the corresponding usage trend. The `statistics_ranges`
+  scenario supplies the prototype's fixed figures for the recent ranges and an
+  earlier week;
 - `fail=allowances:key` — stages the key's refusal on the quota call and
   drives one refresh after the open poll, so the screen reaches the monitor's
   dead-key state with the scenario's last numbers (the state the prototype's

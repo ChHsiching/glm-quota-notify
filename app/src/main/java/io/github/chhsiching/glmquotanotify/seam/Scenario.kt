@@ -39,6 +39,8 @@ data class ScenarioAccount(
     val payloads: Map<GlmCall, JsonObject>,
     /** Optional answers for the same hours of the previous day. */
     val priorDayPayloads: Map<GlmCall, JsonObject> = emptyMap(),
+    /** Optional answers for exact start and end times, per account. */
+    val rangePayloads: Map<Pair<String, String>, Map<GlmCall, JsonObject>> = emptyMap(),
 )
 
 data class ScenarioEvent(
@@ -88,6 +90,19 @@ object ScenarioReader {
                             val call = GlmCall.fromJsonKey(key)
                             val payload = value as? JsonObject
                             if (call != null && payload != null) call to payload else null
+                        }.toMap(),
+                    rangePayloads = (account["rangePayloads"] as? JsonArray ?: JsonArray(emptyList()))
+                        .mapNotNull { item ->
+                            val range = item as? JsonObject ?: return@mapNotNull null
+                            val start = range.str("startTime") ?: return@mapNotNull null
+                            val end = range.str("endTime") ?: return@mapNotNull null
+                            val values = (range["payloads"] as? JsonObject ?: JsonObject(emptyMap()))
+                                .entries.mapNotNull { (key, value) ->
+                                    val call = GlmCall.fromJsonKey(key)
+                                    val payload = value as? JsonObject
+                                    if (call != null && payload != null) call to payload else null
+                                }.toMap()
+                            (start to end) to values
                         }.toMap(),
                 )
             }

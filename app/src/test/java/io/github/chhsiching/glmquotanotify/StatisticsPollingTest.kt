@@ -64,4 +64,98 @@ class StatisticsPollingTest {
         model.close()
     }
 
+    @Test
+    fun `reopening a recent range on a new day requests the new dates`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        model.openStatisticsPage()
+        model.selectStatisticsRange(1)
+        runCurrent()
+        model.closeStatisticsPage()
+        clock.advance(Duration.ofDays(1))
+        api.script(GlmCall.USAGE_DETAIL_DAYS, """
+            {"code":200,"data":{"summary":{"totalCredits":{"value":9999}},
+             "modelUsage":{"xTime":["2026-11-27"],"modelDataList":[]}}}
+        """.trimIndent())
+        model.openStatisticsPage()
+        runCurrent()
+        assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(9999.0)
+        assertThat(api.requests.filter { it.call == GlmCall.USAGE_DETAIL_DAYS }.takeLast(2).first().query["startTime"])
+            .isEqualTo("2026-11-21 00:00:00")
+        model.close()
+    }
+
+    @Test
+    fun `slow history cannot stop allowance polling or leak across accounts`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val firstApi = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        firstApi.delayNext(GlmCall.USAGE_DETAIL_DAYS, 120_000)
+        model.openStatisticsPage()
+        model.selectStatisticsRange(1)
+        runCurrent()
+        val before = firstApi.requests.count { it.call == GlmCall.ALLOWANCES }
+        clock.advance(Duration.ofMinutes(1))
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertThat(firstApi.requests.count { it.call == GlmCall.ALLOWANCES }).isGreaterThan(before)
+
+        model.openAccountPage()
+        model.editName("second")
+        model.pasteKey("second-fake-key")
+        runCurrent()
+        val secondApi = graph.apiFor("second-fake-key") as FakeGlmApi
+        secondApi.script(GlmCall.USAGE_DETAIL_DAYS, """
+            {"code":200,"data":{"summary":{"totalCredits":{"value":1234}},
+             "modelUsage":{"xTime":["2026-11-26"],"modelDataList":[]}}}
+        """.trimIndent())
+        model.submitAccount()
+        runCurrent()
+        model.openStatisticsPage()
+        runCurrent()
+        assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(1234.0)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertThat(model.account?.name).isEqualTo("second")
+        assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(1234.0)
+        model.close()
+    }
+
+    @Test
+    fun `resuming with a different account discards the former range`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        model.openAccountPage()
+        model.editName("second")
+        model.pasteKey("second-fake-key")
+        runCurrent()
+        val secondApi = graph.apiFor("second-fake-key") as FakeGlmApi
+        secondApi.script(GlmCall.USAGE_DETAIL_DAYS, """
+            {"code":200,"data":{"summary":{"totalCredits":{"value":1234}},
+             "modelUsage":{"xTime":["2026-11-26"],"modelDataList":[]}}}
+        """.trimIndent())
+        model.submitAccount()
+        runCurrent()
+        model.openStatisticsPage()
+        model.selectStatisticsRange(1)
+        runCurrent()
+        assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(1234.0)
+
+        model.close()
+        model.open()
+        runCurrent()
+        assertThat(model.account?.key).isEqualTo(FakeGlmApi.DEFAULT_KEY)
+        assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(28200.0)
+        model.close()
+    }
+
 }

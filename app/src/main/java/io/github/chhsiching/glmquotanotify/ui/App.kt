@@ -28,6 +28,7 @@ import io.github.chhsiching.glmquotanotify.forecast.Forecast
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
+import io.github.chhsiching.glmquotanotify.statistics.PeriodUsage
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.accountId
@@ -134,6 +135,7 @@ class AppModel(
     private var pollingJob: Job? = null
     private var freshnessJob: Job? = null
     private var dailyJob: Job? = null
+    private var periodJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
     var serverNow by mutableStateOf(graph.clock.now())
@@ -171,6 +173,72 @@ class AppModel(
     var dailyUsage by mutableStateOf<DailyUsage?>(null)
         private set
 
+    var statisticsRange by mutableStateOf(0)
+        private set
+    var statisticsStep by mutableStateOf(0)
+        private set
+    var periodUsage by mutableStateOf<PeriodUsage?>(null)
+        private set
+
+    fun selectStatisticsRange(range: Int) {
+        if (range !in 0..2) return
+        statisticsRange = range
+        statisticsStep = 0
+        periodJob?.cancel()
+        periodUsage = null
+        if (range == 0) requestDailyUsage() else requestPeriodUsage()
+    }
+
+    fun stepStatistics(delta: Int) {
+        val max = when (statisticsRange) { 1 -> 7; 2 -> 1; else -> return }
+        val step = (statisticsStep + delta).coerceIn(0, max)
+        if (step == statisticsStep) return
+        statisticsStep = step
+        periodJob?.cancel()
+        periodUsage = null
+        requestPeriodUsage()
+    }
+
+    fun openTodayStatisticsPage() {
+        selectStatisticsRange(0)
+        openStatisticsPage()
+    }
+
+    private fun ensurePeriodUsage() {
+        val days = if (statisticsRange == 1) 7L else 30L
+        val end = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDate().minusDays(days * statisticsStep)
+        if (periodUsage?.end != end) {
+            periodJob?.cancel()
+            periodUsage = null
+            requestPeriodUsage()
+        }
+    }
+
+    private fun requestPeriodUsage() {
+        val current = account ?: return
+        val range = statisticsRange
+        val step = statisticsStep
+        if (range == 0) return
+        periodJob = scope.launch {
+            val now = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDateTime()
+            val days = if (range == 1) 7L else 30L
+            val start = now.toLocalDate().minusDays(days - 1 + days * step)
+            val endDate = start.plusDays(days - 1)
+            val end = if (step == 0) now else endDate.plusDays(1).atStartOfDay().minusSeconds(1)
+            val priorStart = start.minusDays(days)
+            val priorEnd = start.atStartOfDay().minusSeconds(1)
+            val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            val api = graph.apiFor(current.key)
+            val detail = api.usageDetailDays(start.atStartOfDay().format(fmt), end.format(fmt)).valueOrNull()
+            val previous = api.usageDetailDays(priorStart.atStartOfDay().format(fmt), priorEnd.format(fmt)).valueOrNull()
+            val models = api.modelUsage(start.atStartOfDay().format(fmt), end.format(fmt)).valueOrNull()
+            val previousModels = api.modelUsage(priorStart.atStartOfDay().format(fmt), priorEnd.format(fmt)).valueOrNull()
+            if (account == current && statisticsRange == range && statisticsStep == step) {
+                periodUsage = PeriodUsage(start, endDate, detail, models, previous, previousModels)
+            }
+        }
+    }
+
     var statisticsTokens by mutableStateOf(false)
         private set
     var statisticsByType by mutableStateOf(false)
@@ -192,7 +260,14 @@ class AppModel(
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
         graph.poller.restoreClock()
-        account = graph.store.accounts().firstOrNull()
+        val storedAccount = graph.store.accounts().firstOrNull()
+        if (account != storedAccount) {
+            dailyJob?.cancel()
+            periodJob?.cancel()
+            dailyUsage = null
+            periodUsage = null
+        }
+        account = storedAccount
         if (account != null) {
             val current = account!!
             dailyUsage = graph.store.dailyUsage(current)?.takeIf {
@@ -204,6 +279,7 @@ class AppModel(
             poll()
             startPolling()
             requestDailyUsage(force = true)
+            if (screen == Screen.STATISTICS && statisticsRange != 0) ensurePeriodUsage()
         }
     }
 
@@ -242,6 +318,7 @@ class AppModel(
         refreshJob?.cancel()
         submitJob?.cancel()
         dailyJob?.cancel()
+        periodJob?.cancel()
     }
 
     /** The refresh action: poll again with the account's key. */
@@ -289,7 +366,7 @@ class AppModel(
     fun openStatisticsPage() {
         if (hasAccount) {
             screen = Screen.STATISTICS
-            requestDailyUsage()
+            if (statisticsRange == 0) requestDailyUsage() else ensurePeriodUsage()
         }
     }
 
@@ -409,6 +486,8 @@ class AppModel(
             pollingJob?.cancel()
             refreshJob?.cancel()
             dailyJob?.cancel()
+            periodJob?.cancel()
+            periodUsage = null
             dailyUsage = null
             account = Account(name = name, key = key)
             refused = null
