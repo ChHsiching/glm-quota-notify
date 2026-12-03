@@ -151,4 +151,42 @@ class PeakAndFailureAlertsTest {
         graph.poller.poll(account)
         assertThat(notifier.recorded.count { it.title == "10 分钟后进入高峰时段" }).isEqualTo(2)
     }
+    @Test
+    fun `poll alerts respect mode settings and notification permission`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val account = graph.store.accounts().single()
+        val clock = graph.clock as FixedClock
+        clock.set(Instant.parse("2026-11-26T05:50:00Z"))
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val recorder = RecordingNotifier()
+        var permission = true
+        val platform = object : io.github.chhsiching.glmquotanotify.notify.Notifier {
+            override fun canPost(channel: String) = permission
+            override suspend fun post(notification: io.github.chhsiching.glmquotanotify.notify.GqnNotification) = recorder.post(notification)
+        }
+        val poller = io.github.chhsiching.glmquotanotify.poller.AlertingPoller(
+            io.github.chhsiching.glmquotanotify.poller.DefaultPoller(clock, graph.store, graph.apiFor),
+            io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts(graph.store, platform),
+        )
+        graph.store.saveMonitoringMode(io.github.chhsiching.glmquotanotify.service.MonitoringMode.ON_DEMAND)
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        poller.poll(account)
+        poller.poll(account)
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.KeyRefused("令牌已过期或验证不正确"))
+        poller.poll(account)
+        graph.store.saveMonitoringMode(io.github.chhsiching.glmquotanotify.service.MonitoringMode.RESIDENT)
+        graph.store.saveAlertSettings(graph.store.alertSettings().copy(enabled = false))
+        poller.poll(account)
+        graph.store.saveAlertSettings(graph.store.alertSettings().copy(enabled = true))
+        permission = false
+        poller.poll(account)
+        assertThat(recorder.recorded).isEmpty()
+        permission = true
+        poller.poll(account)
+        assertThat(recorder.recorded.map { it.title }).containsExactly("Key 已失效", "10 分钟后进入高峰时段").inOrder()
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        poller.poll(account)
+        poller.poll(account)
+        assertThat(recorder.recorded.count { it.title == "无法更新额度" }).isEqualTo(1)
+    }
 }
