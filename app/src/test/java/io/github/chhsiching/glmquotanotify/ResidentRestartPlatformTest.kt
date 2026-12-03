@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
+import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -30,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import io.github.chhsiching.glmquotanotify.store.Store
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -141,12 +144,13 @@ class ResidentRestartPlatformTest {
         val graph = GqnGraph(base.clock, base.notifier, base.store, base.poller, base.plan, control, base.apiFor, resets = base.resets)
         ResidentForegroundService.graphProvider = { graph }
         try {
-            for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED)) {
                 val intent = Intent(action).setPackage(context.packageName)
                 val resolved = context.packageManager.queryBroadcastReceivers(intent, 0)
                     .firstOrNull { it.activityInfo.name.endsWith("ResidentRecoveryReceiver") }
                 assertThat(resolved).isNotNull()
-                val receiver = Class.forName(resolved!!.activityInfo.name).getDeclaredConstructor().newInstance() as android.content.BroadcastReceiver
+                assertThat(resolved!!.activityInfo.exported).isFalse()
+                val receiver = Class.forName(resolved.activityInfo.name).getDeclaredConstructor().newInstance() as android.content.BroadcastReceiver
                 context.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_EXPORTED)
                 try {
                     latch = CountDownLatch(1)
@@ -199,6 +203,74 @@ class ResidentRestartPlatformTest {
         } finally {
             service.destroy()
             control.stop()
+            ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
+        }
+    }
+
+    @Test
+    fun `missing exact alarm access is visible and opens its system setting`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val startable = object : ContextWrapper(context) {
+            override fun startForegroundService(service: Intent): ComponentName = ComponentName(context, ResidentForegroundService::class.java)
+            override fun stopService(name: Intent): Boolean = true
+        }
+        val control = AndroidMonitorService(startable)
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        try {
+            control.start(MonitoringMode.RESIDENT)
+            assertThat(control.exactAlarmAllowed).isFalse()
+            assertThat(control.watchdogArmed).isFalse()
+            assertThat(shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms).isEmpty()
+            control.openExactAlarmSettings()
+            val setting = shadowOf(context as Application).nextStartedActivity
+            assertThat(setting.action).isEqualTo(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+            assertThat(setting.dataString).isEqualTo("package:${context.packageName}")
+        } finally {
+            control.stop()
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        }
+    }
+
+    @Test
+    fun `a stale watchdog delivery cannot start On-demand monitoring`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val base = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val checked = CountDownLatch(1)
+        val store = object : Store by base.store {
+            override suspend fun monitoringMode(): MonitoringMode = base.store.monitoringMode().also { checked.countDown() }
+        }
+        val afterDelivery = AtomicBoolean(false)
+        val started = CountDownLatch(1)
+        val startable = object : ContextWrapper(context) {
+            override fun startForegroundService(service: Intent): ComponentName {
+                if (afterDelivery.get()) started.countDown()
+                return ComponentName(context, ResidentForegroundService::class.java)
+            }
+            override fun stopService(name: Intent): Boolean = true
+        }
+        val control = AndroidMonitorService(startable)
+        val graph = GqnGraph(base.clock, base.notifier, store, base.poller, base.plan, control, base.apiFor, resets = base.resets)
+        val receiver = WatchdogReceiver()
+        context.registerReceiver(receiver, IntentFilter(WatchdogReceiver.ACTION), Context.RECEIVER_NOT_EXPORTED)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        ResidentForegroundService.graphProvider = { graph }
+        try {
+            control.start(MonitoringMode.RESIDENT)
+            val manager = context.getSystemService(AlarmManager::class.java)
+            val alarm = shadowOf(manager).peekNextScheduledAlarm()
+            runBlocking { store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
+            afterDelivery.set(true)
+            shadowOf(manager).fireAlarm(alarm)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertThat(checked.await(3, TimeUnit.SECONDS)).isTrue()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (control.watchdogArmed && System.nanoTime() < deadline) Thread.yield()
+            assertThat(control.watchdogArmed).isFalse()
+            assertThat(started.count).isEqualTo(1)
+            assertThat(shadowOf(manager).scheduledAlarms).isEmpty()
+        } finally {
+            control.stop()
+            context.unregisterReceiver(receiver)
             ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
         }
     }

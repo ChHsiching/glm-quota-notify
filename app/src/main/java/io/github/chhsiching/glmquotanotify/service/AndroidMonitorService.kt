@@ -149,7 +149,7 @@ class AndroidMonitorService(private val context: Context) : MonitorService {
     private companion object { const val FALLBACK_JOB_ID = 10721 }
 }
 
-/** Android foreground service. Restart triggers are attached by the survival ticket. */
+/** The single foreground owner of Resident polling and its restart observations. */
 class ResidentForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var graph: GqnGraph
@@ -271,7 +271,9 @@ class DegradedPollJobService : JobService() {
             if (graph.store.monitoringMode() == MonitoringMode.RESIDENT && control?.running != true &&
                 control?.schedule?.appVisible != true) {
                 graph.poller.restoreClock()
-                pollConfiguredOnce(graph.store, graph.poller)
+                pollConfiguredOnce(graph.store, graph.poller) { account, sample ->
+                    graph.store.recordResidentPoll(account, sample.fetchedAt, java.time.Duration.ofMinutes(15))
+                }
             }
             jobFinished(params, false)
         }

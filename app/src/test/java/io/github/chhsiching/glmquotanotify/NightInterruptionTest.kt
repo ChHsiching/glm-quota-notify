@@ -54,4 +54,35 @@ class NightInterruptionTest {
         reopened.close()
         graph.service.stop()
     }
+
+    @Test
+    fun `removing the last account does not turn time without an account into an interruption`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), residentScope = backgroundScope)
+        val clock = graph.clock as FixedClock
+        val account = graph.store.accounts().single()
+        clock.set(Instant.parse("2026-11-25T17:10:00Z"))
+        val first = AppModel(graph, backgroundScope)
+        first.open()
+        runCurrent()
+        clock.advance(Duration.ofMinutes(1))
+        advanceTimeBy(60_000)
+        runCurrent()
+        first.close()
+        graph.poller.removeAccount(account)
+        graph.service.stop()
+        clock.advance(Duration.ofHours(3).plusMinutes(11))
+        graph.store.addAccount(account.name, account.key)
+        graph.service.start(MonitoringMode.RESIDENT)
+        runCurrent()
+        clock.advance(Duration.ofMinutes(1))
+        advanceTimeBy(60_000)
+        runCurrent()
+        clock.set(Instant.parse("2026-11-26T01:30:00Z"))
+        val reopened = AppModel(graph, backgroundScope)
+        reopened.open()
+        runCurrent()
+        assertThat(reopened.nightInterruption).isNull()
+        reopened.close()
+        graph.service.stop()
+    }
 }

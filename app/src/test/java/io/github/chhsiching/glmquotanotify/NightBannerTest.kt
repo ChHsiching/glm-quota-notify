@@ -24,8 +24,8 @@ class NightBannerTest {
     fun `the monitor names the observed night gap and opens Self-check`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         runBlocking {
-            graph.store.recordResidentPoll(Instant.parse("2026-11-25T17:10:00Z"), Duration.ofMinutes(1))
-            graph.store.recordResidentPoll(Instant.parse("2026-11-25T20:22:00Z"), Duration.ofMinutes(1))
+            graph.store.recordResidentPoll(graph.store.accounts().single(), Instant.parse("2026-11-25T17:10:00Z"), Duration.ofMinutes(1))
+            graph.store.recordResidentPoll(graph.store.accounts().single(), Instant.parse("2026-11-25T20:22:00Z"), Duration.ofMinutes(1))
         }
         var opened = false
         compose.setContent { App(graph, onOpenSelfCheck = { opened = true }) }

@@ -3,7 +3,6 @@ package io.github.chhsiching.glmquotanotify.service
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

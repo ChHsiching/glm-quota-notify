@@ -78,18 +78,36 @@ class FileAccountStore(
         check(sampleDb.insertWithOnConflict("survival_state", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
     }
 
-    override suspend fun recordResidentPoll(at: Instant, nextInterval: java.time.Duration) = mutex.withLock {
-        val state = readSurvival(); state.recordPoll(at, nextInterval); writeSurvival(state)
+    override suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (accountId(account) in removedAccounts) return@withLock
+            val state = readSurvival()
+            state.recordPoll(at, nextInterval)
+            writeSurvival(state)
+        }
     }
-    override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = mutex.withLock {
-        val state = readSurvival(); val result = state.takeLastNight(now); if (result != null) writeSurvival(state); result
+
+    override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val state = readSurvival()
+            val result = state.takeLastNight(now)
+            if (result != null) writeSurvival(state)
+            result
+        }
     }
-    override suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) = mutex.withLock {
-        val state = readSurvival(); state.recordStart(start); writeSurvival(state)
+
+    override suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val state = readSurvival()
+            state.recordStart(start)
+            writeSurvival(state)
+        }
     }
-    override suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = mutex.withLock {
-        readSurvival().startsSince(from)
+
+    override suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = withContext(Dispatchers.IO) {
+        mutex.withLock { readSurvival().startsSince(from) }
     }
+
     override suspend fun monitoringMode(): MonitoringMode = mutex.withLock {
         val value = sampleDb.rawQuery("SELECT mode FROM monitoring_settings WHERE id = 1", null).use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -98,10 +116,20 @@ class FileAccountStore(
     }
 
     override suspend fun saveMonitoringMode(mode: MonitoringMode) = mutex.withLock {
-        val values = ContentValues().apply { put("id", 1); put("mode", mode.name) }
-        check(sampleDb.insertWithOnConflict("monitoring_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
-        if (mode == MonitoringMode.ON_DEMAND) { val state = readSurvival(); state.interruptContinuity(); writeSurvival(state) }
-        Unit
+        val db = sampleDb
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply { put("id", 1); put("mode", mode.name) }
+            check(db.insertWithOnConflict("monitoring_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+            if (mode == MonitoringMode.ON_DEMAND) {
+                val state = readSurvival()
+                state.interruptContinuity()
+                writeSurvival(state)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun readListRead(db: SQLiteDatabase, id: String): ResetListRead? =
@@ -350,6 +378,7 @@ class FileAccountStore(
                 }
                 file.parentFile?.mkdirs()
                 file.writeText(JsonArray(kept).toString())
+                if (kept.isEmpty()) { val state = readSurvival(); state.interruptContinuity(); writeSurvival(state) }
                 usage.remove(id)
                 val selection = File(dir, "selected-account")
                 if (selection.exists() && selection.readText().trim() == id) selection.delete()
