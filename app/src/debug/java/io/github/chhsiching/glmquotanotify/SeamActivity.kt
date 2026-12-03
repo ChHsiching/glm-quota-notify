@@ -11,6 +11,7 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
+import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,28 @@ class SeamActivity : ComponentActivity() {
                                         "30d" -> model.selectStatisticsRange(2)
                                     }
                                     repeat(step.coerceIn(0, 7)) { model.stepStatistics(1) }
+                                    return@launch
+                                }
+                                delay(50)
+                            }
+                        }
+                    }
+                    if (open == "win" || open == "cyc") {
+                        model.configureRecordStatistics(record = true, twelveWeeks = false)
+                        runnerScope.launch {
+                            repeat(200) {
+                                if (model.hasAccount) {
+                                    model.openStatisticsPage()
+                                    val kind = if (open == "win") PeriodKind.FIVE_HOUR else PeriodKind.WEEKLY
+                                    val index = intent.getStringExtra(if (open == "win") "w" else "c")?.toIntOrNull() ?: 0
+                                    repeat(200) {
+                                        val records = model.recordHistory.filter { it.kind == kind }.let { entries ->
+                                            if (kind == PeriodKind.FIVE_HOUR) entries.sortedByDescending { it.start }
+                                            else entries.sortedBy { it.start }
+                                        }
+                                        records.getOrNull(index)?.let { model.openRecord(it); return@launch }
+                                        delay(50)
+                                    }
                                     return@launch
                                 }
                                 delay(50)

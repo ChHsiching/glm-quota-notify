@@ -2,6 +2,7 @@ package io.github.chhsiching.glmquotanotify.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,34 +45,30 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RecordPage(model: AppModel) {
+internal fun RecordPage(model: AppModel, kind: Int, onKind: (Int) -> Unit, range: Int, onRange: (Int) -> Unit) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val scale = LocalDensity.current.fontScale
     val spacing = .5f + .5f * scale
-    var kind by remember { mutableIntStateOf(0) }
-    var range by remember(model.statisticsStartTwelveWeeks) {
-        mutableIntStateOf(if (model.statisticsStartTwelveWeeks) 1 else 0)
-    }
     val selectedKind = if (kind == 0) PeriodKind.FIVE_HOUR else PeriodKind.WEEKLY
     val records = model.recordHistory.filter { it.kind == selectedKind }.let {
         if (kind == 0) it.sortedByDescending(PeriodRecord::start) else it.sortedBy(PeriodRecord::start)
     }
     Column(Modifier.padding(bottom = (24 * spacing).dp)) {
-        SectionHeading(if (kind == 0) "窗口记录" else "周期记录", listOf("5 小时", "每周"), kind) { kind = it }
+        SectionHeading(if (kind == 0) "窗口记录" else "周期记录", listOf("5 小时", "每周"), kind, onSelect = onKind)
         RecordCard {
             if (records.isEmpty()) {
                 Text("暂无", Modifier.padding(16.dp), style = type.body, color = colors.textSecondary)
             } else {
                 records.forEachIndexed { index, record ->
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rowRule))
-                    HistoryRow(record, model.clock.now(), scale, spacing)
+                    HistoryRow(record, model.clock.now(), scale, spacing) { model.openRecord(record) }
                 }
             }
         }
 
         Spacer(Modifier.height(24.dp))
-        SectionHeading("浪费的积分", listOf("本周期", "近 12 周"), range, top = 0, bottom = 8) { range = it }
+        SectionHeading("浪费的积分", listOf("本周期", "近 12 周"), range, top = 0, bottom = 8, onSelect = onRange)
         val waste = if (range == 0) model.currentWaste else model.twelveWeekWaste
         WasteLedger(waste, range == 1)
         if (model.allowances?.tier == PlanTier.PRO) {
@@ -127,7 +124,7 @@ private fun SectionHeading(title: String, labels: List<String>, selected: Int, t
 }
 
 @Composable
-private fun RecordCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+internal fun RecordCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val colors = GqnTheme.colors
     Column(Modifier.fillMaxWidth().clip(shape).background(colors.card).border(1.dp, colors.cardEdge, shape), content = content)
@@ -135,7 +132,7 @@ private fun RecordCard(content: @Composable androidx.compose.foundation.layout.C
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HistoryRow(record: PeriodRecord, now: Instant, scale: Float, spacing: Float) {
+internal fun HistoryRow(record: PeriodRecord, now: Instant, scale: Float, spacing: Float, onClick: () -> Unit) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val title = if (record.kind == PeriodKind.FIVE_HOUR) windowTitle(record, now)
@@ -177,12 +174,12 @@ private fun HistoryRow(record: PeriodRecord, now: Instant, scale: Float, spacing
         }
     }
     if (scale >= 1.4f) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = (8 * spacing).dp)) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = (8 * spacing).dp)) {
             Name()
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) { Figure() }
         }
     } else {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = (8 * spacing).dp),
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = (8 * spacing).dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Name(Modifier.weight(1f))
             Figure()
@@ -235,7 +232,7 @@ private fun WasteLedger(waste: WastedCredits, twelveWeeks: Boolean) {
     }
 }
 
-private fun windowTitle(record: PeriodRecord, now: Instant): String {
+internal fun windowTitle(record: PeriodRecord, now: Instant): String {
     fun day(at: Instant): String {
         val date = at.atZone(DISPLAY_ZONE).toLocalDate()
         val today = now.atZone(DISPLAY_ZONE).toLocalDate()
@@ -250,7 +247,7 @@ private fun windowTitle(record: PeriodRecord, now: Instant): String {
     return day(record.start) + " " + Format.hm(record.start) + " 至 " + endDay + Format.hm(record.end)
 }
 
-private fun cycleTitle(record: PeriodRecord): String {
+internal fun cycleTitle(record: PeriodRecord): String {
     val start = record.start.atZone(DISPLAY_ZONE)
     val end = record.end.atZone(DISPLAY_ZONE)
     val right = if (start.month == end.month) "${end.dayOfMonth} 日" else "${end.monthValue} 月 ${end.dayOfMonth} 日"
