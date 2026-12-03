@@ -4,6 +4,13 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
+import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
+import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
+import io.github.chhsiching.glmquotanotify.statistics.periodReadings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
@@ -14,6 +21,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
+import java.time.Instant
 
 /**
  * Private storage for accounts, the last server offset, and 90 days of
@@ -35,6 +43,7 @@ class FileAccountStore(
         SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
+            execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
         }
     }
 
@@ -69,18 +78,71 @@ class FileAccountStore(
         this.usage[accountId(account)] = usage
     }
 
-    override suspend fun add(sample: Sample) = mutex.withLock {
-        val values = ContentValues().apply {
-            put("fetched", sample.fetchedAt.toEpochMilli())
-            put("data", SampleCodec.encode(sample))
+    override suspend fun add(sample: Sample) = withContext(Dispatchers.IO) { addSample(sample) }
+
+    private suspend fun addSample(sample: Sample) = mutex.withLock {
+        val db = sampleDb
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("fetched", sample.fetchedAt.toEpochMilli())
+                put("data", SampleCodec.encode(sample))
+            }
+            db.insertOrThrow("samples", null, values)
+            val age = 90L * 24 * 60 * 60 * 1000
+            db.rawQuery("SELECT data FROM samples WHERE fetched < (SELECT MAX(fetched) FROM samples) - ? ORDER BY fetched, id",
+                arrayOf(age.toString())).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val old = SampleCodec.decode(cursor.getString(0))
+                    old.periodReadings().forEach { point ->
+                        val row = ContentValues().apply {
+                            put("account", old.accountId)
+                            put("kind", point.kind.name)
+                            put("fetched", point.at.toEpochMilli())
+                            if (point.reset == null) putNull("reset") else put("reset", point.reset.toEpochMilli())
+                            put("capacity", point.capacity)
+                            put("remaining", point.remaining)
+                        }
+                        check(db.insertWithOnConflict("folded_points", null, row, SQLiteDatabase.CONFLICT_REPLACE) != -1L) {
+                            "Could not fold a Sample"
+                        }
+                    }
+                }
+            }
+            db.execSQL("DELETE FROM samples WHERE fetched < (SELECT MAX(fetched) FROM samples) - ?", arrayOf(age))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        sampleDb.insertOrThrow("samples", null, values)
-        sampleDb.execSQL(
-            "DELETE FROM samples WHERE fetched < (SELECT MAX(fetched) FROM samples) - ?",
-            arrayOf(90L * 24 * 60 * 60 * 1000),
-        )
     }
 
+    override suspend fun recordReadings(account: Account): List<PeriodReading> =
+        withContext(Dispatchers.IO) { readRecordReadings(account) }
+
+    private suspend fun readRecordReadings(account: Account): List<PeriodReading> = mutex.withLock {
+        val db = sampleDb
+        val id = accountId(account)
+        db.beginTransaction()
+        try {
+            val points = mutableListOf<PeriodReading>()
+            db.rawQuery("SELECT kind, fetched, reset, capacity, remaining FROM folded_points WHERE account = ? ORDER BY fetched", arrayOf(id)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    points += PeriodReading(PeriodKind.valueOf(cursor.getString(0)), Instant.ofEpochMilli(cursor.getLong(1)),
+                        if (cursor.isNull(2)) null else Instant.ofEpochMilli(cursor.getLong(2)), cursor.getDouble(3), cursor.getDouble(4))
+                }
+            }
+            db.rawQuery("SELECT data FROM samples ORDER BY fetched, id", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val sample = SampleCodec.decode(cursor.getString(0))
+                    if (sample.accountId == id) points += sample.periodReadings()
+                }
+            }
+            db.setTransactionSuccessful()
+            points
+        } finally {
+            db.endTransaction()
+        }
+    }
     override fun history(): Flow<List<Sample>> = flow {
         emit(mutex.withLock {
             sampleDb.rawQuery("SELECT data FROM samples ORDER BY fetched ASC, id ASC", null).use { cursor ->
@@ -90,6 +152,28 @@ class FileAccountStore(
             }
         })
     }
+    override fun history(account: Account, from: Instant): Flow<List<Sample>> = flow {
+        val result = withContext(Dispatchers.IO) {
+            val queryContext = currentCoroutineContext()
+            mutex.withLock {
+                val id = accountId(account)
+                sampleDb.rawQuery(
+                    "SELECT data FROM samples WHERE fetched >= ? ORDER BY fetched ASC, id ASC",
+                    arrayOf(from.toEpochMilli().toString()),
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            queryContext.ensureActive()
+                            val sample = SampleCodec.decode(cursor.getString(0))
+                            if (sample.accountId == id) add(sample)
+                        }
+                    }
+                }
+            }
+        }
+        emit(result)
+    }
+
     override suspend fun latestSuccessful(account: Account): Sample? = mutex.withLock {
         val id = accountId(account)
         var latest: Sample? = null

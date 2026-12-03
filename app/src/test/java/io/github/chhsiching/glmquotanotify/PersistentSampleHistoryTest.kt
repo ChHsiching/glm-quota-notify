@@ -69,4 +69,24 @@ class PersistentSampleHistoryTest {
         assertThat(last?.fetchedAt).isEqualTo(scenario.now)
         assertThat(last?.allowances).isEqualTo(allowances)
     }
+
+    @Test
+    fun `a bounded account history reads only that account and time range after reopening`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val allowances = (graph.apiFor(FakeGlmApi.DEFAULT_KEY).allowances() as GlmResult.Ok).value
+        val dir = File("build/tmp/samples-range-${System.nanoTime()}")
+        val store = FileAccountStore(dir, cipher)
+        val first = Account("first", "fake-first")
+        val second = Account("second", "fake-second")
+        store.add(first, Sample(scenario.now.minusSeconds(1), allowances, null))
+        store.add(first, Sample(scenario.now, allowances, null))
+        store.add(second, Sample(scenario.now.plusSeconds(30), allowances, null))
+        store.add(first, Sample(scenario.now.plusSeconds(60), allowances, null))
+
+        val reopened = FileAccountStore(dir, cipher)
+        assertThat(reopened.history(first, scenario.now).first().map { it.fetchedAt })
+            .containsExactly(scenario.now, scenario.now.plusSeconds(60)).inOrder()
+    }
+
 }

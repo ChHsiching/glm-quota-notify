@@ -24,14 +24,20 @@ import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
+import io.github.chhsiching.glmquotanotify.forecast.Forecast
+import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
+import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
+import io.github.chhsiching.glmquotanotify.statistics.WastedCredits
+import io.github.chhsiching.glmquotanotify.statistics.wasteFor
 import io.github.chhsiching.glmquotanotify.statistics.PeriodUsage
 import io.github.chhsiching.glmquotanotify.statistics.HourlyDay
 import io.github.chhsiching.glmquotanotify.statistics.HourlyDistribution
 import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -39,12 +45,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -139,10 +148,16 @@ class AppModel(
     private var pollingJob: Job? = null
     private var freshnessJob: Job? = null
     private var dailyJob: Job? = null
+    private var recordJob: Job? = null
+    private var recordAccount: Account? = null
     private var periodJob: Job? = null
     private var hourlyJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
+    var serverNow by mutableStateOf(graph.clock.now())
+        private set
+    var forecast by mutableStateOf<Forecast?>(null)
+        private set
     var stale by mutableStateOf(false)
         private set
     var planSample by mutableStateOf<Sample?>(null)
@@ -173,6 +188,22 @@ class AppModel(
 
     var dailyUsage by mutableStateOf<DailyUsage?>(null)
         private set
+
+    var recordHistory by mutableStateOf<List<PeriodRecord>>(emptyList())
+        private set
+    var currentWaste by mutableStateOf(WastedCredits(0.0, 0.0, 0.0, 0.0))
+        private set
+    var twelveWeekWaste by mutableStateOf(WastedCredits(0.0, 0.0, 0.0, 0.0))
+        private set
+    var statisticsStartRecord by mutableStateOf(false)
+        private set
+    var statisticsStartTwelveWeeks by mutableStateOf(false)
+        private set
+
+    fun configureRecordStatistics(record: Boolean, twelveWeeks: Boolean) {
+        statisticsStartRecord = record
+        statisticsStartTwelveWeeks = twelveWeeks
+    }
 
     var statisticsRange by mutableStateOf(0)
         private set
@@ -309,6 +340,7 @@ class AppModel(
         graph.poller.restoreClock()
         val storedAccount = graph.store.accounts().firstOrNull()
         if (account != storedAccount) {
+            clearRecordData()
             dailyJob?.cancel()
             periodJob?.cancel()
             hourlyJob?.cancel()
@@ -336,6 +368,7 @@ class AppModel(
     }
 
     private suspend fun loadLastSample(current: Account) {
+        forecast = null
         lastSuccessfulSample = graph.store.latestSuccessful(current)
         allowances = lastSuccessfulSample?.allowances
         refreshedAt = lastSuccessfulSample?.fetchedAt
@@ -369,6 +402,7 @@ class AppModel(
         refreshJob?.cancel()
         submitJob?.cancel()
         dailyJob?.cancel()
+        recordJob?.cancel()
         periodJob?.cancel()
         hourlyJob?.cancel()
     }
@@ -389,7 +423,12 @@ class AppModel(
         acceptSample(graph.poller.poll(current))
     }
 
-    private fun acceptSample(sample: Sample) {
+    private suspend fun acceptSample(sample: Sample) {
+        val current = account ?: return
+        if (sample.accountId != accountId(current)) return
+        val now = clock.now()
+        val samples = graph.store.history(current, now.minusSeconds(7 * 24 * 3600 + 1800)).first()
+        if (account != current) return
         lastError = sample.error
         if (sample.allowances != null) {
             lastSuccessfulSample = sample
@@ -399,13 +438,16 @@ class AppModel(
         } else if (sample.error is GlmError.KeyRefused) {
             refused = sample.error.message
         }
+        forecast = estimateForecast(samples, now)
         updateFreshness()
+        if (screen == Screen.STATISTICS) requestRecordData()
     }
 
     private fun updateFreshness() {
+        serverNow = clock.now()
         val last = lastSuccessfulSample
         val since = last?.fetchedAt ?: monitoringStartedAt
-        stale = since != null && !clock.now().isBefore(since.plusSeconds(120))
+        stale = since != null && !serverNow.isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
     }
 
@@ -416,9 +458,38 @@ class AppModel(
                 ensurePeriodUsage()
                 if (hourlyUsage == null) requestHourlyUsage()
             }
+            requestRecordData()
         }
     }
 
+    private fun requestRecordData() {
+        val current = account ?: return
+        recordJob?.cancel()
+        if (recordAccount != current) {
+            clearRecordData()
+            recordAccount = current
+        }
+        recordJob = scope.launch {
+            val now = graph.clock.now()
+            val data = withContext(Dispatchers.IO) {
+                val history = graph.store.records(current, now)
+                Triple(history, wasteFor(history, now, false), wasteFor(history, now, true))
+            }
+            if (account == current) {
+                recordHistory = data.first
+                currentWaste = data.second
+                twelveWeekWaste = data.third
+            }
+        }
+    }
+
+    private fun clearRecordData() {
+        recordJob?.cancel()
+        recordAccount = null
+        recordHistory = emptyList()
+        currentWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
+        twelveWeekWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
+    }
     private fun requestDailyUsage(force: Boolean = false) {
         if (force) dailyJob?.cancel()
         if (dailyJob?.isActive == true) return
@@ -542,6 +613,7 @@ class AppModel(
             periodUsage = null
             dailyUsage = null
             hourlyUsage = null
+            clearRecordData()
             account = Account(name = name, key = key)
             refused = null
             lastError = null

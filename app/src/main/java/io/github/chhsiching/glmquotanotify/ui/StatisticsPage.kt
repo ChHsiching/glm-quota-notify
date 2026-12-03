@@ -44,7 +44,7 @@ fun StatisticsPage(model: AppModel) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
-    var record by remember { mutableStateOf(false) }
+    var record by remember(model.statisticsStartRecord) { mutableStateOf(model.statisticsStartRecord) }
     val range = model.statisticsRange
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHead(title = "统计", onBack = model::closeStatisticsPage,
@@ -56,7 +56,7 @@ fun StatisticsPage(model: AppModel) {
             }
             Text(if (record) "记录" else "用量", modifier = Modifier.padding(top = 16.dp), style = type.display, color = colors.textPrimary)
             if (record) {
-                Text("暂无", modifier = Modifier.padding(top = 16.dp), style = type.body, color = colors.textSecondary)
+                RecordPage(model)
             } else {
                 if (LocalDensity.current.fontScale >= 1.4f) {
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp)) {

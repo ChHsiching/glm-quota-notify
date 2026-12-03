@@ -10,6 +10,7 @@ import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
+import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.ui.App
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * The on-device runner of the debug build: it takes the intent extra
@@ -48,17 +50,23 @@ class SeamActivity : ComponentActivity() {
         val fail = intent.getStringExtra(EXTRA_FAIL)
         val measure = intent.getStringExtra("zm")
         val grouping = intent.getStringExtra("zby")
+        val tab = intent.getStringExtra("ztab")
+        val waste = intent.getStringExtra("zwaste")
         val range = intent.getStringExtra("zrange")
         val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
         val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
         if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
+        if (!firstRun && scenario.events.isNotEmpty()) {
+            runBlocking { scenario.seedSamples(graph.store, graph.store.accounts().first()) }
+        }
         setContent {
             App(
                 graph,
                 onModel = { model ->
                     if (open == "stats") {
                         model.configureStatistics(measure == "tokens", grouping == "type")
+                        model.configureRecordStatistics(tab == "record", waste == "w12")
                         runnerScope.launch {
                             repeat(100) {
                                 if (model.hasAccount) {

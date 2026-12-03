@@ -182,6 +182,7 @@ scenario and the extras, waits for the screen to settle, and captures into
 `<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
 touches `emulator-5554` (the owner's emulator). The optional `height=DP`
 sets a taller 400 dp-wide display for a full-page, 200% text comparison.
+The optional `scroll=tail` captures the bottom when the emulator caps that height.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
@@ -210,8 +211,9 @@ One Gradle module, `app`; the boundaries are packages under
   belongs to ticket #20.
 - `store` — `Store`: accounts and their Samples. `FileAccountStore` keeps
   encrypted account keys in a JSON file and Samples in private SQLite storage
-  for 90 days. A SHA-256 digest identifies the account in Samples; no key is
-  stored with them. Folding older Samples into curves belongs to ticket #17.
+  for 90 days. Older Samples are folded transactionally into account-scoped
+  window and cycle curves before deletion. A SHA-256 digest identifies the
+  account in Samples and curves; no key is stored with them.
 - `plan` — `Plan` and `ResetPlan`: the algorithm's answer on a Reset in hand.
 - `notify` — `Notifier` and `GqnNotification` (channel, title, text, actions).
 - `service` — `MonitorService` and `MonitoringMode` (the specialUse
@@ -242,7 +244,11 @@ is a JSON file in `scenarios/` at the repository root — `id`, `now` (+08:00),
 drives the JVM tests and the on-device runner. `scenarios/normal.json`
 reproduces the prototype's `state=normal`; `scenarios/badkey.json` holds the
 `state=badkey` numbers (the key's refusal itself is what the runner's `fail`
-extra stages). `scenarios/stale.json` supplies the stale-state values and the
+extra stages). `forecast-normal`, `forecast-low`,
+`forecast-crit`, `forecast-pace`, `forecast-out`, and `forecast-idle` carry
+the monitor states of ticket #6. A negative event with `windowRemaining` and
+optional `weeklyRemaining` seeds an earlier Sample for that scenario's own
+account; the current response is still fetched through the fake API. `scenarios/stale.json` supplies the stale-state values and the
 debug runner stages twelve minutes without an answer. The debug build
 (`applicationId` with the `.debug` suffix)
 adds `SeamActivity`: the activity shows the same `App()` on the fake graph,
@@ -253,6 +259,8 @@ named after the prototype's own address:
   stored account; `new` opens the account page empty, `invalid` opens it in
   the state a refused verification leaves (name 新账号, the demo key, the
   note `Key 无效`);
+- `open=stats`, `ztab=record`, `zwaste=cycle|w12` — the records page
+  and waste ledger, seeded by the shared `records` scenario.
 - `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and
   `zby=model|type` — opens the corresponding usage trend. The `statistics_ranges`
   scenario supplies the prototype's fixed figures for the recent ranges and an
