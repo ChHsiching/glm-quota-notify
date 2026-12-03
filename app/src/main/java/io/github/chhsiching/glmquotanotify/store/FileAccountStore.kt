@@ -7,8 +7,9 @@ import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.periodReadings
-import java.time.Instant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
+import java.time.Instant
 
 /**
  * Private storage for accounts, the last server offset, and 90 days of
@@ -150,6 +152,28 @@ class FileAccountStore(
             }
         })
     }
+    override fun history(account: Account, from: Instant): Flow<List<Sample>> = flow {
+        val result = withContext(Dispatchers.IO) {
+            val queryContext = currentCoroutineContext()
+            mutex.withLock {
+                val id = accountId(account)
+                sampleDb.rawQuery(
+                    "SELECT data FROM samples WHERE fetched >= ? ORDER BY fetched ASC, id ASC",
+                    arrayOf(from.toEpochMilli().toString()),
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            queryContext.ensureActive()
+                            val sample = SampleCodec.decode(cursor.getString(0))
+                            if (sample.accountId == id) add(sample)
+                        }
+                    }
+                }
+            }
+        }
+        emit(result)
+    }
+
     override suspend fun latestSuccessful(account: Account): Sample? = mutex.withLock {
         val id = accountId(account)
         var latest: Sample? = null

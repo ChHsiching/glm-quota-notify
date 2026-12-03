@@ -2,7 +2,9 @@ package io.github.chhsiching.glmquotanotify.graph
 
 import android.app.ActivityManager
 import android.content.Context
+import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.GlmApi
+import io.github.chhsiching.glmquotanotify.api.GlmJson
 import io.github.chhsiching.glmquotanotify.api.OkHttpGlmApi
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.clock.SystemClock
@@ -10,8 +12,10 @@ import io.github.chhsiching.glmquotanotify.notify.Notifier
 import io.github.chhsiching.glmquotanotify.plan.Plan
 import io.github.chhsiching.glmquotanotify.poller.DefaultPoller
 import io.github.chhsiching.glmquotanotify.poller.Poller
+import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.FakeStore
+import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.seam.Scenario
@@ -20,6 +24,8 @@ import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.FileAccountStore
 import io.github.chhsiching.glmquotanotify.store.KeystoreCipher
 import io.github.chhsiching.glmquotanotify.store.Store
+import io.github.chhsiching.glmquotanotify.store.accountId
+import kotlinx.serialization.json.JsonPrimitive
 
 /** The app's boundaries, wired once for the phone or for the test seam. */
 class GqnGraph(
@@ -52,13 +58,42 @@ class GqnGraph(
             )
         }
 
+        /** Earlier fixture readings are scoped to the scenario account and use its quota shape. */
+        private fun scenarioSamples(scenario: Scenario, accounts: List<Account>): List<Sample> {
+            val account = accounts.firstOrNull { it.name == scenario.account.name } ?: return emptyList()
+            val envelope = scenario.account.payloads[GlmCall.ALLOWANCES] ?: return emptyList()
+            val data = GlmJson.envelopeData(envelope, strictSuccess = false) ?: return emptyList()
+            val current = GlmJson.allowances(data)
+            fun earlier(row: Allowance?, left: Double?): Allowance? {
+                if (row == null || left == null) return row
+                val cap = row.usage
+                return row.copy(
+                    remaining = left,
+                    used = cap?.minus(left),
+                    percentageUsed = if (cap != null && cap > 0) (cap - left) / cap * 100 else null,
+                )
+            }
+            return scenario.events.mapNotNull { event ->
+                if (event.offsetSeconds >= 0) return@mapNotNull null
+                val window = (event.change["windowRemaining"] as? JsonPrimitive)?.content?.toDoubleOrNull()
+                    ?: return@mapNotNull null
+                val weekly = (event.change["weeklyRemaining"] as? JsonPrimitive)?.content?.toDoubleOrNull()
+                Sample(
+                    fetchedAt = scenario.now.plusSeconds(event.offsetSeconds),
+                    allowances = current.copy(fiveHour = earlier(current.fiveHour, window), weekly = earlier(current.weekly, weekly)),
+                    resets = null,
+                    accountId = accountId(account),
+                )
+            }
+        }
+
         fun fake(
             scenario: Scenario,
             accounts: List<Account> = listOf(Account(scenario.account.name, FakeGlmApi.DEFAULT_KEY)),
         ): GqnGraph {
             val apis = mutableMapOf<String, FakeGlmApi>()
             val clock = FixedClock(scenario.now)
-            val store = FakeStore(accounts)
+            val store = FakeStore(accounts, scenarioSamples(scenario, accounts))
             val apiFor: (String) -> GlmApi = { key ->
                 apis.getOrPut(key) { FakeGlmApi(scenario, key = key, serverNow = clock::phoneNow) }
             }
