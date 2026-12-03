@@ -176,7 +176,7 @@ echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
 
 The shoot script starts the AVD headless on port 5580, installs the debug APK
 it is given, and for every argument
-`name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
+`name=scenario[,theme=light|dark][,ts=1|2][,open=account|settings][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
 sets the night mode and the font scale, starts the on-device runner with the
 scenario and the extras, waits for the screen to settle, and captures into
 `<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
@@ -184,7 +184,8 @@ touches `emulator-5554` (the owner's emulator). The optional `height=DP`
 sets a taller 400 dp-wide display for a full-page, 200% text comparison.
 The optional `scroll=tail` captures the bottom when the emulator caps that height.
 Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
-for the oldest cycle, matching the prototype addresses.
+for the oldest cycle, matching the prototype addresses. The reminder settings page
+uses `open=settings`.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \

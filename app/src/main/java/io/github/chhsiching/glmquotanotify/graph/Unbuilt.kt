@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.graph
 
 import io.github.chhsiching.glmquotanotify.notify.GqnNotification
+import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.Notifier
 import io.github.chhsiching.glmquotanotify.plan.Plan
 import io.github.chhsiching.glmquotanotify.plan.ResetPlan
@@ -30,6 +31,8 @@ class UnbuiltBoundary :
         throw UnsupportedOperationException("$what is unbuilt; its ticket builds it")
 
     override suspend fun post(notification: GqnNotification) = refuse("Notifier")
+    override suspend fun alertSettings(): AlertSettings = refuse("Store")
+    override suspend fun saveAlertSettings(settings: AlertSettings) = refuse("Store")
     override suspend fun accounts(): List<Account> = refuse("Store")
     override suspend fun addAccount(name: String, key: String) = refuse("Store")
     override suspend fun dailyUsage(account: Account): DailyUsage? = refuse("Store")
