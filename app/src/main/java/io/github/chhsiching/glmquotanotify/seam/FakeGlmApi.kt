@@ -140,7 +140,8 @@ class FakeGlmApi(
     private fun scenarioBody(call: GlmCall, range: Pair<String, String>?): String {
         val previousDate = scenario.now.atZone(DISPLAY_ZONE).toLocalDate().minusDays(1).toString()
         val previous = if (range?.first?.startsWith(previousDate) == true) scenario.account.priorDayPayloads[call] else null
-        val payload = previous ?: scenario.account.payloads[call]
+        val ranged = range?.let { scenario.account.rangePayloads[it]?.get(call) }
+        val payload = ranged ?: previous ?: scenario.account.payloads[call]
             ?: error("scenario ${scenario.id} holds no payload for ${call.jsonKey}; script one or add it")
         // JsonObject's own rendering is compact JSON, the literal body the fake answers
         return payload.toString()

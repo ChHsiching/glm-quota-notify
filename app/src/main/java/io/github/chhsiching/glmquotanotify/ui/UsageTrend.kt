@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.Layout
@@ -42,18 +45,28 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.ModelUsageEntry
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, initialByType: Boolean = false) {
-    if (detail.xTime.isEmpty()) return
+internal fun UsageTrend(
+    detail: UsageDetail,
+    initialTokens: Boolean = false,
+    initialByType: Boolean = false,
+    range: Int = 0,
+    step: Int = 0,
+    periodStart: LocalDate? = null,
+    periodEnd: LocalDate? = null,
+    onStep: (Int) -> Unit = {},
+) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
+    val spacing = 0.5f + 0.5f * textScale
     var tokens by remember(initialTokens) { mutableStateOf(initialTokens) }
     var byType by remember(initialByType) { mutableStateOf(initialByType) }
-    var selected by remember(detail) { mutableStateOf(detail.xTime.lastIndex) }
+    var selected by remember(detail, range, step) { mutableStateOf(detail.xTime.lastIndex) }
     var hidden by remember(byType) { mutableStateOf(emptySet<Int>()) }
     val names = if (byType) listOf("输入", "缓存命中", "输出") else detail.perModel.mapNotNull { it.modelName ?: it.modelCode }
     val palette = if (byType) listOf(colors.series1, colors.series3, colors.series4)
@@ -70,10 +83,29 @@ internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, ini
     }
     val chart = detail.xTime.indices.map { index -> values(index).mapIndexed { j, v -> if (j in hidden) 0.0 else v } }
     val max = (chart.maxOfOrNull { it.sum() } ?: 0.0).coerceAtLeast(1.0)
-    val chosen = selected.coerceIn(detail.xTime.indices)
-    val selectedValues = chart[chosen]
+    val chosen = if (detail.xTime.isEmpty()) 0 else selected.coerceIn(detail.xTime.indices)
+    val selectedValues = chart.getOrNull(chosen).orEmpty()
     val selectedTotal = selectedValues.sum()
     val line = colors.lineFocus
+    val today = periodEnd?.plusDays((if (range == 1) 7L else 30L) * step)
+    fun bucketDate(index: Int): LocalDate? = if (periodStart == null || periodEnd == null) null
+        else trendDate(detail.xTime[index], index, detail.xTime.size, periodStart, periodEnd)
+    fun dayLabel(date: LocalDate): String = when (date) {
+        today -> "今天"
+        today?.minusDays(1) -> "昨天"
+        else -> listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[date.dayOfWeek.value - 1]
+    }
+    fun bucketLabel(index: Int): String {
+        val raw = detail.xTime[index]
+        if (range == 0) return "今天 $raw"
+        val date = bucketDate(index) ?: return raw
+        return if (range == 1) dayLabel(date) else "${date.monthValue} 月 ${date.dayOfMonth} 日 ${dayLabel(date)}"
+    }
+    fun axisLabel(index: Int): String {
+        if (range == 0) return detail.xTime[index].take(2)
+        val date = bucketDate(index) ?: return detail.xTime[index]
+        return if (range == 1 || date == today) dayLabel(date) else date.dayOfMonth.toString()
+    }
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.fillTile).padding(12.dp),
@@ -82,7 +114,20 @@ internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, ini
             TrendSegment(listOf("积分", "Token"), if (tokens) 1 else 0) { tokens = it == 1 }
             Box(Modifier.width(1.dp).height(16.dp).background(colors.line))
             TrendSegment(listOf("模型", "类型"), if (byType) 1 else 0) { byType = it == 1 }
+            if (range != 0) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
+                    val days = if (range == 1) 7 else 30
+                    val maxStep = if (range == 1) 7 else 1
+                    StepButton(GqnIcons.Back, "前 $days 天", step < maxStep, spacing, textScale) { onStep(1) }
+                    StepButton(GqnIcons.Chevron, "后 $days 天", step > 0, spacing, textScale) { onStep(-1) }
+                }
+            }
         }
+        if (step > 0 && periodStart != null && periodEnd != null) {
+            Text("${periodStart.monthValue} 月 ${periodStart.dayOfMonth} 日至${periodEnd.monthValue} 月 ${periodEnd.dayOfMonth} 日",
+                modifier = Modifier.padding(top = 12.dp), style = type.bodyRelaxed, color = colors.textSecondary)
+        }
+        if (detail.xTime.isEmpty()) return@Column
         FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             names.forEachIndexed { index, name ->
@@ -99,15 +144,30 @@ internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, ini
             val effect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
             listOf(0f, .5f, 1f).forEach { y -> drawLine(line, Offset(0f, size.height * y), Offset(size.width, size.height * y), 1.dp.toPx(), pathEffect = effect) }
         }, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
-            detail.xTime.forEachIndexed { index, hour ->
+            detail.xTime.forEachIndexed { index, _ ->
                 val data = chart[index]
                 val total = data.sum()
                 Box(Modifier.weight(1f).fillMaxHeight()
-                    .background(if (index == chosen) colors.fillHover else Color.Transparent,
-                        RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                    .drawBehind {
+                        if (index == chosen) {
+                            val top = (20 * textScale).dp.toPx()
+                            val radius = minOf(6.dp.toPx(), size.width / 2)
+                            val outline = Path().apply {
+                                moveTo(0f, -top + radius)
+                                quadraticTo(0f, -top, radius, -top)
+                                lineTo(size.width - radius, -top)
+                                quadraticTo(size.width, -top, size.width, -top + radius)
+                                lineTo(size.width, size.height)
+                                lineTo(0f, size.height)
+                                close()
+                            }
+                            drawPath(outline, colors.fillHover)
+                        }
+                    }
                     .clickable(role = Role.Button) { selected = index }
-                    .semantics { contentDescription = "今天 $hour，${number(total)} $unit" }, contentAlignment = Alignment.BottomCenter) {
-                    Column(Modifier.fillMaxWidth().alpha(if (index == detail.xTime.lastIndex) .55f else 1f), verticalArrangement = Arrangement.Bottom) {
+                    .semantics { contentDescription = "${bucketLabel(index)}，${number(total)} $unit" }, contentAlignment = Alignment.BottomCenter) {
+                    Column(Modifier.widthIn(max = 24.dp).fillMaxWidth()
+                        .alpha(if (step == 0 && index == detail.xTime.lastIndex) .55f else 1f), verticalArrangement = Arrangement.Bottom) {
                         data.asReversed().forEachIndexed { reverse, value ->
                             if (value > 0) {
                                 val colorIndex = data.lastIndex - reverse
@@ -122,14 +182,16 @@ internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, ini
         }
         // Give tick text the chart width rather than a single, often narrower bucket.
         val factor = if (textScale >= 2) 3 else if (textScale >= 1.5f) 2 else 1
+        val every = when (range) { 1 -> factor; 2 -> 5 * factor; else -> 3 * factor }
+        val room = if (range == 1 && factor == 1) 0 else 2 * factor
         val ticks = detail.xTime.indices.filter { index ->
-            index == detail.xTime.lastIndex || (index % (3 * factor) == 0 && detail.xTime.lastIndex - index >= 2 * factor)
+            index == detail.xTime.lastIndex || (index % every == 0 && detail.xTime.lastIndex - index >= room)
         }
         Layout(
             content = {
                 Box(Modifier.background(colors.fillHover, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)))
                 ticks.forEach { index ->
-                    Text(detail.xTime[index].take(2), style = type.micro.copy(fontWeight = FontWeight(400)),
+                    Text(axisLabel(index), style = type.micro.copy(fontWeight = FontWeight(400)),
                         color = colors.textSecondary, maxLines = 1, softWrap = false)
                 }
             },
@@ -144,15 +206,21 @@ internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, ini
             layout(width, height) {
                 highlight.placeRelative(chosen * (bucket + gap), 0)
                 labels.forEachIndexed { labelIndex, label ->
-                    val center = ticks[labelIndex] * (bucket + gap) + bucket / 2
-                    label.placeRelative((center - label.width / 2).coerceIn(0, (width - label.width).coerceAtLeast(0)), 0)
+                    val index = ticks[labelIndex]
+                    val center = index * (bucket + gap) + bucket / 2
+                    val left = when (index) {
+                        0 -> 0
+                        detail.xTime.lastIndex -> width - label.width
+                        else -> center - label.width / 2
+                    }
+                    label.placeRelative(left.coerceIn(0, (width - label.width).coerceAtLeast(0)), 0)
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp).drawBehind {
             drawLine(colors.rowRule, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
         }.padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("今天 ${detail.xTime[chosen]}", style = type.label, color = colors.textPrimary)
+            Text(bucketLabel(chosen), style = type.label, color = colors.textPrimary)
             Text((if (tokens) compact(selectedTotal) else number(selectedTotal)) + " " + unit, style = type.label, color = colors.textPrimary)
         }
         names.forEachIndexed { index, name ->
@@ -173,6 +241,17 @@ internal fun UsageTrend(detail: UsageDetail, initialTokens: Boolean = false, ini
 }
 
 @Composable
+private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+    enabled: Boolean, spacing: Float, textScale: Float, onClick: () -> Unit) {
+    Box(Modifier.size((28 * spacing).dp).clip(RoundedCornerShape(6.dp))
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size((16 * textScale).dp),
+            tint = if (enabled) GqnTheme.colors.textPrimary else GqnTheme.colors.textTertiary.copy(alpha = .5f))
+    }
+}
+
+@Composable
 internal fun TrendSegment(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
@@ -187,6 +266,21 @@ internal fun TrendSegment(labels: List<String>, selected: Int, onSelect: (Int) -
             }
         }
     }
+}
+
+private fun trendDate(raw: String, index: Int, count: Int, start: LocalDate, end: LocalDate): LocalDate? {
+    runCatching { LocalDate.parse(raw.take(10)) }.getOrNull()?.let { return it }
+    val parts = Regex("""^(\d{1,2})[-/](\d{1,2})$""").matchEntire(raw)
+    if (parts != null) {
+        val month = parts.groupValues[1].toInt()
+        val day = parts.groupValues[2].toInt()
+        for (year in (start.year - 1)..(end.year + 1)) {
+            val date = runCatching { LocalDate.of(year, month, day) }.getOrNull()
+            if (date != null && !date.isBefore(start) && !date.isAfter(end)) return date
+        }
+    }
+    val days = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1
+    return if (count.toLong() == days) start.plusDays(index.toLong()) else null
 }
 
 private fun ModelUsageEntry.at(key: String, index: Int): Double = series[key]?.getOrNull(index) ?: 0.0
