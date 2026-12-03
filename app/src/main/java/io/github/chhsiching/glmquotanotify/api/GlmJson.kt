@@ -78,7 +78,10 @@ internal object GlmJson {
 
     private fun numbers(e: JsonElement?): List<Double> = arr(e).mapNotNull { num(it) }
 
-    private fun strings(e: JsonElement?): List<String> = arr(e).mapNotNull { str(it) }
+    private fun strings(e: JsonElement?): List<String> = arr(e).map { str(it) ?: "" }
+
+    // Preserve positions when an hourly series contains a missing value.
+    private fun alignedNumbers(e: JsonElement?): List<Double?> = arr(e).map { num(it)?.takeIf { value -> value.isFinite() } }
 
     /** The raw text of a primitive, so the 17-digit customerId never meets a double. */
     private fun rawText(e: JsonElement?): String? = when (e) {
@@ -144,7 +147,7 @@ internal object GlmJson {
     private fun modelEntry(entry: JsonObject?): ModelUsageEntry? {
         if (entry == null) return null
         val series = entry.entries
-            .map { (key, value) -> key to numbers(value) }
+            .map { (key, value) -> key to alignedNumbers(value) }
             .toMap()
             .filterValues { it.isNotEmpty() }
         return ModelUsageEntry(

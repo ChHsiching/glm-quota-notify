@@ -31,6 +31,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
+import io.github.chhsiching.glmquotanotify.statistics.HourlyDay
+import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -103,8 +106,14 @@ fun StatisticsPage(model: AppModel) {
                     if (current != null || range != 0) {
                         UsageTrend(current ?: UsageDetail(null, emptyList(), emptyList()),
                             model.statisticsTokens, model.statisticsByType, range,
-                            model.statisticsStep, period?.start, period?.end, model::stepStatistics)
+                            model.statisticsStep, period?.start, period?.end, model::stepStatistics, model::changeStatisticsMeasure)
                     }
+                    ModelBreakdown(current, model.statisticsTokens)
+                    val now = model.clock.now().atZone(DISPLAY_ZONE)
+                    val hours = if (range == 0 && d != null) {
+                        hourlyDistribution(listOf(HourlyDay(now.toLocalDate(), now.hour, d.today)))
+                    } else if (range == 0) null else model.hourlyUsage
+                    HourBreakdown(hours)
                 }
             }
         }
