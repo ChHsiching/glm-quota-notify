@@ -1202,8 +1202,8 @@
     {"at": -3600, "change": {"windowRemaining": 9160.129729759048, "weeklyRemaining": 29450.51130953339}},
     {"at": -3000, "change": {"windowRemaining": 9042.659481028806, "weeklyRemaining": 29245.154166687043}},
     {"at": -2400, "change": {"windowRemaining": 8899.58318317854, "weeklyRemaining": 29037.135281407864}},
-    {"at": -1800, "change": {"windowRemaining": 8755.352952971258, "weeklyRemaining": 28826.09632035983}},
-    {"at": -1200, "change": {"windowRemaining": 8357.017165623427, "weeklyRemaining": 28615.05735931179}},
+    {"at": -1800, "change": {"windowRemaining": 8815.0, "weeklyRemaining": 28826.09632035983}},
+    {"at": -1200, "change": {"windowRemaining": 8356.666666666666, "weeklyRemaining": 28615.05735931179}},
     {"at": -600, "change": {"windowRemaining": 7898.333333333333, "weeklyRemaining": 28658.333333333332}}
   ]
 }
