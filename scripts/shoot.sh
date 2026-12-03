@@ -54,6 +54,12 @@ run_inner() {
     "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null || true
     echo "shoot: boot complete after ${waited}s"
 
+    # a static battery: the charging bolt would sit in the status bar of every shot
+    "$ADB" -s "$SERIAL" shell dumpsys battery set ac 0 >/dev/null
+    "$ADB" -s "$SERIAL" shell dumpsys battery set usb 0 >/dev/null
+    "$ADB" -s "$SERIAL" shell dumpsys battery set level 86 >/dev/null
+    "$ADB" -s "$SERIAL" shell dumpsys battery set status 4 >/dev/null
+
     echo "shoot: installing $(basename "$apk")"
     "$ADB" -s "$SERIAL" install -r "$apk" >/dev/null
 
@@ -84,14 +90,15 @@ run_inner() {
         "$ADB" -s "$SERIAL" shell am start -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             -e scenario "$scenario" >/dev/null
 
-        # let the screen settle
-        sleep 3
+        # let the screen settle; the previous shot's screenshot chip must be gone
+        sleep 4
         "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null
-        sleep 2
+        sleep 4
 
         out="$outdir/$name.png"
         "$ADB" -s "$SERIAL" exec-out screencap -p > "$out"
         echo "shoot: $name -> $out"
+        sleep 10 # the system's screenshot chip outlives the capture
     done
 }
 
