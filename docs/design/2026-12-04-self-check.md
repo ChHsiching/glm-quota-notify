@@ -13,7 +13,8 @@ The log stores only the account digest, never its key. A foreground process
 that disappears can leave its last known scheduled slot incomplete; slots
 that were never actually scheduled remain unknown rather than being inferred.
 The last observed night gap is retained independently of the once-only Monitor
-Page banner. Android's degraded JobScheduler does not expose exact future wake
+Page banner. For multiple missed-slot gaps, time ranges are shown only when
+completion records from the same account bound every displayed gap. Android's degraded JobScheduler does not expose exact future wake
 times: its actual attempts and completions are recorded without inventing a
 planned denominator or treating its nominal 15-minute minimum as an observed
 interval.

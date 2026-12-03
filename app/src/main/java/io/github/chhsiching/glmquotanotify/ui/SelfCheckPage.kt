@@ -40,23 +40,44 @@ import java.time.LocalTime
 import java.util.Locale
 
 private data class SelfCheckPeriod(val runs: List<ResidentRun>, val now: Instant) {
-    val gaps: Pair<Int, Duration> get() {
+    private val gapGroups: List<List<ResidentRun>> get() {
         val missing = runs.filter {
             it.planned && !it.cancelled && it.attemptedAt == null && it.completedAt == null &&
                 !it.interval.isZero && !it.dueAt.plus(it.interval).isAfter(now)
-        }.sortedBy { it.dueAt }
-        var count = 0
-        var current = Duration.ZERO
-        var longest = Duration.ZERO
-        var previous: ResidentRun? = null
-        for (run in missing) {
-            val last = previous
-            current = if (last != null && last.dueAt.plus(last.interval) == run.dueAt) current.plus(run.interval)
-                else { count++; run.interval }
-            longest = maxOf(longest, current)
-            previous = run
         }
-        return count to longest
+        val groups = mutableListOf<MutableList<ResidentRun>>()
+        for (accountRuns in missing.groupBy { it.accountId }.values) {
+            var current: MutableList<ResidentRun>? = null
+            for (run in accountRuns.sortedBy { it.dueAt }) {
+                val last = current?.lastOrNull()
+                if (last == null || last.dueAt.plus(last.interval) != run.dueAt) {
+                    current = mutableListOf()
+                    groups.add(current)
+                }
+                current.add(run)
+            }
+        }
+        return groups.sortedBy { it.first().dueAt }
+    }
+    val gaps: Pair<Int, Duration> get() {
+        val groups = gapGroups
+        return groups.size to (groups.maxOfOrNull { group ->
+            group.fold(Duration.ZERO) { duration, run -> duration.plus(run.interval) }
+        } ?: Duration.ZERO)
+    }
+    val gapRanges: String get() {
+        val groups = gapGroups
+        if (groups.size < 2) return ""
+        val ranges = groups.map { group ->
+            val first = group.first()
+            val end = group.last().let { it.dueAt.plus(it.interval) }
+            val completions = runs.asSequence().filter { it.accountId == first.accountId && !it.cancelled }
+                .mapNotNull { it.completedAt }.filter { !it.isAfter(now) }.toList()
+            val before = completions.filter { it.isBefore(first.dueAt) }.maxOrNull() ?: return ""
+            val after = completions.filter { !it.isBefore(end) }.minOrNull() ?: return ""
+            "${Format.hm(before)} 至 ${Format.hm(after)}"
+        }
+        return ranges.joinToString(prefix = "，", separator = "，")
     }
     val value: String get() {
         val scheduled = runs.filter { it.planned && !it.cancelled }
@@ -75,9 +96,9 @@ private data class SelfCheckPeriod(val runs: List<ResidentRun>, val now: Instant
             unscheduled -> "${attempted} 次尝试，${completed} 次完成" +
                 (if (failed > 0) "，${failed} 次失败" else "") +
                 (if (incomplete > 0) "，${incomplete} 次未完成" else "") +
-                (if (gaps.first > 0) "，中断 ${gaps.first} 段，最长 ${Format.dur(gaps.second)}" else "")
+                (if (gaps.first > 0) "，中断 ${gaps.first} 段，最长 ${Format.dur(gaps.second)}$gapRanges" else "")
             failed > 0 -> "${attempted} 次尝试，${failed} 次失败" + if (incomplete > 0) "，${incomplete} 次未完成" else ""
-            gaps.first > 0 -> "中断 ${gaps.first} 段，最长 ${Format.dur(gaps.second)}"
+            gaps.first > 0 -> "中断 ${gaps.first} 段，最长 ${Format.dur(gaps.second)}$gapRanges"
             incomplete > 0 -> "${incomplete} 次未完成"
             else -> "无中断"
         }
@@ -191,7 +212,7 @@ fun SelfCheckPage(model: AppModel) {
                     val nightDescription = nightInterruption?.let {
                         val longest = "最长 " + Format.dur(it)
                         when {
-                            night.gaps.first > 0 -> "中断 ${night.gaps.first} 段，$longest"
+                            night.gaps.first > 0 -> "中断 ${night.gaps.first} 段，$longest${night.gapRanges}"
                             night.value == "暂无" -> longest
                             else -> night.description + "，" + longest
                         }

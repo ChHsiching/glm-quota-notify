@@ -502,6 +502,39 @@ class SelfCheckPageTest {
     }
 
     @Test
+    fun `unbounded missed slots do not invent interruption ranges`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val base = GqnGraph.fake(scenario)
+        val account = runBlocking { base.store.accounts().single() }
+        val interval = Duration.ofMinutes(1)
+        fun observed(id: String, ageMinutes: Long, completed: Boolean): ResidentRun {
+            val due = scenario.now.minus(Duration.ofMinutes(ageMinutes))
+            return ResidentRun(id, accountId(account), due.minus(interval), due, interval,
+                attemptedAt = due.takeIf { completed }, completedAt = due.takeIf { completed },
+                successful = true.takeIf { completed })
+        }
+        runBlocking {
+            listOf(observed("before", 121, true), observed("first-gap", 120, false),
+                observed("between", 119, true), observed("unbounded-gap", 60, false))
+                .forEach { base.store.saveResidentRun(it) }
+        }
+        val service = object : MonitorService {
+            override val running = true
+            override val watchdogArmed = true
+            override fun start(mode: MonitoringMode) = Unit
+            override fun stop() = Unit
+        }
+        val graph = GqnGraph(base.clock, base.notifier, base.store, base.poller, base.plan, service,
+            base.apiFor, resets = base.resets)
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.onNodeWithText("中断 2 段，最长 1 分钟", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("14:19 至 14:21", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
     fun `the shared night fixture keeps day and night evidence consistent`() {
         val scenario = ScenarioReader.readResource("normal")
         val base = GqnGraph.fake(scenario)
@@ -526,6 +559,8 @@ class SelfCheckPageTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("1,161 / 1,440 次", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("1,161 / 1,440 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("261 / 540 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("中断 2 段，最长 3 小时 12 分钟", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("中断 2 段，最长 3 小时 12 分钟", substring = true, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("01:10 至 04:22", substring = true, useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithText("05:29 至 06:58", substring = true, useUnmergedTree = true).assertCountEquals(2)
     }
 }
