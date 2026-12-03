@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify
 
 import android.app.NotificationManager
+import android.app.Notification
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.ContextWrapper
@@ -19,6 +20,8 @@ import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.service.ResidentForegroundService
 import io.github.chhsiching.glmquotanotify.service.AndroidMonitorService
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.store.Store
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -158,6 +161,80 @@ class ResidentServicePlatformTest {
         assertThat(fromService.store).isSameInstanceAs(fromActivity.store)
         assertThat(fromService.poller).isSameInstanceAs(fromActivity.poller)
         assertThat(fromService.clock).isSameInstanceAs(fromActivity.clock)
+    }
+
+    @Test
+    fun `the Resident notification names its account when another account has no Sample yet`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val accounts = listOf(Account("first", "fake-first"), Account("second", "fake-second"))
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), accounts = accounts)
+        runBlocking { graph.poller.poll(accounts.first()) }
+        AndroidNotifier(context)
+        ResidentForegroundService.graphProvider = { graph }
+        val serviceController = Robolectric.buildService(ResidentForegroundService::class.java).create()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val notification = shadowOf(manager).getNotification(ResidentForegroundService.NOTIFICATION_ID)
+            assertThat(notification.extras.getString(Notification.EXTRA_TEXT)).contains("first")
+        } finally {
+            serviceController.destroy()
+            ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
+        }
+    }
+
+    @Test
+    fun `the Resident notification surfaces the account with the lowest allowance`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val accounts = listOf(Account("first", "fake-first"), Account("second", "fake-second"))
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), accounts = accounts)
+        val secondApi = graph.apiFor(accounts[1].key) as FakeGlmApi
+        val weeklyLow = ScenarioReader.readResource("alert-weeklow").account.payloads.getValue(GlmCall.ALLOWANCES)
+        secondApi.script(GlmCall.ALLOWANCES, weeklyLow.toString())
+        runBlocking { accounts.forEach { graph.poller.poll(it) } }
+        AndroidNotifier(context)
+        ResidentForegroundService.graphProvider = { graph }
+        val serviceController = Robolectric.buildService(ResidentForegroundService::class.java).create()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val notification = shadowOf(manager).getNotification(ResidentForegroundService.NOTIFICATION_ID)
+            assertThat(notification.extras.getString(Notification.EXTRA_TEXT)).startsWith("second ")
+        } finally {
+            serviceController.destroy()
+            ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
+        }
+    }
+
+
+    @Test
+    fun `the Resident notification refreshes after accounts change without another Sample`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val accounts = mutableListOf(Account("first", "fake-first"), Account("second", "fake-second"))
+        val base = GqnGraph.fake(ScenarioReader.readResource("normal"), accounts = accounts.toList())
+        runBlocking { accounts.forEach { base.poller.poll(it) } }
+        val store = object : Store by base.store {
+            override suspend fun accounts(): List<Account> = accounts.toList()
+        }
+        val control = AndroidMonitorService(context)
+        val graph = GqnGraph(base.clock, base.notifier, store, base.poller, base.plan, control, base.apiFor, resets = base.resets)
+        AndroidNotifier(context)
+        ResidentForegroundService.graphProvider = { graph }
+        val serviceController = Robolectric.buildService(ResidentForegroundService::class.java).create()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val manager = context.getSystemService(NotificationManager::class.java)
+            fun text() = shadowOf(manager).getNotification(ResidentForegroundService.NOTIFICATION_ID)
+                .extras.getString(Notification.EXTRA_TEXT)
+            assertThat(text()).startsWith("first ")
+            accounts.removeAt(0)
+            control.reschedule()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertThat(text()).doesNotContain("first")
+        } finally {
+            serviceController.destroy()
+            ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
+        }
     }
 
 }

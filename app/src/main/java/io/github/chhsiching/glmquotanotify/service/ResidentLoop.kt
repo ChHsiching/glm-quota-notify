@@ -17,7 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** A wake-up also recomputes the cadence when visibility or a manual poll changes. */
 class ResidentSchedule {
     private val changes = MutableStateFlow(0L)
-    var appVisible: Boolean = false
+    @Volatile var appVisible: Boolean = false
         private set
 
     fun setVisible(visible: Boolean) {

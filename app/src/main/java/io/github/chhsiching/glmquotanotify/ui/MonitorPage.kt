@@ -358,8 +358,13 @@ private fun DegradedBanner(onSettings: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("后台监控已降级", style = type.bodyRelaxed.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
             Text("后台每 15 分钟尝试更新", style = type.bodyRelaxed, color = colors.textSecondary)
+            if (textScale >= 1.5f) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterEnd) {
+                    SmallButton("打开设置", onSettings)
+                }
+            }
         }
-        SmallButton("打开设置", onSettings)
+        if (textScale < 1.5f) SmallButton("打开设置", onSettings)
     }
 }
 

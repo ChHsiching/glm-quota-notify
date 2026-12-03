@@ -34,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** The platform boundary owns service starts, channel settings and the fallback job. */
@@ -146,8 +147,16 @@ class ResidentForegroundService : Service() {
             launch {
                 graph.poller.samples().collect { updateNotification() }
             }
-            updateNotification()
             val schedule = control?.schedule ?: ResidentSchedule()
+            launch {
+                var version = schedule.version()
+                while (isActive) {
+                    schedule.awaitChange(version)
+                    version = schedule.version()
+                    updateNotification()
+                }
+            }
+            updateNotification()
             ResidentLoop(graph.store, graph.poller, {
                 val restricted = graph.isBackgroundRestricted()
                 if (restricted && !schedule.appVisible) control?.scheduleFallback()
@@ -170,10 +179,13 @@ class ResidentForegroundService : Service() {
     }
 
     private suspend fun updateNotification() {
-        val samples = graph.store.accounts().mapNotNull { account ->
+        val accounts = graph.store.accounts()
+        val samples = accounts.mapNotNull { account ->
             graph.store.latestSuccessful(account)?.let { account to it }
         }
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, residentNotification(this, graph, samples))
+        getSystemService(NotificationManager::class.java).notify(
+            NOTIFICATION_ID, residentNotification(this, graph, samples, accountCount = accounts.size),
+        )
     }
 
     override fun onDestroy() {
@@ -217,15 +229,24 @@ class DegradedPollJobService : JobService() {
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 }
 
-internal fun residentNotification(context: Context, graph: GqnGraph, samples: List<Pair<Account, Sample>>): Notification {
+internal fun residentNotification(
+    context: Context,
+    graph: GqnGraph,
+    samples: List<Pair<Account, Sample>>,
+    accountCount: Int = samples.size,
+): Notification {
     val now = graph.clock.now()
-    val ordered = samples.sortedBy { (_, sample) ->
-        sample.allowances?.fiveHour?.let { allowance ->
-            val remaining = Format.remaining(allowance)
-            if (remaining != null && allowance.usage != null && allowance.usage > 0) remaining / allowance.usage else 1.0
-        } ?: 1.0
+    fun remainingShare(allowance: io.github.chhsiching.glmquotanotify.api.Allowance): Double? {
+        val remaining = Format.remaining(allowance)
+        val usage = allowance.usage
+        if (remaining != null && usage != null && usage > 0) return remaining / usage
+        return allowance.percentageUsed?.let { (100.0 - it) / 100.0 }
     }
-    val many = ordered.size > 1
+    val ordered = samples.sortedBy { (_, sample) ->
+        listOfNotNull(sample.allowances?.fiveHour, sample.allowances?.weekly)
+            .mapNotNull(::remainingShare).minOrNull() ?: Double.POSITIVE_INFINITY
+    }
+    val many = accountCount > 1
     fun line(account: Account, label: String, allowance: io.github.chhsiching.glmquotanotify.api.Allowance?): String {
         if (allowance == null) return ""
         val name = if (many) "${account.name}  " else ""
