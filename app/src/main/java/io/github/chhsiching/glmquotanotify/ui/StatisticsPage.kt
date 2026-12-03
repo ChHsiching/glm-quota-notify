@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -46,7 +49,7 @@ fun StatisticsPage(model: AppModel) {
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     var record by remember(model.statisticsStartRecord) { mutableStateOf(model.statisticsStartRecord) }
     val range = model.statisticsRange
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.navigationBars)) {
         PageHead(title = "统计", onBack = model::closeStatisticsPage,
             titleStart = 16.dp, titleOverlap = (-16 * spacing).dp)
         Column(Modifier.padding(horizontal = 16.dp)) {
