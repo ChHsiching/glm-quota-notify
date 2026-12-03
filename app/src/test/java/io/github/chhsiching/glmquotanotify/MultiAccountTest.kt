@@ -7,6 +7,9 @@ import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.store.Store
+import io.github.chhsiching.glmquotanotify.poller.Sample
+import kotlinx.coroutines.CompletableDeferred
 import io.github.chhsiching.glmquotanotify.ui.AppModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -55,6 +58,34 @@ class MultiAccountTest {
         assertThat(secondApi.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(2)
     }
 
+
+    @Test
+    fun `opening waits until the selected accounts monitor is ready`() = runTest {
+        val base = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = base.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val gate = CompletableDeferred<Unit>()
+        val delayedStore = object : Store by base.store {
+            override suspend fun latestSuccessful(account: Account): Sample? {
+                if (api.requests.any { it.call == GlmCall.ALLOWANCES }) gate.await()
+                return base.store.latestSuccessful(account)
+            }
+        }
+        val graph = GqnGraph(base.clock, base.notifier, delayedStore, base.poller, base.plan,
+            base.service, base.apiFor, resets = base.resets)
+        val model = AppModel(graph, backgroundScope)
+        val opening = backgroundScope.launch { model.open() }
+        runCurrent()
+        assertThat(api.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(1)
+        assertThat(opening.isCompleted).isFalse()
+
+        gate.complete(Unit)
+        runCurrent()
+        assertThat(opening.isCompleted).isTrue()
+        (graph.clock as io.github.chhsiching.glmquotanotify.seam.FixedClock).advance(java.time.Duration.ofMinutes(1))
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertThat(api.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(2)
+    }
 
     @Test
     fun `deleting an account waits for its in-flight poll and discards its samples`() = runTest {

@@ -7,6 +7,7 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.AppModel
+import io.github.chhsiching.glmquotanotify.store.accountId
 import java.time.Duration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -151,7 +152,12 @@ class StatisticsPollingTest {
         assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(1234.0)
 
         model.close()
+        val first = graph.store.accounts().first()
+        model.openNotification(accountId(first))
+        runCurrent()
         model.open()
+        runCurrent()
+        model.openStatisticsPage()
         runCurrent()
         assertThat(model.account?.key).isEqualTo(FakeGlmApi.DEFAULT_KEY)
         assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(28200.0)

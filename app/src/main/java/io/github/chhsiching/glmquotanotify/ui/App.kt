@@ -923,16 +923,18 @@ class AppModel(
             coroutineScope {
                 configured.forEach { monitored ->
                     launch {
-                        if (pollOnStart) {
-                            try {
-                                acceptSample(graph.poller.poll(monitored))
-                            } finally {
-                                if (monitored.key == current.key) selectedReady.complete(Unit)
+                        try {
+                            if (pollOnStart) acceptSample(graph.poller.poll(monitored))
+                            val initial = graph.store.latestSuccessful(monitored)
+                            val monitor = launch(start = CoroutineStart.UNDISPATCHED) {
+                                graph.poller.monitor(monitored, initial) { false }.collect { sample ->
+                                    acceptSample(sample)
+                                }
                             }
-                        }
-                        val initial = graph.store.latestSuccessful(monitored)
-                        graph.poller.monitor(monitored, initial) { false }.collect { sample ->
-                            acceptSample(sample)
+                            if (monitored.key == current.key) selectedReady.complete(Unit)
+                            monitor.join()
+                        } finally {
+                            if (monitored.key == current.key) selectedReady.complete(Unit)
                         }
                     }
                 }
@@ -1209,6 +1211,7 @@ class AppModel(
             if (accounts.isEmpty()) graph.service.stop() else graph.service.reschedule()
             accountSamples = accountSamples - accountId(removed)
             accountLatest = accountLatest - accountId(removed)
+            shownPlanKeys.remove(accountId(removed))
             if (account?.key == removed.key) {
                 dailyJob?.cancel()
                 periodJob?.cancel()
@@ -1240,6 +1243,7 @@ class AppModel(
                     refreshedAt = null
                     recentSamples = emptyList()
                     forecast = null
+                    updateResetPlan()
                 }
             }
             form = AccountForm()
@@ -1369,7 +1373,7 @@ class AppModel(
         val key = form.key.trim()
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
         form = AccountForm()
-        screen = accountReturnScreen
+        screen = if (accountReturnScreen == Screen.STATISTICS) Screen.MONITOR else accountReturnScreen
         submitJob = scope.launch {
             graph.store.addAccount(name, key)
             accounts = graph.store.accounts()
