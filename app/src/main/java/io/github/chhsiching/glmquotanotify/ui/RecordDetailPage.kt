@@ -3,6 +3,9 @@ package io.github.chhsiching.glmquotanotify.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -64,7 +67,7 @@ internal fun RecordDetailPage(model: AppModel, record: PeriodRecord) {
         fontSize = (24 * scale).dp.toSp(), lineHeight = (32 * scale).dp.toSp(),
         letterSpacing = (-.6f * scale).dp.toSp(),
     ) }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
         PageHead(if (record.kind == PeriodKind.FIVE_HOUR) "5 小时窗口" else "每周周期",
             onBack = model::closeRecord, titleStart = 16.dp, titleOverlap = (-16 * spacing).dp,
             titleStyle = titleStyle)
@@ -129,7 +132,10 @@ private fun WindowDetail(model: AppModel, record: PeriodRecord) {
         add("已用" to (Format.num(record.used) + " 积分" + if (record.inProgress) "，进行中" else ""))
         if (!record.inProgress) add("重置时剩余" to (Format.num(record.remaining) + " 积分"))
         val creditHours = hours.filter { it.credits != null }
-        if (creditHours.size == hours.size && creditHours.isNotEmpty()) {
+        val startHour = record.start.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+        val lastHour = minOf(record.end, model.clock.now()).minusMillis(1).truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+        val expectedHours = java.time.temporal.ChronoUnit.HOURS.between(startHour, lastHour) + 1
+        if (creditHours.size.toLong() == expectedHours && creditHours.size == hours.size && creditHours.isNotEmpty()) {
             val total = creditHours.sumOf { it.credits!! }
             if (total > 0) {
                 val peak = creditHours.filter { hour ->
@@ -140,7 +146,10 @@ private fun WindowDetail(model: AppModel, record: PeriodRecord) {
             }
         }
         if (record.inProgress) {
-            val total = usage?.models?.totalTokensUsage
+            val modelTokens = detail?.perModel.orEmpty().map { it.totalTokens }
+            val total = usage?.models?.totalTokensUsage ?: modelTokens.takeIf { values ->
+                values.isNotEmpty() && values.all { it != null && it.isFinite() && it >= 0 }
+            }?.filterNotNull()?.sum()
             val rate = detail?.summary?.cacheHitRate?.value?.takeIf { it in 0.0..100.0 }
             if (total != null) add("Token" to (compact(total) + " Token" +
                 (rate?.let { "，缓存命中 ${it.roundToInt()}%" } ?: "")))
@@ -190,7 +199,7 @@ private fun windowHours(record: PeriodRecord, detail: UsageDetail, now: Instant)
     val hourPattern = Regex("^(\\d{1,2}):(\\d{2})(?::\\d{2})?$")
     val datedPattern = Regex("^(\\d{4}-\\d{2}-\\d{2})[ T](\\d{1,2}:\\d{2})(?::\\d{2})?$")
     if (detail.xTime.any { !hourPattern.matches(it) && !datedPattern.matches(it) }) return emptyList()
-    return detail.xTime.mapIndexedNotNull { index, raw ->
+    val hours = detail.xTime.mapIndexedNotNull { index, raw ->
         val dated = datedPattern.matchEntire(raw)
         val clock = dated?.groupValues?.get(2) ?: raw
         val match = hourPattern.matchEntire(clock) ?: return@mapIndexedNotNull null
@@ -203,9 +212,14 @@ private fun windowHours(record: PeriodRecord, detail: UsageDetail, now: Instant)
         if (dated == null && !at.plusSeconds(3600).isAfter(record.start) &&
             start.toLocalDate() != end.atZone(DISPLAY_ZONE).toLocalDate()) at = at.plusSeconds(86400)
         if (!at.isBefore(end) || !at.plusSeconds(3600).isAfter(record.start)) return@mapIndexedNotNull null
-        WindowHour(at, String.format(Locale.US, "%02d:%02d", hh, mm), tokens.sumOf { it!![index] },
-            if (hasCredits) credits.sumOf { it!![index] } else null)
+        val tokenValues = tokens.map { it?.getOrNull(index) }
+        if (tokenValues.any { it == null || !it.isFinite() || it < 0 }) return@mapIndexedNotNull null
+        val creditValues = credits.map { it?.getOrNull(index) }
+        val creditTotal = if (hasCredits && creditValues.all { it != null && it.isFinite() && it >= 0 })
+            creditValues.filterNotNull().sum() else null
+        WindowHour(at, String.format(Locale.US, "%02d:%02d", hh, mm), tokenValues.filterNotNull().sum(), creditTotal)
     }
+    return if (hours.map { it.at }.toSet().size == hours.size) hours else emptyList()
 }
 
 @Composable
@@ -351,10 +365,11 @@ private fun cycleDays(detail: UsageDetail, record: PeriodRecord): List<CycleDay>
     val end = record.end.atZone(DISPLAY_ZONE).toLocalDate()
     val dates = detail.xTime.map { raw -> runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() }
     if (dates.any { it == null } || dates.filterNotNull().toSet().size != dates.size) return emptyList()
+    if (series.any { values -> values!!.any { it == null || !it.isFinite() || it < 0 } }) return emptyList()
     return dates.mapIndexedNotNull { index, value ->
         val date = value ?: return@mapIndexedNotNull null
         if (date.isBefore(start) || date.isAfter(end)) return@mapIndexedNotNull null
-        CycleDay(date, series.sumOf { it!![index] })
+        CycleDay(date, series.sumOf { it!![index]!! })
     }
 }
 

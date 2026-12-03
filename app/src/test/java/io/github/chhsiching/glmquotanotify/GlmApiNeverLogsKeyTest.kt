@@ -12,6 +12,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Handler
 import java.util.logging.Level
 import java.util.logging.LogRecord
@@ -51,8 +52,9 @@ class GlmApiNeverLogsKeyTest {
     fun `a run with the key logs nothing that holds the key`() = runTest {
         // Capture everything the JVM writes while the calls run: the java.util
         // logging tree and the standard streams.
-        val logRecords = mutableListOf<LogRecord>()
+        val logRecords = CopyOnWriteArrayList<LogRecord>()
         val root = Logger.getLogger("")
+        val originalRootLevel = root.level
         val handler = object : Handler() {
             override fun publish(record: LogRecord) {
                 record.level != Level.OFF && logRecords.add(record)
@@ -78,6 +80,7 @@ class GlmApiNeverLogsKeyTest {
             System.setOut(originalOut)
             System.setErr(originalErr)
             root.removeHandler(handler)
+            root.level = originalRootLevel
         }
 
         // The key really flowed on the wire, twice.

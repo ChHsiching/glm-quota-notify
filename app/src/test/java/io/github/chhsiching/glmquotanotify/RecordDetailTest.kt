@@ -240,4 +240,29 @@ class RecordDetailTest {
             it.query["startTime"] == "2026-11-26 12:42:00" && it.query["endTime"] == "2026-11-26 16:21:08" } }
     }
 
+
+    @Test
+    fun `missing hourly values do not become zero or an invented peak share`() {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = runBlocking { graph.store.accounts().single() }
+        runBlocking { scenario.seedSamples(graph.store, account) }
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.onNodeWithText("记录").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("今天 12:42 至 17:42").fetchSemanticsNodes().isNotEmpty() }
+        api.script(GlmCall.USAGE_DETAIL_TODAY, """{"code":200,"data":{"modelUsage":{
+          "xTime":["12:00","13:00","14:00","15:00","16:00"],
+          "modelDataList":[{"modelName":"GLM-5.4","totalTokens":1300,
+          "totalTokensUsage":[100,null,300,400,500],"totalCreditsUsage":[10,20,null,40,50]}]}}}""")
+        api.script(GlmCall.MODEL_USAGE, """{"code":200,"data":{"totalUsage":{"totalTokensUsage":1300}}}""")
+        compose.onNodeWithText("今天 12:42 至 17:42").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("按模型").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("14:00，300 Token").assertExists()
+        compose.onNodeWithContentDescription("13:00，0 Token").assertDoesNotExist()
+        compose.onNodeWithText("高峰时段").assertDoesNotExist()
+    }
+
 }

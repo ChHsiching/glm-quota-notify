@@ -5,6 +5,8 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -125,38 +127,48 @@ class OkHttpGlmApi(
                 if (body != null) post(body.toRequestBody("application/json".toMediaType()))
             }
             .build()
-        val response: Response = try {
-            client.newCall(request).execute()
-        } catch (e: IOException) {
-            return@withContext GlmResult.Err(GlmError.fromIo(e), null)
-        }
-        response.use { r ->
-            val meta = GlmMeta(httpCode = r.code, serverDate = r.headers["Date"]?.let(::parseHttpDate))
-            if (r.code == 429) {
-                val retryAfter = r.headers["Retry-After"]?.trim()?.toLongOrNull()
-                return@use GlmResult.Err(GlmError.Throttled(retryAfter), meta)
+        val requestCall = client.newCall(request)
+        coroutineScope {
+            val pending = async {
+                val response: Response = try {
+                    requestCall.execute()
+                } catch (e: IOException) {
+                    return@async GlmResult.Err(GlmError.fromIo(e), null)
+                }
+                response.use { r ->
+                    val meta = GlmMeta(httpCode = r.code, serverDate = r.headers["Date"]?.let(::parseHttpDate))
+                    if (r.code == 429) {
+                        val retryAfter = r.headers["Retry-After"]?.trim()?.toLongOrNull()
+                        return@use GlmResult.Err(GlmError.Throttled(retryAfter), meta)
+                    }
+                    val text = try {
+                        r.body!!.string()
+                    } catch (e: IOException) {
+                        return@use GlmResult.Err(GlmError.fromIo(e), meta)
+                    }
+                    val envelope = try {
+                        GlmJson.readEnvelope(text)
+                    } catch (e: GlmJson.GlmPayloadException) {
+                        return@use GlmResult.Err(
+                            if (r.isSuccessful) GlmError.Malformed(e.message ?: "bad payload") else GlmError.Network(text.take(200)),
+                            meta,
+                        )
+                    }
+                    val data = GlmJson.envelopeData(envelope, strictSuccess, requireData)
+                        ?: return@use GlmResult.Err(GlmJson.envelopeError(envelope), meta)
+                    val value = try {
+                        decode(data)
+                    } catch (e: GlmJson.GlmPayloadException) {
+                        return@use GlmResult.Err(GlmError.Malformed(e.message ?: "bad payload"), meta)
+                    }
+                    GlmResult.Ok(value, meta)
+                }
             }
-            val text = try {
-                r.body!!.string()
-            } catch (e: IOException) {
-                return@use GlmResult.Err(GlmError.fromIo(e), meta)
+            try {
+                pending.await()
+            } finally {
+                if (!pending.isCompleted) requestCall.cancel()
             }
-            val envelope = try {
-                GlmJson.readEnvelope(text)
-            } catch (e: GlmJson.GlmPayloadException) {
-                return@use GlmResult.Err(
-                    if (r.isSuccessful) GlmError.Malformed(e.message ?: "bad payload") else GlmError.Network(text.take(200)),
-                    meta,
-                )
-            }
-            val data = GlmJson.envelopeData(envelope, strictSuccess, requireData)
-                ?: return@use GlmResult.Err(GlmJson.envelopeError(envelope), meta)
-            val value = try {
-                decode(data)
-            } catch (e: GlmJson.GlmPayloadException) {
-                return@use GlmResult.Err(GlmError.Malformed(e.message ?: "bad payload"), meta)
-            }
-            GlmResult.Ok(value, meta)
         }
     }
 

@@ -7,6 +7,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -249,10 +251,11 @@ class StatisticsPageTest {
         }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("用量统计").performClick()
-        compose.onNodeWithText("67%").performScrollTo()
+        compose.onNode(hasText("67%") and hasAnyAncestor(hasContentDescription("用量趋势"))).performScrollTo()
         for (label in listOf("00", "09", "16", "67%")) {
             val layouts = mutableListOf<TextLayoutResult>()
-            val action = compose.onNodeWithText(label).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+            val action = compose.onNode(hasText(label) and hasAnyAncestor(hasContentDescription("用量趋势")))
+                .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
             action.action!!.invoke(layouts)
             val layout = layouts.single()
             assertThat(layout.lineCount).isEqualTo(1)
