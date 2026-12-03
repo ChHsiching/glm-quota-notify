@@ -228,7 +228,10 @@ class AppModel(
     val backgroundSetupSummary: String get() = if (setupStatus.pendingCount == 0)
         "${setupStatus.settingCount} 项已设置" else "${setupStatus.pendingCount} 项待处理"
 
-    fun refreshSetup() { setupStatus = setupAccess.read() }
+    fun refreshSetup() {
+        setupStatus = setupAccess.read()
+        serviceNotificationVisible = graph.service.notificationVisible()
+    }
     fun openSystemSetting(setting: SetupSetting) { setupAccess.open(setting) }
     val backgroundInterval: String get() = when {
         monitoringMode == MonitoringMode.ON_DEMAND -> "打开应用时"

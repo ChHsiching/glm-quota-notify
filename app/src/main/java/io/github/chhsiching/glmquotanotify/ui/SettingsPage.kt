@@ -180,6 +180,7 @@ fun SettingsRow(
     description: String? = null,
     divider: Boolean = true,
     onClick: (() -> Unit)? = null,
+    labelWeight: FontWeight = FontWeight(500),
     control: @Composable () -> Unit,
 ) {
     val colors = GqnTheme.colors
@@ -189,7 +190,7 @@ fun SettingsRow(
     Layout(
         content = {
             Column {
-                Text(label, style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
+                Text(label, style = type.body.copy(fontWeight = labelWeight), color = colors.textPrimary)
                 if (description != null) {
                     Text(description, modifier = Modifier.padding(top = 2.dp), style = type.body, color = colors.textSecondary)
                 }

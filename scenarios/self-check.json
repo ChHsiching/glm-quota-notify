@@ -2,7 +2,7 @@
   "normal": {
     "intervalSeconds": 60,
     "slots": 1440,
-    "missedAges": [[759, 760], [439, 440]],
+    "missedAges": [[499, 502]],
     "starts": [
       {"agoSeconds": 32400, "reason": "STICKY"},
       {"agoSeconds": 21600, "reason": "STICKY"},
@@ -13,19 +13,18 @@
   "night": {
     "intervalSeconds": 60,
     "slots": 1440,
-    "missedAges": [[719, 909], [619, 620]],
+    "missedAges": [[719, 909], [563, 650]],
     "starts": [
       {"agoSeconds": 32400, "reason": "STICKY"},
       {"agoSeconds": 21600, "reason": "STICKY"},
       {"agoSeconds": 11520, "reason": "WATCHDOG"}
     ],
-    "lastFailureAgoSeconds": 63540,
-    "observedNightGapAges": [910, 718]
+    "lastFailureAgoSeconds": 63540
   },
   "degraded": {
     "intervalSeconds": 900,
     "slots": 96,
-    "missedAges": [[30, 31]],
+    "missedAges": [[30, 30], [40, 40]],
     "starts": [{"agoSeconds": 2520, "reason": "BOOT"}],
     "lastFailureAgoSeconds": 63540
   }

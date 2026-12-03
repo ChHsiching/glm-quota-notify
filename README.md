@@ -201,7 +201,11 @@ restriction. `open=onboard` opens Setup; add `setup=pending` or
 `state=degraded` for the corresponding shared fixtures. The Setup differences
 from the prototype and the OS limitations are recorded in
 `docs/design/2026-12-03-resident-setup.md`. `notif=fgs` starts the real foreground service on the fake graph
-and captures the system notification surface.
+and captures the system notification surface. Self-check uses `open=health`; add
+`state=night`, `state=degraded`, or `mode=ondemand` for its shared fake scenarios.
+`notif=test` exercises its test reminder on the native alerts channel. See
+`docs/design/2026-12-04-self-check.md` for the observed-log semantics and
+prototype differences.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \

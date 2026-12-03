@@ -141,7 +141,7 @@ run_inner() {
             esac
         done
 
-        if [ -n "$notif" ] && [ "$notif" != "fgs" ]; then scenario="alert-$notif"; fi
+        if [ -n "$notif" ] && [ "$notif" != "fgs" ] && [ "$notif" != "test" ]; then scenario="alert-$notif"; fi
         "$ADB" -s "$SERIAL" shell cmd statusbar collapse >/dev/null
 
         night="no"
@@ -213,7 +213,7 @@ run_inner() {
             else
                 sleep 3
             fi
-            if [[ "$notif" = low30 || "$notif" = resetsoon || "$notif" = peaksoon || "$notif" = peakend || "$notif" = autoreset || "$notif" = fgs ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
+            if [[ "$notif" = low30 || "$notif" = resetsoon || "$notif" = peaksoon || "$notif" = peakend || "$notif" = autoreset || "$notif" = fgs || "$notif" = test ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
                 "$ADB" -s "$SERIAL" shell cmd statusbar expand-notifications >/dev/null
                 sleep 2
                 ready=0

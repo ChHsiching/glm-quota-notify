@@ -39,7 +39,25 @@ import java.time.Instant
 import java.time.LocalTime
 import java.util.Locale
 
-private data class SelfCheckPeriod(val runs: List<ResidentRun>) {
+private data class SelfCheckPeriod(val runs: List<ResidentRun>, val now: Instant) {
+    val gaps: Pair<Int, Duration> get() {
+        val missing = runs.filter {
+            it.planned && !it.cancelled && it.attemptedAt == null && it.completedAt == null &&
+                !it.interval.isZero && !it.dueAt.plus(it.interval).isAfter(now)
+        }.sortedBy { it.dueAt }
+        var count = 0
+        var current = Duration.ZERO
+        var longest = Duration.ZERO
+        var previous: ResidentRun? = null
+        for (run in missing) {
+            val last = previous
+            current = if (last != null && last.dueAt.plus(last.interval) == run.dueAt) current.plus(run.interval)
+                else { count++; run.interval }
+            longest = maxOf(longest, current)
+            previous = run
+        }
+        return count to longest
+    }
     val value: String get() {
         val scheduled = runs.filter { it.planned && !it.cancelled }
         if (scheduled.isEmpty()) return "暂无"
@@ -49,13 +67,18 @@ private data class SelfCheckPeriod(val runs: List<ResidentRun>) {
     val description: String get() {
         if (runs.none { !it.cancelled }) return "暂无运行记录"
         val attempted = runs.count { it.attemptedAt != null && !it.cancelled }
+        val completed = runs.count { it.completedAt != null && !it.cancelled }
         val failed = runs.count { it.completedAt != null && it.successful == false && !it.cancelled }
         val incomplete = runs.count { !it.cancelled && it.completedAt == null && (it.planned || it.attemptedAt != null) }
         val unscheduled = runs.any { !it.planned && !it.cancelled }
         return when {
+            unscheduled -> "${attempted} 次尝试，${completed} 次完成" +
+                (if (failed > 0) "，${failed} 次失败" else "") +
+                (if (incomplete > 0) "，${incomplete} 次未完成" else "") +
+                (if (gaps.first > 0) "，中断 ${gaps.first} 段，最长 ${Format.dur(gaps.second)}" else "")
             failed > 0 -> "${attempted} 次尝试，${failed} 次失败" + if (incomplete > 0) "，${incomplete} 次未完成" else ""
+            gaps.first > 0 -> "中断 ${gaps.first} 段，最长 ${Format.dur(gaps.second)}"
             incomplete > 0 -> "${incomplete} 次未完成"
-            unscheduled -> "${attempted} 次尝试"
             else -> "无中断"
         }
     }
@@ -128,7 +151,7 @@ fun SelfCheckPage(model: AppModel) {
     val nightStart = nightEndDate.minusDays(1).atTime(23, 0).atZone(DISPLAY_ZONE).toInstant()
     fun period(from: Instant, until: Instant) = SelfCheckPeriod(model.selfCheckRuns.filter {
         !it.dueAt.isBefore(from) && it.dueAt.isBefore(until) && !it.dueAt.isAfter(now)
-    })
+    }, now)
     val day = period(now.minusSeconds(24 * 3600L), now.plusMillis(1))
     val night = period(nightStart, nightEnd)
     val recentStarts = model.selfCheckStarts.filter { !it.at.isBefore(now.minusSeconds(24 * 3600L)) }
@@ -145,40 +168,47 @@ fun SelfCheckPage(model: AppModel) {
             is GlmError.KeyRefused -> "Key 已失效"
             else -> "无法更新额度"
         }
-        "上次失败 ${Format.hm(sample.fetchedAt)}，$reason"
+        val date = sample.fetchedAt.atZone(DISPLAY_ZONE).toLocalDate()
+        val whenText = if (date == local.toLocalDate().minusDays(1)) "昨天 ${Format.hm(sample.fetchedAt)}"
+            else Format.hm(sample.fetchedAt)
+        "上次失败 $whenText，$reason"
     }
     Column(Modifier.fillMaxSize()) {
         PageHead("运行自检", model::closeSelfCheckPage, titleStart = 16.dp, titleOverlap = (-16 * spacing).dp)
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).padding(top = 36.dp, bottom = (24 * spacing).dp)) {
+            .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = (24 * spacing).dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(if (healthy) GqnIcons.Check else if (verdict == "无法发送提醒") GqnIcons.Close else GqnIcons.Info,
                     contentDescription = null, tint = accent, modifier = Modifier.size((12 * scale).dp))
-                Text(verdict, style = type.body, color = accent)
+                Text(verdict, style = type.body, color = if (healthy || neutral) colors.textPrimary else accent)
             }
             Text(caption, Modifier.padding(top = 4.dp), style = type.bodyRelaxed, color = colors.textSecondary)
             Text("运行记录", Modifier.padding(top = 24.dp, bottom = 8.dp),
-                style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textTertiary)
+                style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textSecondary)
             SettingsCard {
                 if (model.monitoringMode == MonitoringMode.RESIDENT) {
-                    SettingsRow("最近 24 小时", day.description, divider = false) { SelfCheckValue(day.value) }
+                    SelfCheckRow("最近 24 小时", day.description, divider = false) { SelfCheckValue(day.value) }
                     val nightDescription = nightInterruption?.let {
                         val longest = "最长 " + Format.dur(it)
-                        if (night.value == "暂无") longest else night.description + "，" + longest
+                        when {
+                            night.gaps.first > 0 -> "中断 ${night.gaps.first} 段，$longest"
+                            night.value == "暂无" -> longest
+                            else -> night.description + "，" + longest
+                        }
                     } ?: night.description
-                    SettingsRow("昨夜 23:00 至 08:00", nightDescription) { SelfCheckValue(night.value) }
-                    SettingsRow("自动恢复", if (model.selfCheckStarts.isEmpty()) "暂无运行记录" else
+                    SelfCheckRow("昨夜 23:00 至 08:00", nightDescription) { SelfCheckValue(night.value) }
+                    SelfCheckRow("自动恢复", if (model.selfCheckStarts.isEmpty()) "暂无运行记录" else
                         "被结束后重启 $sticky，闹钟唤醒 $watchdog，开机或更新 $boot" +
                             if (permission > 0) "，权限恢复 $permission" else "") {
                         SelfCheckValue(if (model.selfCheckStarts.isEmpty()) "暂无" else "$recovery 次")
                     }
-                    SettingsRow("上次更新", failureDescription) { SelfCheckValue(lastSuccess?.let { Format.hms(it.fetchedAt) } ?: "暂无") }
+                    SelfCheckRow("上次更新", failureDescription) { SelfCheckValue(lastSuccess?.let { Format.hms(it.fetchedAt) } ?: "暂无") }
                 } else {
-                    SettingsRow("上次更新", divider = false) { SelfCheckValue(lastSuccess?.let { Format.hms(it.fetchedAt) } ?: "暂无") }
+                    SelfCheckRow("上次更新", divider = false) { SelfCheckValue(lastSuccess?.let { Format.hms(it.fetchedAt) } ?: "暂无") }
                 }
             }
             Text("相关设置", Modifier.padding(top = 24.dp, bottom = 8.dp),
-                style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textTertiary)
+                style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textSecondary)
             val pending = buildList {
                 if (!status.notificationsAllowed) add("通知")
                 if (!status.batteryExempt) add("电池优化")
@@ -188,12 +218,12 @@ fun SelfCheckPage(model: AppModel) {
             }
             SettingsCard {
                 if (model.monitoringMode == MonitoringMode.ON_DEMAND) {
-                    SettingsRow("改为常驻监控", "在后台更新额度并发送提醒", divider = false,
+                    SelfCheckRow("改为常驻监控", "在后台更新额度并发送提醒", divider = false,
                         onClick = model::openSetupPage) {
                         Icon(GqnIcons.Chevron, null, tint = colors.textTertiary, modifier = Modifier.size((16 * scale).dp))
                     }
                 } else {
-                    SettingsRow("系统设置", pending.joinToString("，").ifEmpty { null }, divider = false,
+                    SelfCheckRow("系统设置", pending.joinToString("，").ifEmpty { null }, divider = false,
                         onClick = model::openSetupPage) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val readablePending = listOf(status.notificationsAllowed, status.batteryExempt, status.exactAlarmAllowed).count { !it }
@@ -206,8 +236,8 @@ fun SelfCheckPage(model: AppModel) {
                             Icon(GqnIcons.Chevron, null, tint = colors.textTertiary, modifier = Modifier.size((16 * scale).dp))
                         }
                     }
-                    SettingsRow("常驻通知") { SelfCheckValue(if (model.serviceNotificationVisible) "通知栏显示" else "已关闭") }
-                    SettingsRow("时钟", when {
+                    SelfCheckRow("常驻通知") { SelfCheckValue(if (model.serviceNotificationVisible) "通知栏显示" else "已关闭") }
+                    SelfCheckRow("时钟", when {
                         offset == null -> null
                         offset < 0 -> "手机快于服务器"
                         offset > 0 -> "手机慢于服务器"
@@ -238,6 +268,17 @@ private fun SelfCheckAction(label: String, onClick: () -> Unit, modifier: Modifi
         contentAlignment = Alignment.Center) {
         Text(label, style = GqnTheme.type.bodyRelaxed, color = colors.textPrimary)
     }
+}
+
+@Composable
+private fun SelfCheckRow(
+    label: String,
+    description: String? = null,
+    divider: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    control: @Composable () -> Unit,
+) {
+    SettingsRow(label, description, divider, onClick, labelWeight = FontWeight.Normal, control = control)
 }
 
 @Composable
