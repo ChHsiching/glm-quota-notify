@@ -4,6 +4,7 @@
 # script never addresses it, and every adb call names -s emulator-5580.
 #
 # usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key] ...
+#   Statistics: open=stats,zm=credits|tokens,zby=model|type; fullh=<pixels> requests a taller capture.
 #   example:
 #     bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
 #       /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
@@ -29,6 +30,10 @@ run_inner() {
     outdir="$1"; shift
     mkdir -p "$outdir"
 
+    if "$ADB" devices | grep -q '^emulator-5580[[:space:]]'; then
+        echo "shoot: emulator-5580 already exists; refusing to touch it" >&2
+        exit 1
+    fi
     echo "shoot: starting $AVD headless on port 5580"
     # no -gpu flag: the AVD's config.ini decides (hw.gpu.enabled=no, like the owner's own AVDs);
     # forcing swiftshader here made the emulator reserve 4 GB and never finish booting here
@@ -38,7 +43,11 @@ run_inner() {
 
     cleanup() {
         echo "shoot: shutting the emulator down"
-        "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+        if kill -0 "$emu_pid" 2>/dev/null; then
+            "$ADB" -s "$SERIAL" shell wm size reset >/dev/null 2>&1 || true
+            "$ADB" -s "$SERIAL" shell settings put system font_scale 1.0 >/dev/null 2>&1 || true
+            "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+        fi
         wait "$emu_pid" 2>/dev/null || true
     }
     trap cleanup EXIT
@@ -74,6 +83,9 @@ run_inner() {
         open=""
         acc=""
         fail=""
+        zm=""
+        zby=""
+        fullh=""
         IFS=',' read -r -a parts <<<"$rest"
         for part in "${parts[@]}"; do
             case "$part" in
@@ -82,6 +94,9 @@ run_inner() {
                 open=*) open="${part#open=}" ;;
                 acc=*) acc="${part#acc=}" ;;
                 fail=*) fail="${part#fail=}" ;;
+                zm=*) zm="${part#zm=}" ;;
+                zby=*) zby="${part#zby=}" ;;
+                fullh=*) fullh="${part#fullh=}" ;;
                 *) scenario="$part" ;;
             esac
         done
@@ -92,6 +107,11 @@ run_inner() {
         [ "$ts" = "2" ] && scale="2.0"
         "$ADB" -s "$SERIAL" shell cmd uimode night "$night" >/dev/null
         "$ADB" -s "$SERIAL" shell settings put system font_scale "$scale" >/dev/null
+        if [ -n "$fullh" ]; then
+            "$ADB" -s "$SERIAL" shell wm size "1200x$fullh" >/dev/null
+        else
+            "$ADB" -s "$SERIAL" shell wm size reset >/dev/null
+        fi
 
         # start the runner on the scenario; -S forces a fresh instance, so the
         # extras are always read (a plain start delivers to the top instance,
@@ -101,6 +121,8 @@ run_inner() {
         if [ -n "$open" ]; then extra+=(-e open "$open"); fi
         if [ -n "$acc" ]; then extra+=(-e acc "$acc"); fi
         if [ -n "$fail" ]; then extra+=(-e fail "$fail"); fi
+        if [ -n "$zm" ]; then extra+=(-e zm "$zm"); fi
+        if [ -n "$zby" ]; then extra+=(-e zby "$zby"); fi
         "$ADB" -s "$SERIAL" shell am start -S -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             "${extra[@]}" >/dev/null
 
@@ -112,6 +134,7 @@ run_inner() {
         out="$outdir/$name.png"
         "$ADB" -s "$SERIAL" exec-out screencap -p > "$out"
         echo "shoot: $name -> $out"
+        if [ -n "$fullh" ]; then "$ADB" -s "$SERIAL" shell wm size reset >/dev/null; fi
         sleep 10 # the system's screenshot chip outlives the capture
     done
 }

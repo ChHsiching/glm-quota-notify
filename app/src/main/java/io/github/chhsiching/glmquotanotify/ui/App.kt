@@ -19,13 +19,18 @@ import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.api.GlmResult
 import io.github.chhsiching.glmquotanotify.api.PlanTier
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The app, on whichever graph is handed to it: the real graph in the
@@ -58,6 +63,7 @@ fun App(
                 when (model.screen) {
                     AppModel.Screen.MONITOR -> MonitorPage(model)
                     AppModel.Screen.ACCOUNT -> AccountPage(model)
+                    AppModel.Screen.STATISTICS -> StatisticsPage(model)
                 }
             }
         }
@@ -76,7 +82,7 @@ class AppModel(
     private val scope: CoroutineScope,
 ) {
 
-    enum class Screen { MONITOR, ACCOUNT }
+    enum class Screen { MONITOR, ACCOUNT, STATISTICS }
 
     /** One line under the account form's fields: the refusal in the danger
      *  tone, the warning of the moment in the secondary tone. */
@@ -120,6 +126,21 @@ class AppModel(
     var refreshedAt by mutableStateOf<Instant?>(null)
         private set
 
+    private val dailyMutex = Mutex()
+
+    var dailyUsage by mutableStateOf<DailyUsage?>(null)
+        private set
+
+    var statisticsTokens by mutableStateOf(false)
+        private set
+    var statisticsByType by mutableStateOf(false)
+        private set
+
+    fun configureStatistics(tokens: Boolean, byType: Boolean) {
+        statisticsTokens = tokens
+        statisticsByType = byType
+    }
+
     var form by mutableStateOf(AccountForm())
         private set
 
@@ -131,12 +152,22 @@ class AppModel(
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
         account = graph.store.accounts().firstOrNull()
-        if (account != null) poll()
+        if (account != null) {
+            val current = account!!
+            dailyUsage = graph.store.dailyUsage(current)?.takeIf {
+                it.date == graph.clock.now().atZone(DISPLAY_ZONE).toLocalDate()
+            }
+            poll()
+            loadDailyUsage(force = true)
+        }
     }
 
     /** The refresh action: poll again with the account's key. */
     fun refresh() {
-        scope.launch { poll() }
+        scope.launch {
+            poll()
+            loadDailyUsage(force = true)
+        }
     }
 
     private suspend fun poll() {
@@ -154,6 +185,38 @@ class AppModel(
                 if (error is GlmError.KeyRefused) refused = error.message
             }
         }
+    }
+
+    fun openStatisticsPage() {
+        if (hasAccount) {
+            screen = Screen.STATISTICS
+            scope.launch { loadDailyUsage() }
+        }
+    }
+
+    private suspend fun loadDailyUsage(force: Boolean = false) = dailyMutex.withLock {
+        val current = account ?: return@withLock
+        val now = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDateTime()
+        if (!force && dailyUsage?.date == now.toLocalDate() &&
+            (dailyUsage?.today != null || dailyUsage?.todayModels != null)) return@withLock
+        if (dailyUsage?.date != now.toLocalDate()) dailyUsage = null
+        val start = now.toLocalDate().atStartOfDay()
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val api = graph.apiFor(current.key)
+        val cached = graph.store.dailyUsage(current)?.takeIf { it.date == now.toLocalDate() }
+        val today = api.usageDetailToday(start.format(fmt), now.format(fmt)).valueOrNull() ?: cached?.today
+        val todayModels = api.modelUsage(start.format(fmt), now.format(fmt)).valueOrNull() ?: cached?.todayModels
+        val yesterday = api.usageDetailToday(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull() ?: cached?.yesterday
+        val yesterdayModels = api.modelUsage(start.minusDays(1).format(fmt), now.minusDays(1).format(fmt)).valueOrNull() ?: cached?.yesterdayModels
+        if (account == current) {
+            graph.store.saveDailyUsage(current, DailyUsage(today, todayModels, yesterday, yesterdayModels,
+                allowances?.tier ?: cached?.tier, now.toLocalDate()))
+            dailyUsage = graph.store.dailyUsage(current)
+        }
+    }
+
+    fun closeStatisticsPage() {
+        screen = Screen.MONITOR
     }
 
     fun openAccountPage() {
@@ -236,6 +299,8 @@ class AppModel(
             account = Account(name = name, key = key)
             refused = null
             poll()
+            dailyUsage = null
+            loadDailyUsage()
         }
     }
 
@@ -249,4 +314,9 @@ class AppModel(
         /** the shortest string the prototype verifies (app.js `accVerify`) */
         const val KEY_MIN_LENGTH = 20
     }
+}
+
+private fun <T> GlmResult<T>.valueOrNull(): T? = when (this) {
+    is GlmResult.Ok -> value
+    is GlmResult.Err -> null
 }

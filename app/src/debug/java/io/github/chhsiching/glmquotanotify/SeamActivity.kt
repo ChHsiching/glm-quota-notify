@@ -45,12 +45,26 @@ class SeamActivity : ComponentActivity() {
         val open = intent.getStringExtra(EXTRA_OPEN)
         val acc = intent.getStringExtra(EXTRA_ACC)
         val fail = intent.getStringExtra(EXTRA_FAIL)
+        val measure = intent.getStringExtra("zm")
+        val grouping = intent.getStringExtra("zby")
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
         val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
         setContent {
             App(
                 graph,
                 onModel = { model ->
+                    if (open == "stats") {
+                        model.configureStatistics(measure == "tokens", grouping == "type")
+                        runnerScope.launch {
+                            repeat(100) {
+                                if (model.hasAccount) {
+                                    model.openStatisticsPage()
+                                    return@launch
+                                }
+                                delay(50)
+                            }
+                        }
+                    }
                     when (acc) {
                         // the prototype's ?acc=new draws the form with the key pasted and checked out
                         "new" -> {

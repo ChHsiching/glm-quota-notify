@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.store
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -26,6 +27,12 @@ interface Store {
 
     /** Adds one account; the key goes to rest through the cipher. */
     suspend fun addAccount(name: String, key: String)
+
+    /** The last usage data belonging to this account. */
+    suspend fun dailyUsage(account: Account): DailyUsage?
+
+    /** Keeps usage data under its account, never under a different account. */
+    suspend fun saveDailyUsage(account: Account, usage: DailyUsage)
 
     /** Keeps one Sample (GLOSSARY: Sample); the Room implementation is a later ticket's. */
     suspend fun add(sample: Sample)

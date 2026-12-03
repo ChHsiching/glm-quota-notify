@@ -11,6 +11,7 @@ import io.github.chhsiching.glmquotanotify.api.ModelUsageReport
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.ResetUseRequest
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
+import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -112,7 +113,7 @@ class FakeGlmApi(
         )
         failures.remove(call)?.let { return GlmResult.Err(it, meta) }
         alwaysFailures[call]?.let { return GlmResult.Err(it, meta) }
-        val body = scripted[call]?.removeFirstOrNull() ?: scenarioBody(call)
+        val body = scripted[call]?.removeFirstOrNull() ?: scenarioBody(call, range)
         val envelope = try {
             GlmJson.readEnvelope(body)
         } catch (e: GlmJson.GlmPayloadException) {
@@ -123,8 +124,10 @@ class FakeGlmApi(
         return GlmResult.Ok(decode(data), meta)
     }
 
-    private fun scenarioBody(call: GlmCall): String {
-        val payload = scenario.account.payloads[call]
+    private fun scenarioBody(call: GlmCall, range: Pair<String, String>?): String {
+        val previousDate = scenario.now.atZone(DISPLAY_ZONE).toLocalDate().minusDays(1).toString()
+        val previous = if (range?.first?.startsWith(previousDate) == true) scenario.account.priorDayPayloads[call] else null
+        val payload = previous ?: scenario.account.payloads[call]
             ?: error("scenario ${scenario.id} holds no payload for ${call.jsonKey}; script one or add it")
         // JsonObject's own rendering is compact JSON, the literal body the fake answers
         return payload.toString()

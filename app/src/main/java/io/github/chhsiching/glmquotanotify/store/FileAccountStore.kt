@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.store
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +29,7 @@ class FileAccountStore(
 
     private val file get() = File(dir, fileName)
     private val mutex = Mutex()
+    private val usage = mutableMapOf<String, DailyUsage>()
     private val json = Json { }
 
     override suspend fun accounts(): List<Account> = mutex.withLock {
@@ -45,6 +47,12 @@ class FileAccountStore(
         val updated = JsonArray(readEntries() + entry)
         file.parentFile?.mkdirs()
         file.writeText(updated.toString())
+    }
+
+    override suspend fun dailyUsage(account: Account): DailyUsage? = mutex.withLock { usage[account.key] }
+
+    override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) = mutex.withLock {
+        this.usage[account.key] = usage
     }
 
     // -- the samples are the later ticket's Room store; this file keeps accounts only
