@@ -4,7 +4,7 @@
 # script never addresses it, and every adb call names -s emulator-5580.
 #
 # usage: bash scripts/shoot.sh <path-to-debug.apk> <outdir> name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key][,height=DP] ...
-#   Statistics: open=stats,zm=credits|tokens,zby=model|type; fullh=<pixels> requests a taller capture.
+#   Statistics: open=stats,zrange=today|7d|30d,zstep=1,zm=credits|tokens,zby=model|type; fullh=<pixels> requests a taller capture.
 #   example:
 #     bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
 #       /c/Users/Administrator/Git/gqn-impl/shots/t2/app \
@@ -87,6 +87,8 @@ run_inner() {
         zby=""
         ztab=""
         zwaste=""
+        zrange=""
+        zstep=""
         fullh=""
         height=""
         scroll=""
@@ -102,6 +104,8 @@ run_inner() {
                 zby=*) zby="${part#zby=}" ;;
                 ztab=*) ztab="${part#ztab=}" ;;
                 zwaste=*) zwaste="${part#zwaste=}" ;;
+                zrange=*) zrange="${part#zrange=}" ;;
+                zstep=*) zstep="${part#zstep=}" ;;
                 fullh=*) fullh="${part#fullh=}" ;;
                 height=*) height="${part#height=}" ;;
                 scroll=tail) scroll="tail" ;;
@@ -140,6 +144,8 @@ run_inner() {
         if [ -n "$zby" ]; then extra+=(-e zby "$zby"); fi
         if [ -n "$ztab" ]; then extra+=(-e ztab "$ztab"); fi
         if [ -n "$zwaste" ]; then extra+=(-e zwaste "$zwaste"); fi
+        if [ -n "$zrange" ]; then extra+=(-e zrange "$zrange"); fi
+        if [ -n "$zstep" ]; then extra+=(-e zstep "$zstep"); fi
         "$ADB" -s "$SERIAL" shell am start -S -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             "${extra[@]}" >/dev/null
 

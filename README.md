@@ -257,6 +257,10 @@ named after the prototype's own address:
   note `Key 无效`);
 - `open=stats`, `ztab=record`, `zwaste=cycle|w12` — the records page
   and waste ledger, seeded by the shared `records` scenario.
+- `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and
+  `zby=model|type` — opens the corresponding usage trend. The `statistics_ranges`
+  scenario supplies the prototype's fixed figures for the recent ranges and an
+  earlier week;
 - `fail=allowances:key` — stages the key's refusal on the quota call and
   drives one refresh after the open poll, so the screen reaches the monitor's
   dead-key state with the scenario's last numbers (the state the prototype's

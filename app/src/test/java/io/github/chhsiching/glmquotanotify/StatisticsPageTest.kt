@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -215,8 +217,8 @@ class StatisticsPageTest {
         compose.onNodeWithText("窗口记录").assertExists()
         compose.onNodeWithText("用量").performClick()
         compose.onNodeWithText("近 7 天").performClick()
-        compose.onNodeWithText("暂无").assertExists()
-        compose.onNodeWithText("今天").performClick()
+        compose.onNodeWithText("Token 总数").assertExists()
+        compose.onNode(hasText("今天") and hasClickAction()).performClick()
         compose.onNodeWithText("趋势").assertIsDisplayed()
     }
 

@@ -20,7 +20,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import io.github.chhsiching.glmquotanotify.api.UsageDetail
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -42,7 +42,7 @@ fun StatisticsPage(model: AppModel) {
     val type = GqnTheme.type
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     var record by remember(model.statisticsStartRecord) { mutableStateOf(model.statisticsStartRecord) }
-    var range by remember { mutableIntStateOf(0) }
+    val range = model.statisticsRange
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHead(title = "统计", onBack = model::closeStatisticsPage,
             titleStart = 16.dp, titleOverlap = (-16 * spacing).dp)
@@ -59,29 +59,33 @@ fun StatisticsPage(model: AppModel) {
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp)) {
                         Text("趋势", style = type.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(400)), color = colors.textPrimary)
                         Box(Modifier.padding(top = 8.dp)) {
-                            TrendSegment(listOf("今天", "近 7 天", "近 30 天"), range) { range = it }
+                            TrendSegment(listOf("今天", "近 7 天", "近 30 天"), range, model::selectStatisticsRange)
                         }
                     }
                 } else {
                     FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("趋势", style = type.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(400)), color = colors.textPrimary)
-                        TrendSegment(listOf("今天", "近 7 天", "近 30 天"), range) { range = it }
+                        TrendSegment(listOf("今天", "近 7 天", "近 30 天"), range, model::selectStatisticsRange)
                     }
                 }
                 val d = model.dailyUsage
-                if (range != 0) {
-                    Text("暂无", style = type.body, color = colors.textSecondary)
-                } else if (d != null) {
-                    val credits = d.today?.summary?.totalCredits?.value
-                    val oldCredits = d.yesterday?.summary?.totalCredits?.value
-                    val rate = d.today?.summary?.cacheHitRate?.value
-                    val oldRate = d.yesterday?.summary?.cacheHitRate?.value
+                val period = model.periodUsage
+                val current = if (range == 0) d?.today else period?.current
+                val previous = if (range == 0) d?.yesterday else period?.previous
+                val models = if (range == 0) d?.todayModels else period?.currentModels
+                val previousModels = if (range == 0) d?.yesterdayModels else period?.previousModels
+                val comparison = when (range) { 1 -> "较前 7 天"; 2 -> "较前 30 天"; else -> "较昨日同时段" }
+                if ((range == 0 && d != null) || range != 0) {
+                    val credits = current?.summary?.totalCredits?.value
+                    val oldCredits = previous?.summary?.totalCredits?.value
+                    val rate = current?.summary?.cacheHitRate?.value
+                    val oldRate = previous?.summary?.cacheHitRate?.value
                     val values = listOf(
-                        Figure(compact(d.todayModels?.totalTokensUsage), "Token 总数", change(d.todayModels?.totalTokensUsage, d.yesterdayModels?.totalTokensUsage)),
-                        Figure(number(credits), "已用积分", change(credits, oldCredits)),
-                        Figure(number(d.todayModels?.totalModelCallCount), "调用次数", change(d.todayModels?.totalModelCallCount, d.yesterdayModels?.totalModelCallCount)),
-                        Figure(rate?.let { "${it.roundToInt()}%" } ?: "暂无", "Cache 命中率", points(rate, oldRate)),
+                        Figure(compact(models?.totalTokensUsage), "Token 总数", change(models?.totalTokensUsage, previousModels?.totalTokensUsage, comparison)),
+                        Figure(number(credits), "已用积分", change(credits, oldCredits, comparison)),
+                        Figure(number(models?.totalModelCallCount), "调用次数", change(models?.totalModelCallCount, previousModels?.totalModelCallCount, comparison)),
+                        Figure(rate?.let { "${it.roundToInt()}%" } ?: "暂无", "Cache 命中率", points(rate, oldRate, comparison)),
                     )
                     if (LocalDensity.current.fontScale >= 1.4f) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -96,7 +100,11 @@ fun StatisticsPage(model: AppModel) {
                             }
                         }
                     }
-                    d.today?.let { UsageTrend(it, model.statisticsTokens, model.statisticsByType) }
+                    if (current != null || range != 0) {
+                        UsageTrend(current ?: UsageDetail(null, emptyList(), emptyList()),
+                            model.statisticsTokens, model.statisticsByType, range,
+                            model.statisticsStep, period?.start, period?.end, model::stepStatistics)
+                    }
                 }
             }
         }
@@ -148,9 +156,9 @@ internal fun compact(value: Double?): String {
     }
 }
 private fun signed(n: Int): String = if (n > 0) "+$n" else if (n < 0) "−${-n}" else "0"
-private fun change(value: Double?, previous: Double?): String? =
+private fun change(value: Double?, previous: Double?, comparison: String): String? =
     if (value == null || previous == null || previous == 0.0) null
-    else "较昨日同时段 ${signed(((value - previous) / previous * 100).roundToInt())}%"
-private fun points(value: Double?, previous: Double?): String? =
+    else "$comparison ${signed(((value - previous) / previous * 100).roundToInt())}%"
+private fun points(value: Double?, previous: Double?, comparison: String): String? =
     if (value == null || previous == null) null
-    else "较昨日同时段 ${signed((value - previous).roundToInt())} 个百分点"
+    else "$comparison ${signed((value - previous).roundToInt())} 个百分点"
