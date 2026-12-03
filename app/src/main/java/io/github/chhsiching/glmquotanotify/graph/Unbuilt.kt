@@ -28,6 +28,8 @@ class UnbuiltBoundary :
         throw UnsupportedOperationException("$what is unbuilt; its ticket builds it")
 
     override suspend fun post(notification: GqnNotification) = refuse("Notifier")
+    override suspend fun accounts(): List<io.github.chhsiching.glmquotanotify.store.Account> = refuse("Store")
+    override suspend fun addAccount(name: String, key: String) = refuse("Store")
     override suspend fun add(sample: Sample) = refuse("Store")
     override fun history(): Flow<List<Sample>> = refuse("Store")
     override fun samples(): Flow<Sample> = emptyFlow()
