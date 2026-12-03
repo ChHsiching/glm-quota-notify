@@ -83,13 +83,14 @@ data class UsageSummary(
 )
 
 /** One model's totals and its series over the asked range. The series keys are
- *  the payload's own names (totalCreditsUsage, cachedInputCreditsUsage, ...). */
+ *  the payload's own names (totalCreditsUsage, cachedInputCreditsUsage, ...).
+ *  A missing or invalid series element is null and retains its axis position. */
 data class ModelUsageEntry(
     val modelCode: String?,
     val modelName: String?,
     val totalTokens: Double?,
     val totalCredits: Double?,
-    val series: Map<String, List<Double>>,
+    val series: Map<String, List<Double?>>,
 )
 
 /** The usage-detail answer (one endpoint, today by the hour and days by the

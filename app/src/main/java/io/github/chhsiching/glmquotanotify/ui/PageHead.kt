@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -42,6 +43,7 @@ fun PageHead(
     modifier: Modifier = Modifier,
     titleStart: Dp = 8.dp,
     titleOverlap: Dp = 0.dp,
+    titleStyle: TextStyle = GqnType.display,
 ) {
     val textScale = LocalDensity.current.fontScale
     val spacingFactor = (0.5f + 0.5f * textScale).coerceAtLeast(1f)
@@ -78,7 +80,7 @@ fun PageHead(
         }
         Text(
             text = title,
-            style = GqnType.display,
+            style = titleStyle,
             color = colors.textPrimary,
             modifier = Modifier.padding(start = titleStart, end = 8.dp, top = 4.dp, bottom = 8.dp),
         )
