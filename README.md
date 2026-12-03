@@ -216,10 +216,10 @@ Pair the shots with the prototype's (`gqn-impl/tools/protoshot.py`,
 The debug runner accepts `notif=low30|low15|pace|out|weeklow|weekout|resetsoon|recovered|fgs`.
 It drives the corresponding `alert-*.json` scenario through the fake API,
 fixed clock and recording notifier, then posts that recorded content through
-the Android notification adapter. The low-allowance, forecast and exhausted
-examples add the prototype's `使用重置额度` action for rendering only; the
-Reset availability and confirmation belong to the later Reset tickets. Until
-then, the production notification opens the Monitor Page.
+the Android notification adapter. The low-allowance, forecast and exhausted examples use a fake available
+Reset and show the real `使用重置额度` action. Obtained and expiry examples
+show the real `使用` action. Actions open the account's matching confirmation;
+they never spend a Reset without a separate confirmation.
 
 The runner also accepts `notif=peaksoon|peakend|failed|badkey`. These use the
 shared fake scenarios, fixed clock, and recorded notification content; the

@@ -84,6 +84,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitCancellation
@@ -494,6 +495,7 @@ class AppModel(
     var resetConfirmation by mutableStateOf<ResetKind?>(null)
         private set
     private var confirmedReset: AvailableReset? = null
+    private var notificationReset: NotificationDestination.ResetConfirmation? = null
     private var confirmedAllowances: Allowances? = null
     private var retryingReset = false
 
@@ -512,10 +514,12 @@ class AppModel(
     fun closeResetList() { resetListOpen = false }
 
     /** Shared confirmation entry for the Monitor Page and later alert actions. */
-    fun openResetConfirmation(kind: ResetKind) {
+    fun openResetConfirmation(kind: ResetKind, expected: NotificationDestination.ResetConfirmation? = null) {
         if (stale || refused != null || resetInFlight || resetAwaitingRefresh ||
             resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN || !resetObservation.trusted || resetGain(kind) <= 0) return
         val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
+        if (expected != null && !expected.matches(chosen)) return
+        notificationReset = expected
         confirmedReset = chosen
         confirmedAllowances = allowances
         retryingReset = false
@@ -526,6 +530,7 @@ class AppModel(
     fun cancelResetConfirmation() {
         resetConfirmation = null
         confirmedReset = null
+        notificationReset = null
         confirmedAllowances = null
         retryingReset = false
         updateResetPlan()
@@ -535,7 +540,15 @@ class AppModel(
         val current = account ?: return
         val kind = resetConfirmation ?: return
         val data = allowances ?: return
-        val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
+        val target = notificationReset
+        val chosen = resetsInHand.firstOrNull { it.kind == kind }
+        if (chosen == null || (target != null && !target.matches(chosen))) {
+            if (target != null) {
+                cancelResetConfirmation()
+                resetToast = "额度已更新"
+            }
+            return
+        }
         if (stale || refused != null || resetInFlight || resetAwaitingRefresh ||
             resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN || !resetObservation.trusted || resetGain(kind) <= 0) return
         if (chosen != confirmedReset || data != confirmedAllowances) {
@@ -551,7 +564,7 @@ class AppModel(
         resetListOpen = false
         scope.launch {
             if (graph.resets.use(current, kind, data, retry = retry, expected = chosen) == ResetUseResult.CONFIRM_AGAIN && account == current) {
-                openResetConfirmation(kind)
+                if (target == null) openResetConfirmation(kind) else cancelResetConfirmation()
                 pendingResetCompletion = null
                 resetToast = "额度已更新"
             }
@@ -613,6 +626,7 @@ class AppModel(
         private set
     private var selectionJob: Job? = null
     private var pendingNotificationRoute: AccountRoute? = null
+    private var notificationJob: Job? = null
     private var lastNotificationRoute: AccountRoute? = null
     private var opening = false
 
@@ -910,7 +924,10 @@ class AppModel(
             val editingRefusedKey = routed?.destination == NotificationDestination.EditAccount &&
                 routed.accountId == accountId(current)
             if (editingRefusedKey) editAccount(current)
-            startPolling(pollOnStart = true, skipInitialAccount = if (editingRefusedKey) accountId(current) else null)?.await()
+            val validatingReset = routed?.destination is NotificationDestination.ResetConfirmation &&
+                routed.accountId == accountId(current)
+            startPolling(pollOnStart = true,
+                skipInitialAccount = if (editingRefusedKey || validatingReset) accountId(current) else null)?.await()
             if (!editingRefusedKey) requestDailyUsage(force = true)
             if (screen == Screen.STATISTICS) {
                 if (statisticsRange != 0) {
@@ -921,10 +938,10 @@ class AppModel(
             }
         }
         opening = false
-        pendingNotificationRoute?.let { pending ->
-            pendingNotificationRoute = null
-            dispatchNotification(pending)
-        }
+        val pending = pendingNotificationRoute
+        pendingNotificationRoute = null
+        if (pending != null) dispatchNotification(pending)
+        else if (routed?.destination is NotificationDestination.ResetConfirmation) dispatchNotification(routed)
     }
 
     private suspend fun loadLastSample(current: Account) {
@@ -1046,6 +1063,7 @@ class AppModel(
         initialPollJob?.cancel()
         freshnessJob?.cancel()
         selectionJob?.cancel()
+        notificationJob?.cancel()
         resetObservationJob?.cancel()
         refreshJob?.cancel()
         submitJob?.cancel()
@@ -1140,6 +1158,7 @@ class AppModel(
     }
 
     private fun routeNotification(route: AccountRoute) {
+        notificationJob?.cancel()
         if (route.destination != NotificationDestination.EditAccount) screen = Screen.MONITOR
         if (!isOpen || opening) pendingNotificationRoute = route else dispatchNotification(route)
     }
@@ -1158,6 +1177,26 @@ class AppModel(
                 scope.launch {
                     acceptSample(graph.poller.poll(target))
                     graph.service.reschedule()
+                }
+            }
+            is NotificationDestination.ResetConfirmation -> {
+                screen = Screen.MONITOR
+                notificationJob?.cancel()
+                cancelResetConfirmation()
+                resetListOpen = false
+                selectAccount(target)
+                notificationJob = scope.launch {
+                    selectionJob?.join()
+                    if (!isOpen || account?.key != target.key) return@launch
+                    acceptSample(graph.poller.poll(target))
+                    val observed = withTimeoutOrNull(16_000) {
+                        graph.resets.observation(target).first { it.trusted || it.error != null }
+                    }
+                    if (!isOpen || account?.key != target.key) return@launch
+                    if (observed != null) resetObservation = observed
+                    updateFreshness()
+                    openResetConfirmation(route.destination.kind, route.destination)
+                    if (resetConfirmation == null) resetToast = "额度已更新"
                 }
             }
         }

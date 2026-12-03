@@ -69,6 +69,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     private val removedAccounts = mutableSetOf<String>()
     private val sampleMutex = Mutex()
     private val samples = initialSamples.toMutableList()
+    private val alertStates = mutableMapOf<Pair<String, String>, AlertProgress>()
     private val resetListReads = mutableMapOf<String, ResetListRead>()
     override suspend fun resetListRead(account: Account): ResetListRead? = sampleMutex.withLock { resetListReads[accountId(account)] }
     override suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = sampleMutex.withLock {
@@ -80,12 +81,18 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
             true
         }
     }
-    override suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = sampleMutex.withLock {
+    override suspend fun finishResetListRead(
+        account: Account, requestId: String, list: ResetList?, error: GlmError?,
+        resetAlertSeeds: Map<String, AlertProgress>,
+    ): ResetListRead? = sampleMutex.withLock {
         val id = accountId(account)
         if (id in removedAccounts) return@withLock null
         val old = resetListReads[id]
         if (old?.requestId != requestId) null else old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
-            .also { resetListReads[id] = it }
+            .also { read ->
+                resetListReads[id] = read
+                if (list != null) resetAlertSeeds.forEach { (key, progress) -> alertStates.putIfAbsent(id to key, progress) }
+            }
     }
     private val automaticCompletions = mutableMapOf<String, io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion>()
     override suspend fun automaticResetCompletion(account: Account) = sampleMutex.withLock { automaticCompletions[accountId(account)] }
@@ -130,7 +137,6 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         else { if (attempt == null) resetAttempts.remove(id) else resetAttempts[id] = attempt; true }
     }
     private val folded = mutableMapOf<Triple<String, PeriodKind, Instant>, PeriodReading>()
-    private val alertStates = mutableMapOf<Pair<String, String>, AlertProgress>()
     override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? =
         sampleMutex.withLock { alertStates[accountId(account) to allowance] }
     override suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {

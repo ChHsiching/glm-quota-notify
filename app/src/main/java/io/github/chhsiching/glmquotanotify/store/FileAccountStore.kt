@@ -168,7 +168,10 @@ class FileAccountStore(
         } finally { db.endTransaction() }
     }
 
-    override suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = mutex.withLock {
+    override suspend fun finishResetListRead(
+        account: Account, requestId: String, list: ResetList?, error: GlmError?,
+        resetAlertSeeds: Map<String, AlertProgress>,
+    ): ResetListRead? = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
         if (id in removedAccounts) return@withLock null
@@ -178,7 +181,19 @@ class FileAccountStore(
             val updated = if (old?.requestId == requestId)
                 old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
             else null
-            if (updated != null) putListRead(db, id, updated)
+            if (updated != null) {
+                putListRead(db, id, updated)
+                if (list != null) resetAlertSeeds.forEach { (key, progress) ->
+                    val values = ContentValues().apply {
+                        put("account", id)
+                        put("allowance", key)
+                        if (progress.resetTime == null) putNull("reset") else put("reset", progress.resetTime.toEpochMilli())
+                        put("share", progress.share)
+                        put("sent", progress.sent.sorted().joinToString(","))
+                    }
+                    db.insertWithOnConflict("alert_progress", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+            }
             db.setTransactionSuccessful()
             updated
         } finally { db.endTransaction() }

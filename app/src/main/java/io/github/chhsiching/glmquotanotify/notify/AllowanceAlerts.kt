@@ -13,6 +13,8 @@ import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.reset.ResetOrigin
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.reset.available
+import io.github.chhsiching.glmquotanotify.reset.resetGain
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
@@ -75,9 +77,21 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         val allowances = sample.allowances ?: return
         val history = store.history(account, sample.fetchedAt.minusSeconds(7 * 24 * 3600 + 1800)).first()
         val forecast = estimateForecast(history, sample.fetchedAt)
+        val read = store.resetListRead(account)
+        val available = read?.list?.takeIf { read.trusted && !read.reading }?.available(sample.fetchedAt).orEmpty()
+        val attempt = store.resetAttempt(account)
+        val awaitingRefresh = listOfNotNull(allowances.fiveHour, allowances.weekly).any {
+            it.resetTime?.let { at -> !at.isAfter(sample.fetchedAt) } == true
+        }
+        fun action(kind: ResetKind): List<NotificationAction> {
+            if (awaitingRefresh || (attempt != null && attempt.phase != ResetPhase.FAILED) || allowances.resetGain(kind) <= 0) return emptyList()
+            val reset = available.firstOrNull { it.kind == kind } ?: return emptyList()
+            return listOf(NotificationAction("使用重置额度", NotificationDestination.ResetConfirmation(reset)))
+        }
         check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,
-            forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS, settings = settings)
-        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate, forecastEndEnabled = true, settings = settings)
+            forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS, settings = settings, resetAction = action(ResetKind.FIVE_HOUR))
+        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate,
+            forecastEndEnabled = true, settings = settings, resetAction = action(ResetKind.WEEK))
     }
 
     private suspend fun checkFailure(account: Account, sample: Sample, prefix: String, allowed: Boolean) {
@@ -133,6 +147,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
     private suspend fun check(
         account: Account, label: String, allowance: Allowance?, prefix: String,
         now: Instant, rate: BurnRate?, forecastEndEnabled: Boolean, settings: AlertSettings,
+        resetAction: List<NotificationAction>,
     ) {
         allowance ?: return
         val remaining = Format.remaining(allowance)
@@ -152,8 +167,8 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
             ((previous.resetTime != null && previous.resetTime <= now) || share > previous.share)
         if (newPeriod) tiers.clear()
 
-        fun notification(channel: String, title: String, text: String) =
-            GqnNotification(channel, title, text, accountId = accountId(account))
+        fun notification(channel: String, title: String, text: String, actions: List<NotificationAction> = emptyList()) =
+            GqnNotification(channel, title, text, actions = actions, accountId = accountId(account))
         suspend fun postOnce(tier: Int, notification: GqnNotification): Boolean {
             if (tier !in tiers && notifier.canPost(notification.channel)) {
                 notifier.post(notification)
@@ -165,7 +180,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         if (share <= 0) {
             val text = reset?.takeIf { it > now }
                 ?.let { Format.dur(Duration.between(now, it), ceil = true) + "后重置" }.orEmpty()
-            postOnce(EXHAUSTED, notification("alerts", "${prefix}${label}已用完", text))
+            postOnce(EXHAUSTED, notification("alerts", "${prefix}${label}已用完", text, resetAction))
             store.saveAlertProgress(account, label, AlertProgress(reset, share, tiers))
             return
         }
@@ -199,7 +214,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         if (forecastEndEnabled && end != null && reset != null && end > now && end < reset &&
             Duration.between(now, end) <= Duration.ofMinutes(settings.exhaustionLeadMinutes.toLong())) {
             val lead = Format.dur(Duration.between(now, end), ceil = true)
-            postOnce(FORECAST, notification("alerts", "${prefix}${label} ${lead}后用完", "比重置早 ${Format.dur(Duration.between(end, reset))}"))
+            postOnce(FORECAST, notification("alerts", "${prefix}${label} ${lead}后用完", "比重置早 ${Format.dur(Duration.between(end, reset))}", resetAction))
         }
         val firstPosted = settings.thresholds.first?.let { threshold ->
             if (share <= threshold / 100.0) {
@@ -208,7 +223,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         } ?: false
         val urgent = settings.thresholds.urgent
         val urgentPosted = if (share <= urgent / 100.0) {
-            postOnce(urgent, notification("alerts", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace))
+            postOnce(urgent, notification("alerts", "${prefix}${label}剩余 ${Format.percentLeft(allowance)}", pace, resetAction))
         } else false
         if (settings.everyPercent && (previous == null || newPeriod || share < previous.share)) {
             val observedPercent = kotlin.math.ceil(share * 100 - 1e-9).toInt()
