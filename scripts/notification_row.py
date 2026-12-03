@@ -22,6 +22,7 @@ TITLES = {
     "peakend": "高峰时段已结束",
     "failed": "无法更新额度",
     "badkey": "Key 已失效",
+    "test": "测试提醒",
 }
 ACTION = "使用重置额度"
 ACTION_CASES = {"low15", "pace", "out", "weeklow", "weekout", "resetgot", "resetexp", "fgs", "failed"}

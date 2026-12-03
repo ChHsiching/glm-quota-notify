@@ -36,10 +36,18 @@ import kotlinx.coroutines.sync.withLock
 class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
 
     private val survival = io.github.chhsiching.glmquotanotify.service.SurvivalState()
+    private val residentRunLog = mutableMapOf<String, io.github.chhsiching.glmquotanotify.service.ResidentRun>()
+    override suspend fun saveResidentRun(run: io.github.chhsiching.glmquotanotify.service.ResidentRun) = sampleMutex.withLock {
+        if (residentRunLog[run.id]?.cancelled != true) residentRunLog[run.id] = run
+    }
+    override suspend fun residentRuns(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentRun> = sampleMutex.withLock {
+        residentRunLog.values.filter { !it.dueAt.isBefore(from) }.sortedBy { it.dueAt }
+    }
     override suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) = sampleMutex.withLock {
         if (mode == MonitoringMode.RESIDENT && accountId(account) !in removedAccounts) survival.recordPoll(at, nextInterval)
     }
     override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = sampleMutex.withLock { survival.takeLastNight(now) }
+    override suspend fun lastNightInterruption(now: Instant): java.time.Duration? = sampleMutex.withLock { survival.lastNightInterruption(now) }
     override suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) = sampleMutex.withLock { survival.recordStart(start) }
     override suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = sampleMutex.withLock { survival.startsSince(from) }
 
@@ -64,8 +72,9 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun alertSettings(): AlertSettings = sampleMutex.withLock { settings }
     override suspend fun saveAlertSettings(settings: AlertSettings) { sampleMutex.withLock { this.settings = settings } }
 
-    private var offsetMillis = 0L
-    override suspend fun serverOffsetMillis(): Long = sampleMutex.withLock { offsetMillis }
+    private var offsetMillis: Long? = null
+    override suspend fun serverOffsetMillis(): Long = sampleMutex.withLock { offsetMillis ?: 0L }
+    override suspend fun observedServerOffsetMillis(): Long? = sampleMutex.withLock { offsetMillis }
     override suspend fun saveServerOffsetMillis(offset: Long) { sampleMutex.withLock { offsetMillis = offset } }
 
     private val entries = initial.toMutableList()

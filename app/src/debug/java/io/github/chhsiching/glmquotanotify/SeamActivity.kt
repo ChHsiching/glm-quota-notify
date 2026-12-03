@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.service.MonitorService
 import io.github.chhsiching.glmquotanotify.service.ResidentForegroundService
 import android.app.NotificationManager
 import android.util.Log
@@ -19,6 +20,7 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.seam.SetupFixtureReader
+import io.github.chhsiching.glmquotanotify.seam.SelfCheckFixtureReader
 import io.github.chhsiching.glmquotanotify.setup.SetupAccess
 import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
@@ -61,7 +63,7 @@ class SeamActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val notification = intent.getStringExtra("notif")
-        val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.takeUnless { it == "fgs" }?.let { "alert-$it" } ?: "normal"
+        val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.takeUnless { it == "fgs" || it == "test" }?.let { "alert-$it" } ?: "normal"
         val fixture = ScenarioReader.readAsset(assets, scenarioId)
         val scenario = if (scenarioId in setOf("auto-screen-settings", "auto-screen-completed", "auto-screen-exp")) {
             val history = ScenarioReader.readAsset(assets, "curve-normal").events
@@ -73,8 +75,9 @@ class SeamActivity : ComponentActivity() {
         val mode = intent.getStringExtra("mode")
         val state = intent.getStringExtra("state")
         val setup = intent.getStringExtra("setup")
-        val setupAccess = if (open == "onboard") {
+        val setupAccess = if (open == "onboard" || open == "health" || notification == "test") {
             val variant = when {
+                open == "health" || notification == "test" -> "normal"
                 setup == "pending" -> "pending"
                 state == "degraded" -> "degraded"
                 else -> "normal"
@@ -94,7 +97,7 @@ class SeamActivity : ComponentActivity() {
         val range = intent.getStringExtra("zrange")
         val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
-        val graph = when {
+        val baseGraph = when {
             firstRun -> GqnGraph.fake(scenario, accounts = emptyList(), isRestricted = { state == "degraded" })
             accountCount != null -> {
                 val fixtures = listOf(
@@ -109,7 +112,23 @@ class SeamActivity : ComponentActivity() {
             }
             else -> GqnGraph.fake(scenario, isRestricted = { state == "degraded" })
         }
+        val graph = if (open == "health" || notification == "test") {
+            val service = object : MonitorService {
+                override val managesPolling = notification == "test"
+                override val running = true
+                override val watchdogArmed = true
+                override fun start(mode: MonitoringMode) = Unit
+                override fun stop() = Unit
+            }
+            GqnGraph(baseGraph.clock, baseGraph.notifier, baseGraph.store, baseGraph.poller, baseGraph.plan,
+                service, baseGraph.apiFor, baseGraph.isBackgroundRestricted, baseGraph.resets, baseGraph.automatic)
+        } else baseGraph
         if (mode == "ondemand") runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
+        if (open == "health" && mode != "ondemand") runBlocking {
+            val variant = when (state) { "night" -> "night"; "degraded" -> "degraded"; else -> "normal" }
+            SelfCheckFixtureReader.readAsset(assets, variant).seed(graph.store, graph.store.accounts().single(), scenario.now)
+            (graph.clock as FixedClock).advance(java.time.Duration.ofSeconds(2))
+        }
         if (notification == "autoreset") {
             val account = runBlocking { graph.store.accounts().single() }
             val fake = graph.apiFor(account.key) as FakeGlmApi
@@ -137,7 +156,7 @@ class SeamActivity : ComponentActivity() {
                 fake.failAlways(GlmCall.ALLOWANCES, GlmError.KeyRefused("令牌已过期或验证不正确"))
             }
         }
-        if (state == "night") runBlocking {
+        if (state == "night" && open != "health") runBlocking {
             val endDate = scenario.now.atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toLocalDate()
             val first = endDate.atTime(1, 10).atZone(io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE).toInstant()
             val account = graph.store.accounts().firstOrNull() ?: return@runBlocking
@@ -173,11 +192,11 @@ class SeamActivity : ComponentActivity() {
                 scenario.seedAutomaticCompletion(graph.store, account)
             }
         }
-        if (notification == "fgs") {
+        if (notification == "fgs" || notification == "test") {
             AndroidNotifier(applicationContext)
             ResidentForegroundService.graphProvider = { graph }
             ContextCompat.startForegroundService(this, Intent(this, ResidentForegroundService::class.java))
-            runnerScope.launch {
+            if (notification == "fgs") runnerScope.launch {
                 repeat(100) {
                     if (graph.store.accounts().firstOrNull()?.let { graph.store.latestSuccessful(it) } != null) {
                         delay(1_500)
@@ -194,6 +213,19 @@ class SeamActivity : ComponentActivity() {
                 setupAccess = setupAccess,
                 onModel = { model ->
                     if (open == "onboard") model.openSetupPage()
+                    if (open == "health") {
+                        runnerScope.launch {
+                            repeat(200) {
+                                if (model.hasAccount && model.refreshedAt != null) {
+                                    model.openSelfCheckPage()
+                                    Log.i("GqnPreview", "health-ready")
+                                    return@launch
+                                }
+                                delay(50)
+                            }
+                        }
+                    }
+                    if (notification == "test") model.sendSelfCheckNotification()
                     if (accountCount != null) {
                         runnerScope.launch {
                             repeat(400) {
@@ -233,6 +265,7 @@ class SeamActivity : ComponentActivity() {
                                 "peakend" -> "notices" to "高峰时段已结束"
                                 "failed" -> "alerts" to "无法更新额度"
                                 "badkey" -> "alerts" to "Key 已失效"
+                                "test" -> "alerts" to "测试提醒"
                                 else -> return@launch
                             }
                             val recorded = graph.notifier as RecordingNotifier
@@ -367,7 +400,7 @@ class SeamActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (intent.getStringExtra("notif") == "fgs") {
+        if (intent.getStringExtra("notif") in setOf("fgs", "test")) {
             stopService(Intent(this, ResidentForegroundService::class.java))
             ResidentForegroundService.graphProvider = { GqnGraph.real(it) }
         }

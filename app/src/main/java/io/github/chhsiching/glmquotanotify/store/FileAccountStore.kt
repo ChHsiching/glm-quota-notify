@@ -71,6 +71,8 @@ class FileAccountStore(
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS monitoring_settings (id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS survival_state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS resident_runs (id TEXT PRIMARY KEY, account TEXT NOT NULL, scheduled INTEGER NOT NULL, due INTEGER NOT NULL, interval INTEGER NOT NULL, planned INTEGER NOT NULL, attempted INTEGER, completed INTEGER, successful INTEGER, cancelled INTEGER NOT NULL)")
+            execSQL("CREATE INDEX IF NOT EXISTS resident_runs_due ON resident_runs(due)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
             execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
@@ -94,6 +96,45 @@ class FileAccountStore(
         return MonitoringMode.entries.firstOrNull { it.name == value } ?: MonitoringMode.RESIDENT
     }
 
+    override suspend fun saveResidentRun(run: io.github.chhsiching.glmquotanotify.service.ResidentRun) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val values = ContentValues().apply {
+                put("id", run.id); put("account", run.accountId); put("scheduled", run.scheduledAt.toEpochMilli())
+                put("due", run.dueAt.toEpochMilli()); put("interval", run.interval.toMillis())
+                put("planned", if (run.planned) 1 else 0)
+                if (run.attemptedAt == null) putNull("attempted") else put("attempted", run.attemptedAt.toEpochMilli())
+                if (run.completedAt == null) putNull("completed") else put("completed", run.completedAt.toEpochMilli())
+                if (run.successful == null) putNull("successful") else put("successful", if (run.successful) 1 else 0)
+                put("cancelled", if (run.cancelled) 1 else 0)
+            }
+            val db = sampleDb
+            db.beginTransaction()
+            try {
+                if (db.update("resident_runs", values, "id = ? AND cancelled = 0", arrayOf(run.id)) == 0) {
+                    db.insertWithOnConflict("resident_runs", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                db.delete("resident_runs", "due < ?", arrayOf(run.scheduledAt.minusSeconds(48 * 3600L).toEpochMilli().toString()))
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+    }
+
+    override suspend fun residentRuns(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentRun> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            sampleDb.rawQuery("SELECT id, account, scheduled, due, interval, planned, attempted, completed, successful, cancelled FROM resident_runs WHERE due >= ? ORDER BY due", arrayOf(from.toEpochMilli().toString())).use { c ->
+                buildList {
+                    while (c.moveToNext()) add(io.github.chhsiching.glmquotanotify.service.ResidentRun(
+                        id = c.getString(0), accountId = c.getString(1), scheduledAt = Instant.ofEpochMilli(c.getLong(2)),
+                        dueAt = Instant.ofEpochMilli(c.getLong(3)), interval = java.time.Duration.ofMillis(c.getLong(4)),
+                        planned = c.getInt(5) != 0, attemptedAt = if (c.isNull(6)) null else Instant.ofEpochMilli(c.getLong(6)),
+                        completedAt = if (c.isNull(7)) null else Instant.ofEpochMilli(c.getLong(7)),
+                        successful = if (c.isNull(8)) null else c.getInt(8) != 0, cancelled = c.getInt(9) != 0,
+                    ))
+                }
+            }
+        }
+    }
+
     override suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (readMonitoringMode(sampleDb) != MonitoringMode.RESIDENT || accountId(account) in removedAccounts) return@withLock
@@ -101,6 +142,10 @@ class FileAccountStore(
             state.recordPoll(at, nextInterval)
             writeSurvival(state)
         }
+    }
+
+    override suspend fun lastNightInterruption(now: Instant): java.time.Duration? = withContext(Dispatchers.IO) {
+        mutex.withLock { readSurvival().lastNightInterruption(now) }
     }
 
     override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = withContext(Dispatchers.IO) {
@@ -454,8 +499,10 @@ class FileAccountStore(
         Unit
     }
 
-    override suspend fun serverOffsetMillis(): Long = mutex.withLock {
-        File(dir, "server-offset-ms").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
+    override suspend fun serverOffsetMillis(): Long = observedServerOffsetMillis() ?: 0L
+
+    override suspend fun observedServerOffsetMillis(): Long? = mutex.withLock {
+        File(dir, "server-offset-ms").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
     }
 
     override suspend fun saveServerOffsetMillis(offset: Long) = mutex.withLock {

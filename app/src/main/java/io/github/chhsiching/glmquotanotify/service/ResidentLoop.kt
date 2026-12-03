@@ -12,11 +12,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A wake-up also recomputes the cadence when visibility or a manual poll changes. */
 class ResidentSchedule {
     private val changes = MutableStateFlow(0L)
+    @Volatile private var stops = 0L
+    fun stopIntentionally() { stops += 1; wake() }
+    fun stopVersion(): Long = stops
     @Volatile var appVisible: Boolean = false
         private set
 
@@ -40,7 +45,14 @@ internal suspend fun pollConfiguredOnce(
 ) = coroutineScope {
     store.accounts().forEach { account ->
         launch {
-            if (store.accounts().any { it.key == account.key }) onSample(account, poller.poll(account))
+            if (store.monitoringMode() == MonitoringMode.RESIDENT && store.accounts().any { it.key == account.key }) {
+                val recorder = poller.observedNow()?.let { now ->
+                    ResidentRunRecorder(store, account).also { it.unplannedAttempt(now) }
+                }
+                val sample = poller.poll(account)
+                recorder?.completed(sample)
+                onSample(account, sample)
+            }
         }
     }
 }
@@ -54,27 +66,39 @@ class ResidentLoop(
 ) {
     suspend fun run() = coroutineScope {
         poller.restoreClock()
-        val jobs = mutableMapOf<io.github.chhsiching.glmquotanotify.store.Account, Job>()
+        val jobs = mutableMapOf<io.github.chhsiching.glmquotanotify.store.Account, Pair<Job, ResidentRunRecorder>>()
+        val stopVersion = schedule.stopVersion()
         var version = schedule.version()
+        try {
         while (currentCoroutineContext().isActive) {
             val accounts = store.accounts()
-            for (removed in jobs.keys.filter { it !in accounts }) jobs.remove(removed)?.cancelAndJoin()
+            for (removed in jobs.keys.filter { it !in accounts }) jobs.remove(removed)?.let { (job, recorder) ->
+                recorder.cancelPending()
+                job.cancelAndJoin()
+            }
             for (account in accounts) {
                 if (account !in jobs) {
                     val last = store.latestSuccessful(account)
-                    jobs[account] = launch {
-                        poller.monitor(account, last) { !schedule.appVisible && restricted() }.collect { sample ->
+                    val recorder = ResidentRunRecorder(store, account)
+                    val job = launch {
+                        poller.monitorResident(account, last, recorder) { !schedule.appVisible && restricted() }.collect { sample ->
                             val interval = poller.interval(sample.allowances, !schedule.appVisible && restricted(), sample.resets)
                             store.recordResidentPoll(account, sample.fetchedAt, interval)
                         }
                     }
+                    jobs[account] = job to recorder
                 }
             }
             val changed = withTimeoutOrNull(60_000L) { schedule.awaitChange(version); true } ?: false
             if (changed) {
                 version = schedule.version()
-                jobs.values.forEach { it.cancelAndJoin() }
+                jobs.values.forEach { (job, recorder) -> recorder.cancelPending(); job.cancelAndJoin() }
                 jobs.clear()
+            }
+        }
+        } finally {
+            if (schedule.stopVersion() != stopVersion) withContext(NonCancellable) {
+                jobs.values.forEach { (_, recorder) -> recorder.cancelPending() }
             }
         }
     }
@@ -98,7 +122,7 @@ class InMemoryMonitorService(
         if (job?.isActive != true) job = scope.launch { loop.run() }
     }
 
-    override fun stop() { job?.cancel(); job = null }
+    override fun stop() { schedule.stopIntentionally(); job?.cancel(); job = null }
     override fun setAppVisible(visible: Boolean) = schedule.setVisible(visible)
     override fun reschedule() = schedule.wake()
 }

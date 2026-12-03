@@ -51,10 +51,17 @@ internal class SurvivalState {
         expected = nextInterval.toMillis().coerceAtLeast(0)
     }
 
-    fun takeLastNight(now: Instant): Duration? {
+    private fun lastNight(now: Instant): Night? {
         val local = now.atZone(DISPLAY_ZONE)
         val day = if (local.toLocalTime().isBefore(LocalTime.of(8, 0))) local.toLocalDate().minusDays(1) else local.toLocalDate()
-        val night = nights[day.toEpochDay()] ?: return null
+        return nights[day.toEpochDay()]
+    }
+
+    fun lastNightInterruption(now: Instant): Duration? =
+        lastNight(now)?.longest?.takeIf { it > 0 }?.let(Duration::ofMillis)
+
+    fun takeLastNight(now: Instant): Duration? {
+        val night = lastNight(now) ?: return null
         if (night.reported || night.longest <= 0) return null
         night.reported = true
         return Duration.ofMillis(night.longest)

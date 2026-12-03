@@ -174,11 +174,12 @@ fun App(
                 // The status bar is the system's; pages clear its inset.
                 Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                     when (model.screen) {
-                        AppModel.Screen.MONITOR -> MonitorPage(model, onOpenSelfCheck ?: {})
+                        AppModel.Screen.MONITOR -> MonitorPage(model, onOpenSelfCheck ?: model::openSelfCheckPage)
                         AppModel.Screen.ACCOUNT -> AccountPage(model)
                         AppModel.Screen.SETUP -> SetupPage(model)
+                        AppModel.Screen.SELF_CHECK -> SelfCheckPage(model)
                         AppModel.Screen.STATISTICS -> StatisticsPage(model)
-                        AppModel.Screen.SETTINGS -> SettingsPage(model, onOpenSelfCheck = onOpenSelfCheck, onOpenSetup = model::openSetupPage)
+                        AppModel.Screen.SETTINGS -> SettingsPage(model, onOpenSelfCheck = onOpenSelfCheck ?: model::openSelfCheckPage, onOpenSetup = model::openSetupPage)
                     }
                 }
                 if (model.resetListOpen) ResetListOverlay(model)
@@ -203,7 +204,7 @@ class AppModel(
     private val setupAccess: SetupAccess = NoSetupAccess,
 ) {
 
-    enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS, SETUP }
+    enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS, SETUP, SELF_CHECK }
 
     var alertSettings by mutableStateOf(AlertSettings())
         private set
@@ -227,7 +228,10 @@ class AppModel(
     val backgroundSetupSummary: String get() = if (setupStatus.pendingCount == 0)
         "${setupStatus.settingCount} 项已设置" else "${setupStatus.pendingCount} 项待处理"
 
-    fun refreshSetup() { setupStatus = setupAccess.read() }
+    fun refreshSetup() {
+        setupStatus = setupAccess.read()
+        serviceNotificationVisible = graph.service.notificationVisible()
+    }
     fun openSystemSetting(setting: SetupSetting) { setupAccess.open(setting) }
     val backgroundInterval: String get() = when {
         monitoringMode == MonitoringMode.ON_DEMAND -> "打开应用时"
@@ -370,6 +374,82 @@ class AppModel(
 
     private var accountReturnScreen = Screen.MONITOR
     private var setupReturnScreen = Screen.MONITOR
+    private var selfCheckReturnScreen = Screen.MONITOR
+
+    var selfCheckRuns by mutableStateOf<List<io.github.chhsiching.glmquotanotify.service.ResidentRun>>(emptyList())
+        private set
+    var selfCheckOffsetMillis by mutableStateOf<Long?>(null)
+        private set
+    var selfCheckStarts by mutableStateOf<List<io.github.chhsiching.glmquotanotify.service.ResidentStart>>(emptyList())
+        private set
+    var selfCheckSamples by mutableStateOf<List<Sample>>(emptyList())
+        private set
+    var selfCheckNightInterruption by mutableStateOf<java.time.Duration?>(null)
+        private set
+
+    private suspend fun readSelfCheck() {
+        val now = graph.clock.now()
+        val configured = graph.store.accounts().map(::accountId).toSet()
+        selfCheckRuns = graph.store.residentRuns(now.minusSeconds(48 * 3600L))
+        selfCheckStarts = graph.store.residentStarts(Instant.EPOCH).filter { !it.at.isAfter(now) }
+        selfCheckSamples = graph.store.history().first().filter { it.accountId in configured && !it.fetchedAt.isAfter(now) }
+        selfCheckOffsetMillis = graph.store.observedServerOffsetMillis()
+        selfCheckNightInterruption = graph.store.lastNightInterruption(now)
+    }
+
+    private fun loadSelfCheck() { scope.launch { readSelfCheck() } }
+
+    var selfCheckRecheckVersion by mutableStateOf(0)
+        private set
+
+    private var selfCheckRechecking = false
+
+    fun recheckSelfCheck() {
+        if (selfCheckRechecking) return
+        selfCheckRechecking = true
+        refreshSetup()
+        scope.launch {
+            try {
+                if (account != null) {
+                    poll()
+                    graph.service.reschedule()
+                }
+                readSelfCheck()
+                selfCheckRecheckVersion++
+            } finally { selfCheckRechecking = false }
+        }
+    }
+
+    fun openSelfCheckPage() {
+        selfCheckReturnScreen = screen
+        screen = Screen.SELF_CHECK
+        refreshSetup()
+        loadSelfCheck()
+    }
+
+    fun closeSelfCheckPage() { screen = selfCheckReturnScreen }
+
+    val selfCheckRestricted: Boolean get() = isRestricted() || graph.service.startFailed
+    val selfCheckWatchdogArmed: Boolean get() = graph.service.watchdogArmed
+    val selfCheckServiceRunning: Boolean get() = graph.service.running
+    val selfCheckAlertsAvailable: Boolean get() = graph.notifier.canPost("alerts")
+
+    var selfCheckNotificationFailure by mutableStateOf(false)
+        private set
+
+    fun sendSelfCheckNotification() {
+        refreshSetup()
+        if (!setupStatus.notificationsAllowed || !graph.notifier.canPost("alerts")) {
+            selfCheckNotificationFailure = true
+            return
+        }
+        selfCheckNotificationFailure = false
+        scope.launch {
+            graph.notifier.post(io.github.chhsiching.glmquotanotify.notify.GqnNotification(
+                "alerts", "测试提醒", "提醒通道正常",
+            ))
+        }
+    }
 
     fun openSetupPage() {
         refreshSetup()
@@ -380,6 +460,8 @@ class AppModel(
 
     fun closeSetupPage() {
         screen = setupReturnScreen
+        refreshSetup()
+        if (screen == Screen.SELF_CHECK) loadSelfCheck()
         updateResetPlan()
     }
 

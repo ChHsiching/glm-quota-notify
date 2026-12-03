@@ -19,9 +19,18 @@ data class Sample(
     val stale: Boolean = false,
 )
 
+/** Events emitted by the actual Resident scheduling loop, never by manual polls. */
+interface PollScheduleObserver {
+    suspend fun scheduled(at: Instant, due: Instant)
+    suspend fun attempted(at: Instant)
+    suspend fun completed(sample: Sample)
+}
+
 /** The reusable boundary shared by the open monitor and Resident mode. */
 interface Poller {
     fun samples(): Flow<Sample>
+    /** Server-adjusted time, when this Poller has a clock. */
+    fun observedNow(): Instant? = null
     suspend fun restoreClock()
     suspend fun poll(account: Account): Sample
     /** Waits for any allowance poll before removing its account-local data. */
@@ -31,4 +40,6 @@ interface Poller {
     fun interval(allowances: Allowances?, restricted: Boolean, resets: ResetList?): Duration = interval(allowances, restricted)
     /** Polls on the adaptive cadence until the collecting coroutine is cancelled. */
     fun monitor(account: Account, initial: Sample?, restricted: () -> Boolean): Flow<Sample>
+    fun monitorResident(account: Account, initial: Sample?, observer: PollScheduleObserver, restricted: () -> Boolean): Flow<Sample> =
+        monitor(account, initial, restricted)
 }
