@@ -219,7 +219,7 @@ private fun WasteLedger(waste: WastedCredits, twelveWeeks: Boolean) {
             }
             val parts = listOf(Triple("已使用", waste.used, colors.series1),
                 Triple("窗口到期剩余", waste.windowRemainder, colors.series2),
-                Triple("周期结束剩余", waste.cycleRemainder, colors.seriesDim)).filter { it.second > 0 }
+                Triple("周期结束剩余", waste.cycleRemainder, colors.warning)).filter { it.second > 0 }
             parts.forEachIndexed { index, (label, value, color) ->
                 Row(Modifier.fillMaxWidth().padding(top = if (index == 0) 16.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
