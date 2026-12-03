@@ -1,4 +1,5 @@
 <resources>
-    <!-- The app's name as the prototype's shade shows it (prototype-map.md section 5.2). -->
-    <string name="app_name">glm-quota-notify</string>
+    <!-- The app's name on the launcher (the spec's story 86; the icon is
+         APPICON in prototype/src/app.js). -->
+    <string name="app_name">GLM 额度监控</string>
 </resources>

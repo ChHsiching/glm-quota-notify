@@ -25,8 +25,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # buildSrc holds the build logic, among it the version parsed from the
+      # release tag; its tests run beside the app's.
       - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :buildSrc:test :app:testDebugUnitTest
 
       - name: Build debug APK
         run: ./gradlew --no-daemon :app:assembleDebug

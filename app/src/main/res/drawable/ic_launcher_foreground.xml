@@ -1,11 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A neutral placeholder until a later ticket sets the real launcher icon. -->
+<!-- The launcher icon's foreground: the prototype's white gauge (APPICON in
+     prototype/src/app.js, drawn in its 100 x 100 box: the arc, the needle and
+     the dot, stroke 4.2 with round caps). The adaptive icon's visible face is
+     the central 72 of its 108 viewport, so the prototype's 100 box maps onto
+     it at 0.72 and sits at (18, 18): the gauge keeps the exact size and place
+     it has inside the prototype's squircle. The monochrome layer reuses this
+     drawable, so a themed icon is the same gauge alone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#171717"
-        android:pathData="M54,40a14,14 0 1,0 0.001,0z M40,58h28v6h-28z" />
+    <group
+        android:translateX="18"
+        android:translateY="18"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <path
+            android:pathData="M39.97,67.33 A17.48,17.48 0 1,1 60.03,67.33"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="4.2"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M50,54.9 L57.79,45.59"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="4.2"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M50,52.05 A2.85,2.85 0 1,1 50,57.75 A2.85,2.85 0 1,1 50,52.05 Z" />
+    </group>
 </vector>

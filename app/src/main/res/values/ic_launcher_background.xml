@@ -1,4 +1,6 @@
 <resources>
-    <!-- The launcher icon is the default for now; a later ticket sets the real one. -->
-    <color name="ic_launcher_background">#F8F8F8</color>
+    <!-- The launcher icon's background: the black of the prototype's squircle
+         (APPICON in prototype/src/app.js, the SQUIRCLE path filled #111); the
+         system's adaptive-icon mask supplies the shape. -->
+    <color name="ic_launcher_background">#111111</color>
 </resources>
