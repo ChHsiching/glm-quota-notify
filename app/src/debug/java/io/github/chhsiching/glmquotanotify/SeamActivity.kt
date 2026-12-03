@@ -61,7 +61,11 @@ class SeamActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val notification = intent.getStringExtra("notif")
         val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.takeUnless { it == "fgs" }?.let { "alert-$it" } ?: "normal"
-        val scenario = ScenarioReader.readAsset(assets, scenarioId)
+        val fixture = ScenarioReader.readAsset(assets, scenarioId)
+        val scenario = if (scenarioId in setOf("auto-screen-settings", "auto-screen-completed", "auto-screen-exp")) {
+            val history = ScenarioReader.readAsset(assets, "curve-normal").events
+            fixture.copy(events = history + fixture.events.filterNot { "windowRemaining" in it.change })
+        } else fixture
         val open = intent.getStringExtra(EXTRA_OPEN)
         val accountCount = intent.getStringExtra("accounts")?.toIntOrNull()?.coerceIn(1, 3)
         val section = intent.getStringExtra("sec")

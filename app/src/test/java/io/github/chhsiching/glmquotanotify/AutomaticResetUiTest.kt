@@ -43,11 +43,12 @@ class AutomaticResetUiTest {
 
     @Test
     fun `automatic reset is off on first use`() {
-        val scenario = ScenarioReader.readResource("plan-resetq")
+        val scenario = ScenarioReader.readResource("auto-screen-settings")
         val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, "automatic-off-fake")), automaticScope = automaticScope)
         var model: AppModel? = null
         compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
         compose.waitUntil(5000) { model?.resetPlanScene != null }
+        assertThat(model!!.resetPlan?.winner).isNotNull()
         compose.runOnIdle {
             model!!.openSettingsPage()
             model!!.selectSettingsSection(SettingsSection.RESETS)
