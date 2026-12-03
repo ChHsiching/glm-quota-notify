@@ -29,6 +29,15 @@ data class ResetFate(
     val credits: Double? = null,
 )
 
+enum class ResetOrigin { MANUAL, AUTOMATIC }
+
+data class AutomaticResetCompletion(
+    val requestId: String,
+    val kind: ResetKind,
+    val at: Instant,
+    val toastPending: Boolean = true,
+)
+
 /** A list attempt is shared by recreated readers of the same account. */
 data class ResetListRead(
     val requestId: String,
@@ -54,7 +63,12 @@ data class ResetAttempt(
     val phase: ResetPhase,
     val acceptedAt: Instant? = null,
     val failure: String? = null,
+    val origin: ResetOrigin = ResetOrigin.MANUAL,
 )
+
+/** A refused target needs the owner's explicit retry, which reuses its request id. */
+fun ResetAttempt.failedTarget(kind: String, recordId: Long, grantType: String): Boolean =
+    phase == ResetPhase.FAILED && request.resetType == kind && request.recordId == recordId && request.grantType == grantType
 
 /** Only available, unexpired records with a parseable Beijing expiry are in hand. */
 fun ResetList.available(now: Instant): List<AvailableReset> {

@@ -4,6 +4,8 @@ import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.reset.AutomaticResetPermit
+import io.github.chhsiching.glmquotanotify.reset.ResetOrigin
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
@@ -49,10 +51,11 @@ class ExpiredResetLedgerTest {
         scenario.seedSamples(graph.store, account)
         val api = graph.apiFor(account.key) as FakeGlmApi
         val clock = graph.clock as FixedClock
-        api.script(GlmCall.RESETS, window)
+        val known = window.replace("\"fiveHourResets\"", "\"lastFiveHourResetTime\":\"2026-11-25 09:00:00\",\"fiveHourResets\"")
+        api.script(GlmCall.RESETS, known)
         graph.poller.poll(account)
         clock.advance(Duration.ofSeconds(65))
-        val expired = window.replace("\"available\":true", "\"available\":false")
+        val expired = known.replace("\"available\":true", "\"available\":false")
         api.script(GlmCall.RESETS, expired)
         graph.poller.poll(account)
         assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(4560.0)
@@ -213,6 +216,41 @@ class ExpiredResetLedgerTest {
         runCurrent()
         job.join()
         assertThat(graph.resets.observation(account).value.attempt).isNull()
+        clock.advance(Duration.ofSeconds(60))
+        api.script(GlmCall.RESETS, laterWindow)
+        graph.poller.poll(account)
+        clock.advance(Duration.ofSeconds(60))
+        api.script(GlmCall.RESETS, empty)
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(0.0)
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+    }
+
+    @Test
+    fun `an automatic completion remains excluded if its Reset id reappears`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val laterWindow = window.replace("16:21:07", "16:22:07")
+        graph.store.saveAutomaticResetEnabled(account, true)
+        api.script(GlmCall.RESETS, laterWindow)
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.RESETS, laterWindow)
+        api.script(GlmCall.RESETS, empty)
+        val permit = AutomaticResetPermit(sample.fetchedAt, { true }, { true })
+        val job = backgroundScope.launch {
+            graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!, automatic = permit)
+        }
+        runCurrent()
+        clock.advance(Duration.ofSeconds(2))
+        advanceTimeBy(2000)
+        runCurrent()
+        job.join()
+        assertThat(graph.resets.observation(account).value.completedOrigin).isEqualTo(ResetOrigin.AUTOMATIC)
+        assertThat(graph.store.automaticResetCompletion(account)).isNotNull()
         clock.advance(Duration.ofSeconds(60))
         api.script(GlmCall.RESETS, laterWindow)
         graph.poller.poll(account)
