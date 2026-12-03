@@ -14,16 +14,17 @@ private fun duration(ms: Double) = Format.dur(Duration.ofMillis(ms.coerceAtLeast
 internal fun planTitle(model: AppModel, plan: ResetPlan): String {
     val at = plan.at?.let(::instant) ?: return "不使用重置额度"
     val now = model.serverNow
+    val target = if (plan.kind == ResetKind.WEEK) "本周额度" else ""
     return when (plan.trigger) {
-        PlanTrigger.NOW -> "现在重置"
-        PlanTrigger.BEFORE_EXPIRY -> Format.hm(at) + " 过期前使用"
+        PlanTrigger.NOW -> "现在重置$target"
+        PlanTrigger.BEFORE_EXPIRY -> Format.hm(at) + if (target.isEmpty()) " 过期前使用" else " 过期前使用本周重置额度"
         PlanTrigger.AFTER_REFRESH_THEN_EXHAUSTION -> {
             val refresh = model.allowances?.fiveHour?.resetTime
-            if (refresh != null) "等到 ${Format.whenText(refresh, now)} 刷新，用完后重置"
-            else "${Format.whenText(at, now)} 用完后重置"
+            if (refresh != null) "等到 ${Format.whenText(refresh, now)} 刷新，用完后重置$target"
+            else "${Format.whenText(at, now)} 用完后重置$target"
         }
-        PlanTrigger.AT_TIME -> "等到 ${Format.whenText(at, now)} 再重置"
-        PlanTrigger.AT_EXHAUSTION -> "${Format.whenText(at, now)} 用完后重置"
+        PlanTrigger.AT_TIME -> "等到 ${Format.whenText(at, now)} 再重置$target"
+        PlanTrigger.AT_EXHAUSTION -> "${Format.whenText(at, now)} 用完后重置$target"
         null -> "不使用重置额度"
     }
 }
@@ -31,7 +32,7 @@ internal fun planTitle(model: AppModel, plan: ResetPlan): String {
 internal fun planLine(model: AppModel, plan: ResetPlan): String? {
     val figures = plan.figures ?: return null
     val now = model.serverNow
-    if (plan.action == PlanAction.USE_NOW) return "现在重置，连续可用 ${duration(figures.firstRun)}"
+    if (plan.action == PlanAction.USE_NOW) return "${planTitle(model, plan)}，连续可用 ${duration(figures.firstRun)}"
     if (plan.action == PlanAction.USE_LATER) {
         val available = figures.availableAt ?: return null
         val wait = if (available <= now.toEpochMilli()) "立即可用" else "${duration(available - now.toEpochMilli())}后可用"
@@ -54,7 +55,7 @@ internal fun planLine(model: AppModel, plan: ResetPlan): String? {
 internal fun confirmationPlanNote(model: AppModel, kind: ResetKind): Pair<String, Boolean>? {
     val plan = model.resetPlanFor(kind) ?: return null
     val figures = plan.figures ?: return null
-    if (plan.action == PlanAction.USE_NOW) return "现在重置，连续可用 ${duration(figures.firstRun)}" to false
+    if (plan.action == PlanAction.USE_NOW) return "${planTitle(model, plan)}，连续可用 ${duration(figures.firstRun)}" to false
     if (plan.action == PlanAction.USE_LATER) {
         val extra = plan.alternative?.firstRun?.let { figures.firstRun - it } ?: 0.0
         val more = if (extra > 0) "，多 ${duration(extra)}" else ""

@@ -62,8 +62,8 @@ data class PlanScene(
     val confirming: Boolean,
     val resets: List<PlanReset>,
     val prices: PlanPrices = WeekdayPrices,
-    /** The reference scene's model mix. Null means the token conversion is unknown. */
-    val tokensPerUnit: Double? = 4000.0,
+    /** Null means no scoped model mix is available for a token conversion. */
+    val tokensPerUnit: Double? = null,
 )
 
 enum class PlanAction { USE_NOW, USE_LATER, KEEP, NONE }

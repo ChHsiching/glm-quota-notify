@@ -17,7 +17,7 @@ class ResetPlanTest {
     private val expiry = time("2026-12-22T15:59:00Z")
     private fun reset(kind: ResetKind = ResetKind.FIVE_HOUR, at: Double = expiry, id: String = "r") = PlanReset(kind, at, id)
     private fun scene() = PlanScene(now, 12000.0, 60000.0, 0.0, 52000.0,
-        time("2026-11-26T09:20:00Z"), time("2026-11-30T13:35:00Z"), 5000.0, true, true, false, listOf(reset()))
+        time("2026-11-26T09:20:00Z"), time("2026-11-30T13:35:00Z"), 5000.0, true, true, false, listOf(reset()), tokensPerUnit = 4000.0)
     private val flat = object : PlanPrices {
         override fun price(at: Double) = 1.0
         override fun nextBoundary(at: Double) = Double.POSITIVE_INFINITY
@@ -69,6 +69,20 @@ class ResetPlanTest {
     private fun close(actual: Double?, expected: Double?, label: String, tolerance: Double = 2.0) {
         if (expected == null) assertThat(actual).isNull()
         else assertThat(actual!!).isWithin(tolerance).of(expected)
+    }
+
+    @Test
+    fun `a scene without a scoped model mix leaves token figures unavailable`() {
+        val unscoped = PlanScene(now, 12000.0, 60000.0, 0.0, 52000.0,
+            time("2026-11-26T09:20:00Z"), time("2026-11-30T13:35:00Z"),
+            5000.0, true, true, false, listOf(reset()))
+        val result = planner.planFor(unscoped)
+        assertThat(unscoped.tokensPerUnit).isNull()
+        val figures = result.figures!!
+        assertThat(figures.tokens).isNull()
+        assertThat(figures.periodTokens).isNull()
+        assertThat(figures.keptTokens).isNull()
+        assertThat(result.winner!!.units).isGreaterThan(0.0)
     }
 
     @Test

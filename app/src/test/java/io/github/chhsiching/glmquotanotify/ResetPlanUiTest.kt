@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.plan.PlanReason
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.ui.AppModel
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
@@ -44,6 +45,23 @@ class ResetPlanUiTest {
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
     }
     @Test
+    fun `a weekly recommendation names its kind in the row and confirmation`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("plan-out"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitForIdle()
+        assertThat(model!!.resetPlan!!.kind).isEqualTo(ResetKind.WEEK)
+        compose.onNodeWithText("明天 11:31 用完后重置本周额度。28 分钟后可用，连续可用 4 天 4 小时")
+            .assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("重置 5 小时额度").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("重置本周额度").performScrollTo().performClick()
+        compose.onNodeWithText("明天 11:31 用完后重置本周额度，连续可用 4 天 4 小时", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+    }
+
+    @Test
     fun `a failed Reset list is explicit and cannot produce a plan`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("plan-resetq"))
         val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
@@ -74,6 +92,7 @@ class ResetPlanUiTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("plan-weekout"))
         compose.setContent { App(graph, darkTheme = false) }
         compose.waitForIdle()
+        compose.onNodeWithText("现在重置本周额度，连续可用 1 天").assertIsDisplayed()
         compose.onNodeWithText("受每周额度限制", substring = true).assertIsDisplayed()
         compose.onNodeWithText("当前不可用", substring = true).assertIsDisplayed()
         compose.onNodeWithText("按近 7 天各时段的用量").assertDoesNotExist()
