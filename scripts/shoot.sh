@@ -193,14 +193,24 @@ run_inner() {
             else
                 sleep 3
             fi
-            if [[ "$notif" = low30 || "$notif" = resetsoon ]]; then
+            if [[ "$notif" = low30 || "$notif" = resetsoon ]] || [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
                 "$ADB" -s "$SERIAL" shell cmd statusbar expand-notifications >/dev/null
-                sleep 3
-            elif [ "${GQN_NOTIF_SHADE_HEADS:-0}" = "1" ]; then
-                "$ADB" -s "$SERIAL" shell cmd statusbar expand-notifications >/dev/null
-                sleep 3
-                "$ADB" -s "$SERIAL" shell input swipe 600 800 600 1300 350 >/dev/null
-                sleep 1
+                sleep 2
+                ready=0
+                for attempt in {1..15}; do
+                    MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/gqn-window.xml >/dev/null
+                    MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" exec-out cat /sdcard/gqn-window.xml > "$outdir/$name-ui.xml"
+                    row=$(python -I "$(cygpath -w scripts/notification_row.py)" "$(cygpath -w "$outdir/$name-ui.xml")" "$notif")
+                    case "$row" in
+                        READY) ready=1; break ;;
+                        TAP\ *) read -r _ x y <<<"$row"; "$ADB" -s "$SERIAL" shell input tap "$x" "$y" >/dev/null ;;
+                    esac
+                    sleep 1
+                done
+                if [ "$ready" != "1" ]; then
+                    echo "shoot: notification row or its expanded action was not visible: $notif" >&2
+                    exit 1
+                fi
             else
                 if [ "${GQN_NOTIF_DIAG:-0}" = "1" ]; then
                     "$ADB" -s "$SERIAL" exec-out screencap -p > "$outdir/$name-before.png"
