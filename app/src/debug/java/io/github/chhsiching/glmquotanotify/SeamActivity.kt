@@ -48,6 +48,8 @@ class SeamActivity : ComponentActivity() {
         val fail = intent.getStringExtra(EXTRA_FAIL)
         val measure = intent.getStringExtra("zm")
         val grouping = intent.getStringExtra("zby")
+        val range = intent.getStringExtra("zrange")
+        val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
         val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
         if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
@@ -61,6 +63,12 @@ class SeamActivity : ComponentActivity() {
                             repeat(100) {
                                 if (model.hasAccount) {
                                     model.openStatisticsPage()
+                                    when (range) {
+                                        "today" -> model.selectStatisticsRange(0)
+                                        "7d" -> model.selectStatisticsRange(1)
+                                        "30d" -> model.selectStatisticsRange(2)
+                                    }
+                                    repeat(step.coerceIn(0, 7)) { model.stepStatistics(1) }
                                     return@launch
                                 }
                                 delay(50)

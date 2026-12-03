@@ -73,7 +73,7 @@ fun MonitorPage(model: AppModel) {
         else if (model.stale) StaleBanner(model)
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, now = model.clock.now()) }
-        model.dailyUsage?.let { TodayUsageRow(it, model::openStatisticsPage) }
+        model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
         PeakRow(now = model.clock.now())
     }
 }
