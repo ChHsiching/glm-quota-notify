@@ -393,15 +393,17 @@ private fun CurvePlot(curve: Curve, textScale: Float) {
                 }
                 paint.color = colors.textSecondary.copy(alpha = labelAlpha).toArgb()
                 val occupied = mutableListOf<androidx.compose.ui.geometry.Rect>()
-                fun plotLabel(value: String, pointX: Float, preferredY: Float): Boolean {
+                fun plotLabel(value: String, pointX: Float, preferredY: Float): androidx.compose.ui.geometry.Rect? {
                     val width = paint.measureText(value) / unit
                     val ascent = paint.ascent() / unit
                     val descent = paint.descent() / unit
                     val minY = y0 - ascent
                     val maxY = y1 - descent
                     val lineHeight = descent - ascent + 3
-                    val positions = listOf(pointX + 5, pointX - width - 5, x0, x1 - width)
-                        .map { it.coerceIn(x0, (x1 - width).coerceAtLeast(x0)) }.distinct()
+                    val futureLeft = xpos(curve.asOf) + 2
+                    val minLeft = if (x1 - futureLeft >= width) futureLeft else x0
+                    val positions = listOf(pointX + 5, pointX - width - 5, minLeft, x1 - width)
+                        .map { it.coerceIn(minLeft, (x1 - width).coerceAtLeast(minLeft)) }.distinct()
                     val levels = listOf(preferredY, preferredY - lineHeight, preferredY + lineHeight, minY, maxY)
                         .map { it.coerceIn(minY, maxY) }.distinct()
                     for (baseline in levels) for (left in positions) {
@@ -412,13 +414,20 @@ private fun CurvePlot(curve: Curve, textScale: Float) {
                             }) continue
                         text(value, left, baseline)
                         occupied += box
-                        return true
+                        return box
                     }
-                    return false
+                    return null
                 }
                 marks.forEach { mark ->
                     val name = (if (curve.weekly) weekday(mark.at) + " " else "") + Format.hm(mark.at)
-                    plotLabel(name, xpos(mark.at), ypos(curve.capacity * mark.percent / 100.0) - 5f)
+                    val px = xpos(mark.at)
+                    val py = ypos(curve.capacity * mark.percent / 100.0)
+                    plotLabel(name, px, py - 5f)?.let { box ->
+                        val ax = px.coerceIn(box.left, box.right)
+                        val ay = py.coerceIn(box.top, box.bottom)
+                        if (kotlin.math.abs(ax - px) + kotlin.math.abs(ay - py) > 10)
+                            line(colors.textSecondary.copy(alpha = .45f * labelAlpha), ax, ay, px, py)
+                    }
                 }
                 curve.forecast.firstOrNull()?.let { first ->
                     plotLabel("预计", xpos(first.at), ypos(first.remaining) - 7f)
