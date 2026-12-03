@@ -287,7 +287,7 @@ One Gradle module, `app`; the boundaries are packages under
   loudly on first use.
 
 The expiry ledger uses successful Reset-list observations around the validity
-boundary. A disappearance before expiry, an unavailable record, a changed
+boundary. A disappearance or unavailable record before expiry, a changed
 Reset timestamp, or an unresolved use cannot prove an unused expiry. Its value
 comes from a boundary Sample, or equal readings on both sides in the same
 allowance period. If no reading supports a value, the ledger keeps it unknown;

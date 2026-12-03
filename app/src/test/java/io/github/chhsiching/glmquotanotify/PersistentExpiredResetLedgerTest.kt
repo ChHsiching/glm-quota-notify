@@ -70,6 +70,39 @@ class PersistentExpiredResetLedgerTest {
         assertThat(again.wastedCredits(account, clock.now()).expiredResets).isEqualTo(4560.0)
     }
 
+    @Test
+    fun `retained unavailable expiry survives a reopened store`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val clock = FixedClock(scenario.now)
+        val api = FakeGlmApi(scenario, serverNow = clock::phoneNow)
+        val cipher = object : KeyCipher {
+            override fun encrypt(plain: ByteArray) = plain
+            override fun decrypt(blob: ByteArray) = blob
+        }
+        val dir = File("build/tmp/retained-expiry-${System.nanoTime()}")
+        val first = FileAccountStore(dir, cipher)
+        first.addAccount("first", "fake-first")
+        val account = Account("first", "fake-first")
+        val manager = ResetManager(clock, first, { api }, RecordingNotifier())
+        val poller = DefaultPoller(clock, first, manager) { api }
+        api.script(GlmCall.RESETS, window)
+        poller.poll(account)
+        withContext(Dispatchers.Default) { withTimeout(5000) {
+            while (manager.observation(account).value.list?.fiveHourResets?.singleOrNull()?.recordId != 44L) delay(10)
+        } }
+        val reopened = FileAccountStore(dir, cipher)
+        val manager2 = ResetManager(clock, reopened, { api }, RecordingNotifier())
+        val poller2 = DefaultPoller(clock, reopened, manager2) { api }
+        clock.advance(Duration.ofSeconds(65))
+        api.script(GlmCall.RESETS, window.replace("\"available\":true", "\"available\":false"))
+        poller2.poll(account)
+        withContext(Dispatchers.Default) { withTimeout(5000) {
+            while (manager2.observation(account).value.list?.fiveHourResets?.singleOrNull()?.available != false) delay(10)
+        } }
+        val again = FileAccountStore(dir, cipher)
+        assertThat(again.wastedCredits(account, clock.now()).expiredResets).isEqualTo(4560.0)
+    }
+
     private val window = """{"code":200,"success":true,"data":{"fiveHourResets":[{"recordId":44,"grantType":"GLOBAL","expireTime":"2026-11-26 16:21:07","available":true}],"weekResets":[]}}"""
     private val empty = """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}"""
 }

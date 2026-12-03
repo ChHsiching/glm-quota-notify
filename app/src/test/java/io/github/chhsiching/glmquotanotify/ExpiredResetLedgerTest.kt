@@ -42,6 +42,77 @@ class ExpiredResetLedgerTest {
     }
 
     @Test
+    fun `an unused Reset retained as unavailable at expiry is recorded once`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        scenario.seedSamples(graph.store, account)
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        api.script(GlmCall.RESETS, window)
+        graph.poller.poll(account)
+        clock.advance(Duration.ofSeconds(65))
+        val expired = window.replace("\"available\":true", "\"available\":false")
+        api.script(GlmCall.RESETS, expired)
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(4560.0)
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.RESETS, expired)
+        graph.poller.poll(account)
+        assertThat(graph.store.wastedCredits(account, clock.now()).expiredResets).isEqualTo(4560.0)
+    }
+
+    @Test
+    fun `a refill or non-natural allowance reset at expiry does not become unused expiry`() = runTest {
+        for (retained in listOf(false, true)) for (clockChanged in listOf(false, true)) {
+            val scenario = ScenarioReader.readResource("records")
+            val graph = GqnGraph.fake(scenario)
+            val account = graph.store.accounts().single()
+            scenario.seedSamples(graph.store, account)
+            val api = graph.apiFor(account.key) as FakeGlmApi
+            val clock = graph.clock as FixedClock
+            api.script(GlmCall.RESETS, window)
+            graph.poller.poll(account)
+            clock.advance(Duration.ofMinutes(1))
+            val normal = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            val allowance = if (clockChanged)
+                normal.replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":1795689720000")
+            else normal.replace("\"remaining\":7440", "\"remaining\":12000")
+                .replace("\"currentValue\":4560", "\"currentValue\":0")
+            api.script(GlmCall.ALLOWANCES, allowance)
+            api.script(GlmCall.RESETS, if (retained) window.replace("\"available\":true", "\"available\":false") else empty)
+            graph.poller.poll(account)
+            val waste = graph.store.wastedCredits(account, clock.now())
+            assertThat(waste.expiredResets).isEqualTo(0.0)
+            assertThat(waste.unknownExpiredResets).isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun `a natural refresh at expiry leaves the Reset value unknown`() = runTest {
+        val scenario = ScenarioReader.readResource("records")
+        val graph = GqnGraph.fake(scenario)
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val normal = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        val before = normal.replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":1795681267000")
+        api.script(GlmCall.ALLOWANCES, before)
+        api.script(GlmCall.RESETS, window)
+        graph.poller.poll(account)
+        clock.advance(Duration.ofSeconds(65))
+        val after = normal.replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":1795699267000")
+            .replace("\"remaining\":7440", "\"remaining\":12000")
+            .replace("\"currentValue\":4560", "\"currentValue\":0")
+        api.script(GlmCall.ALLOWANCES, after)
+        api.script(GlmCall.RESETS, window.replace("\"available\":true", "\"available\":false"))
+        graph.poller.poll(account)
+        val waste = graph.store.wastedCredits(account, clock.now())
+        assertThat(waste.expiredResets).isEqualTo(0.0)
+        assertThat(waste.unknownExpiredResets).isEqualTo(1)
+    }
+
+    @Test
     fun `a Weekly Reset uses cycle credits and the same id remains independent per account`() = runTest {
         val scenario = ScenarioReader.readResource("records")
         val accounts = listOf(Account("first", "fake-first"), Account("second", "fake-second"))

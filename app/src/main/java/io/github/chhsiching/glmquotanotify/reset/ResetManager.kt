@@ -277,7 +277,9 @@ class ResetManager(
             val lastResetAfter = if (reset.kind == ResetKind.FIVE_HOUR) current.lastFiveHourResetTime else current.lastWeekResetTime
             val nearBoundary = !now.isBefore(reset.expiresAt) &&
                 !seenAt.isBefore(reset.expiresAt.minusSeconds(60)) && !now.isAfter(reset.expiresAt.plusSeconds(60))
-            val expiredUnused = present == null && nearBoundary && lastResetBefore == lastResetAfter
+            val sameRecord = present == null ||
+                (present.expireTime == reset.record.expireTime && present.grantType == reset.record.grantType)
+            val expiredUnused = sameRecord && nearBoundary && lastResetBefore == lastResetAfter
             ResetFate(reset.kind, reset.record.recordId, reset.expiresAt,
                 if (expiredUnused) ResetFateKind.EXPIRED_UNUSED else ResetFateKind.BLOCKED)
         }
@@ -290,23 +292,34 @@ class ResetManager(
             val value = allowance?.used ?: if (cap != null && allowance?.remaining != null) cap - allowance.remaining else null
             return value?.takeIf { it.isFinite() && it >= 0.0 && (cap == null || cap.isFinite() && cap > 0 && it <= cap) }
         }
-        fun valueAt(reset: ResetFate): Double? {
+        fun observedFate(reset: ResetFate): ResetFate {
             val (data, at) = latest
-            if (at.isBefore(reset.expiresAt) || at.isAfter(reset.expiresAt.plusSeconds(60)) || at.isAfter(now)) return null
+            if (at.isBefore(reset.expiresAt) || at.isAfter(reset.expiresAt.plusSeconds(60)) || at.isAfter(now)) return reset
             val before = history.asSequence().filter {
                 it.fetchedAt.isBefore(reset.expiresAt) && !it.fetchedAt.isBefore(reset.expiresAt.minusSeconds(120)) &&
                     row(it.allowances, reset.kind) != null
-            }.maxByOrNull { it.fetchedAt } ?: return null
-            val a = row(before.allowances, reset.kind) ?: return null
-            val b = row(data, reset.kind) ?: return null
-            val aUsed = used(a) ?: return null
-            val bUsed = used(b) ?: return null
-            // A different allowance clock or a refill can indicate an external Reset.
-            if (a.resetTime == null || a.resetTime != b.resetTime || !a.resetTime.isAfter(reset.expiresAt) || bUsed < aUsed) return null
-            return bUsed.takeIf { at == reset.expiresAt || aUsed == bUsed }
+            }.maxByOrNull { it.fetchedAt } ?: return reset
+            val a = row(before.allowances, reset.kind) ?: return reset
+            val b = row(data, reset.kind) ?: return reset
+            val aUsed = used(a)
+            val bUsed = used(b)
+            val scheduled = a.resetTime
+            val changedClock = b.resetTime != null && b.resetTime != scheduled
+            val usedFell = aUsed != null && bUsed != null && bUsed < aUsed
+            val aLeft = a.remainingCredits()?.takeIf { it.isFinite() && it >= 0.0 }
+            val bLeft = b.remainingCredits()?.takeIf { it.isFinite() && it >= 0.0 }
+            val refilled = a.usage != null && a.usage > 0 && a.usage == b.usage &&
+                aLeft != null && bLeft != null && aLeft <= a.usage && bLeft <= a.usage && bLeft > aLeft
+            // Before the scheduled refresh, these observations indicate a non-natural reset or refill.
+            if (scheduled != null && scheduled.isAfter(at) && (changedClock || usedFell || refilled)) {
+                return reset.copy(outcome = ResetFateKind.BLOCKED)
+            }
+            if (aUsed == null || bUsed == null || scheduled == null || scheduled != b.resetTime ||
+                !scheduled.isAfter(reset.expiresAt) || bUsed < aUsed) return reset
+            return reset.copy(credits = bUsed.takeIf { at == reset.expiresAt || aUsed == bUsed })
         }
         return candidates.map { fate ->
-            if (fate.outcome == ResetFateKind.EXPIRED_UNUSED) fate.copy(credits = valueAt(fate)) else fate
+            if (fate.outcome == ResetFateKind.EXPIRED_UNUSED) observedFate(fate) else fate
         }
     }
 
