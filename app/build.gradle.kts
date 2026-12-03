@@ -56,8 +56,8 @@ val missingSigning = signingKeys
     .filterNotNull()
 when (releaseSigning.count { it == null }) {
     4 -> {} // no credentials configured: the release APK builds unsigned
-    0 -> require(file(releaseSigning[0]!!.first).isFile) {
-        "Release signing: the keystore file is not found: ${releaseSigning[0]!!.first}"
+    0 -> require(file(releaseSigning[0]!!.second).isFile) {
+        "Release signing: the keystore file is not found: ${releaseSigning[0]!!.second}"
     }
     else -> throw GradleException(
         "Release signing is partially configured. Missing: " +
@@ -81,10 +81,10 @@ android {
     signingConfigs {
         if (releaseSigning[0] != null) {
             create("release") {
-                storeFile = file(releaseSigning[0]!!.first)
-                storePassword = releaseSigning[1]!!.first
-                keyAlias = releaseSigning[2]!!.first
-                keyPassword = releaseSigning[3]!!.first
+                storeFile = file(releaseSigning[0]!!.second)
+                storePassword = releaseSigning[1]!!.second
+                keyAlias = releaseSigning[2]!!.second
+                keyPassword = releaseSigning[3]!!.second
             }
         }
     }
