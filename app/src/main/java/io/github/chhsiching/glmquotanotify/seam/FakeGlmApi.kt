@@ -11,6 +11,7 @@ import io.github.chhsiching.glmquotanotify.api.ModelUsageReport
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.ResetUseRequest
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -25,6 +26,7 @@ class FakeGlmApi(
     private val scenario: Scenario,
     /** the key the fake reports as having been sent (never a real one) */
     private val key: String = DEFAULT_KEY,
+    private val serverNow: () -> java.time.Instant = { scenario.now },
 ) : GlmApi {
 
     data class RecordedRequest(
@@ -36,8 +38,9 @@ class FakeGlmApi(
         val body: String?,
     )
 
-    private val meta = GlmMeta(httpCode = 200, serverDate = scenario.now)
+    private val dates = mutableMapOf<GlmCall, ArrayDeque<java.time.Instant>>()
     private val scripted = mutableMapOf<GlmCall, ArrayDeque<String>>()
+    private val delays = mutableMapOf<GlmCall, Long>()
     private val failures = mutableMapOf<GlmCall, GlmError>()
     private val alwaysFailures = mutableMapOf<GlmCall, GlmError>()
     private val _requests = mutableListOf<RecordedRequest>()
@@ -48,6 +51,14 @@ class FakeGlmApi(
     /** Adds one raw body to the front of the call's answer queue. */
     fun script(call: GlmCall, body: String) {
         scripted.getOrPut(call) { ArrayDeque() }.addLast(body)
+    }
+
+    /** Delays one response while the test advances its fixed phone clock. */
+    fun delayNext(call: GlmCall, milliseconds: Long) { delays[call] = milliseconds }
+
+    /** Queues the HTTP Date header for one response. */
+    fun scriptDate(call: GlmCall, date: java.time.Instant) {
+        dates.getOrPut(call) { ArrayDeque() }.addLast(date)
     }
 
     /** The next call of this kind fails with this error instead of answering. */
@@ -89,7 +100,7 @@ class FakeGlmApi(
 
     // -- plumbing ---------------------------------------------------------
 
-    private fun <T> answer(
+    private suspend fun <T> answer(
         call: GlmCall,
         strictSuccess: Boolean,
         range: Pair<String, String>? = null,
@@ -110,8 +121,10 @@ class FakeGlmApi(
                 body = requestBody,
             ),
         )
-        failures.remove(call)?.let { return GlmResult.Err(it, meta) }
-        alwaysFailures[call]?.let { return GlmResult.Err(it, meta) }
+        delays.remove(call)?.let { delay(it) }
+        val meta = GlmMeta(httpCode = 200, serverDate = dates[call]?.removeFirstOrNull() ?: serverNow())
+        failures.remove(call)?.let { return GlmResult.Err(it, if (it is GlmError.Network) null else meta) }
+        alwaysFailures[call]?.let { return GlmResult.Err(it, if (it is GlmError.Network) null else meta) }
         val body = scripted[call]?.removeFirstOrNull() ?: scenarioBody(call)
         val envelope = try {
             GlmJson.readEnvelope(body)

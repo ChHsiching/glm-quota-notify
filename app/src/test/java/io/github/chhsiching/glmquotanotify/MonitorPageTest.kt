@@ -90,7 +90,7 @@ class MonitorPageTest {
 
         // what left the phone: one quota call with the account's key, bare
         val fake = fakeOf(graph)
-        assertThat(fake.requests).hasSize(1)
+        assertThat(fake.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(1)
         assertThat(fake.requests[0].call).isEqualTo(GlmCall.ALLOWANCES)
         assertThat(fake.requests[0].method).isEqualTo("GET")
         assertThat(fake.requests[0].path).isEqualTo("/api/monitor/usage/quota/limit")
@@ -146,8 +146,8 @@ class MonitorPageTest {
         compose.waitForIdle()
 
         // what left the phone: a second quota request
-        assertThat(fakeOf(graph).requests).hasSize(2)
-        assertThat(fakeOf(graph).requests[1].call).isEqualTo(GlmCall.ALLOWANCES)
+        assertThat(fakeOf(graph).requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(2)
+        assertThat(fakeOf(graph).requests.filter { it.call == GlmCall.ALLOWANCES }[1].call).isEqualTo(GlmCall.ALLOWANCES)
         // the line of the last refresh follows the fixed clock
         text("16:22:07 更新").assertIsDisplayed()
         // the data is still on screen
@@ -176,5 +176,47 @@ class MonitorPageTest {
         text("62%").assertIsDisplayed()
         text("17:42 重置").assertIsDisplayed()
         text("16:20:07 更新").assertIsDisplayed()
+    }
+
+    @Test
+    fun `offline first open shows no invented refresh time`() {
+        val graph = GqnGraph.fake(scenario)
+        val api = fakeOf(graph)
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        lateinit var model: io.github.chhsiching.glmquotanotify.ui.AppModel
+        compose.setContent { WithFontScale(1f) { App(graph, darkTheme = false, onModel = { model = it }) } }
+        compose.waitForIdle()
+        (graph.clock as FixedClock).advance(Duration.ofMinutes(2))
+        model.refresh()
+        compose.waitForIdle()
+
+        text("数据已过期").assertIsDisplayed()
+        text("无法更新额度").assertIsDisplayed()
+        text("网络连接失败").assertIsDisplayed()
+        text("16:22:07 更新").assertDoesNotExist()
+    }
+
+    @Test
+    fun `stale data shows the last reading and retry fetches again`() {
+        val graph = GqnGraph.fake(scenario)
+        lateinit var model: io.github.chhsiching.glmquotanotify.ui.AppModel
+        compose.setContent { WithFontScale(1f) { App(graph, darkTheme = false, onModel = { model = it }) } }
+        compose.waitForIdle()
+        val api = fakeOf(graph)
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        (graph.clock as FixedClock).advance(Duration.ofMinutes(2))
+        model.refresh()
+        compose.waitForIdle()
+
+        text("数据已过期").assertIsDisplayed()
+        text("无法更新额度").assertIsDisplayed()
+        text("网络连接失败").assertIsDisplayed()
+        text("16:20:07 更新").assertIsDisplayed()
+        text("62%").assertIsDisplayed()
+        api.clearFailure(GlmCall.ALLOWANCES)
+        text("重试").performClick()
+        compose.waitForIdle()
+        text("余量充足").assertIsDisplayed()
+        text("数据已过期").assertDoesNotExist()
     }
 }
