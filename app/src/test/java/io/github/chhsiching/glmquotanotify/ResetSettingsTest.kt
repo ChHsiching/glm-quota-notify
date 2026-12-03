@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -55,7 +56,7 @@ class ResetSettingsTest {
         compose.onNodeWithText("0%，17:20 重置").assertIsDisplayed()
         compose.onNodeWithText("87%，周一 21:35 重置").assertIsDisplayed()
         compose.onNodeWithText("推荐").assertIsDisplayed()
-        compose.onNodeWithText("自动重置额度").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("自动重置").performScrollTo().assertIsDisplayed().assertIsOff()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
     }
     @Test
@@ -119,7 +120,7 @@ class ResetSettingsTest {
         compose.waitUntil(5000) { model?.stale == true }
         compose.onNodeWithText("数据过期时不显示额度规划").assertIsDisplayed()
         compose.onNodeWithContentDescription("两种用法下的剩余额度", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("自动重置额度").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("自动重置").performScrollTo().assertIsDisplayed().assertIsOff()
     }
     @Test
     fun `the automatic rule row opens Reset settings while the plan stays informational`() {
@@ -129,7 +130,7 @@ class ResetSettingsTest {
         compose.waitForIdle()
         compose.onNodeWithText("等到 17:20 刷新，用完后重置。59 分钟后可用，连续可用 8 小时 56 分钟").assertHasNoClickAction()
         compose.onNodeWithText("自动重置").performScrollTo().performClick()
-        compose.onNodeWithText("自动重置额度").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("自动重置").performScrollTo().assertIsDisplayed().assertIsOff()
         compose.onNodeWithText("额度规划").performScrollTo().assertIsDisplayed()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
     }
@@ -166,7 +167,7 @@ class ResetSettingsTest {
         compose.waitUntil(5000) { model?.resetObservation?.trusted == true && model?.allowances != null }
         compose.runOnIdle { model!!.openSettingsPage(); model!!.selectSettingsSection(SettingsSection.RESETS) }
         compose.onNodeWithText("额度规划").assertDoesNotExist()
-        compose.onNodeWithText("自动重置额度").assertIsDisplayed()
+        compose.onNodeWithContentDescription("自动重置").performScrollTo().assertIsDisplayed().assertIsOff()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
     }
 
@@ -182,7 +183,7 @@ class ResetSettingsTest {
         compose.runOnIdle { model!!.openSettingsPage(); model!!.selectSettingsSection(SettingsSection.RESETS) }
         compose.onNodeWithText("正在确认额度").assertIsDisplayed()
         compose.onNodeWithContentDescription("两种用法下的剩余额度", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("自动重置额度").assertIsDisplayed()
+        compose.onNodeWithContentDescription("自动重置").performScrollTo().assertIsDisplayed().assertIsOff()
         (graph.clock as FixedClock).advance(Duration.ofMinutes(3))
         compose.mainClock.advanceTimeBy(1100)
         compose.waitUntil(5000) { model?.stale == true }

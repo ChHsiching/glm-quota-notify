@@ -152,3 +152,23 @@ suspend fun Scenario.seedResetAttempt(
         request, now, 1, 0.0, io.github.chhsiching.glmquotanotify.reset.ResetPhase.IN_FLIGHT,
     ))
 }
+
+/** Seed a completed automatic Reset for the same screenshot and test scenario. */
+suspend fun Scenario.seedAutomaticCompletion(
+    store: io.github.chhsiching.glmquotanotify.store.Store,
+    account: io.github.chhsiching.glmquotanotify.store.Account,
+) {
+    val event = events.firstOrNull { (it.change["automaticReset"] as? JsonPrimitive)?.content in setOf("FIVE_HOUR", "WEEK") } ?: return
+    val kind = io.github.chhsiching.glmquotanotify.reset.ResetKind.valueOf((event.change["automaticReset"] as JsonPrimitive).content)
+    val at = now.plusSeconds(event.offsetSeconds)
+    val request = io.github.chhsiching.glmquotanotify.api.ResetUseRequest("PERSONAL", kind.name, 1L, "fixture-auto-completion", "GLOBAL")
+    val attempt = io.github.chhsiching.glmquotanotify.reset.ResetAttempt(
+        request, at, 1, 0.0, io.github.chhsiching.glmquotanotify.reset.ResetPhase.ACCEPTED,
+        acceptedAt = at, origin = io.github.chhsiching.glmquotanotify.reset.ResetOrigin.AUTOMATIC,
+    )
+    if (store.beginReset(account, attempt)) {
+        store.completeReset(account, request.requestId,
+            io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion(request.requestId, kind, at, toastPending = false))
+        store.saveAutomaticResetEnabled(account, true)
+    }
+}

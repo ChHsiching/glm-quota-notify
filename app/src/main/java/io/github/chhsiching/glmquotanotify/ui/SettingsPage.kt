@@ -313,7 +313,7 @@ private fun AlertsSettings(model: AppModel, onPause: () -> Unit) {
 }
 
 @Composable
-private fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val colors = GqnTheme.colors
     Box(
         Modifier.size(width = 32.dp, height = 18.dp).clip(CircleShape)
