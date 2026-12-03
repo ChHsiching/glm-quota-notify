@@ -3,6 +3,7 @@ package io.github.chhsiching.glmquotanotify.store
 import io.github.chhsiching.glmquotanotify.api.ResetUseRequest
 import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.reset.ResetOrigin
 import java.time.Instant
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -23,6 +24,7 @@ internal object ResetAttemptCodec {
         put("availableCount", JsonPrimitive(value.availableCount))
         value.remainingBefore?.let { put("remainingBefore", JsonPrimitive(it)) }
         put("phase", JsonPrimitive(value.phase.name))
+        put("origin", JsonPrimitive(value.origin.name))
         value.acceptedAt?.let { put("acceptedAt", JsonPrimitive(it.toEpochMilli())) }
         value.failure?.let { put("failure", JsonPrimitive(it)) }
     }).toString()
@@ -38,6 +40,7 @@ internal object ResetAttemptCodec {
             ResetPhase.valueOf(text("phase")),
             (json["acceptedAt"] as? JsonPrimitive)?.longOrNull?.let(Instant::ofEpochMilli),
             (json["failure"] as? JsonPrimitive)?.content,
+            (json["origin"] as? JsonPrimitive)?.content?.let { runCatching { ResetOrigin.valueOf(it) }.getOrNull() } ?: ResetOrigin.MANUAL,
         )
     }
 }

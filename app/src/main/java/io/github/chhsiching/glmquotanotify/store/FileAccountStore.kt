@@ -58,6 +58,7 @@ class FileAccountStore(
         SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
             execSQL("CREATE TABLE IF NOT EXISTS reset_list_read (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS reset_attempt (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS automatic_reset (account TEXT PRIMARY KEY, enabled INTEGER NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS monitoring_settings (id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
@@ -207,6 +208,26 @@ class FileAccountStore(
         } finally { db.endTransaction() }
     }
 
+    override suspend fun beginAutomaticReset(account: Account, attempt: ResetAttempt,
+        permit: io.github.chhsiching.glmquotanotify.reset.AutomaticResetPermit): Boolean = mutex.withLock {
+        synchronized(io.github.chhsiching.glmquotanotify.reset.AutomaticResetGuard.lock) {
+            val db = sampleDb
+            val id = accountId(account)
+            db.beginTransaction()
+            try {
+                val enabled = db.rawQuery("SELECT enabled FROM automatic_reset WHERE account = ?", arrayOf(id)).use {
+                    it.moveToFirst() && it.getInt(0) != 0
+                }
+                val previous = readResetAttempt(db, id)
+                val allowed = id !in removedAccounts && enabled &&
+                    (readMonitoringMode(db) == MonitoringMode.RESIDENT || permit.isOpen()) && permit.valid() &&
+                    (previous == null || previous.phase == ResetPhase.FAILED)
+                if (allowed) putResetAttempt(db, id, attempt)
+                db.setTransactionSuccessful()
+                allowed
+            } finally { db.endTransaction() }
+        }
+    }
     override suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = mutex.withLock {
         val db = sampleDb
         val id = accountId(account)
@@ -220,6 +241,20 @@ class FileAccountStore(
             db.setTransactionSuccessful()
             matches
         } finally { db.endTransaction() }
+    }
+
+    override suspend fun automaticResetEnabled(account: Account): Boolean = mutex.withLock {
+        sampleDb.rawQuery("SELECT enabled FROM automatic_reset WHERE account = ?", arrayOf(accountId(account))).use {
+            it.moveToFirst() && it.getInt(0) != 0
+        }
+    }
+
+    override suspend fun saveAutomaticResetEnabled(account: Account, enabled: Boolean) = mutex.withLock {
+        val id = accountId(account)
+        if (id !in removedAccounts) {
+            val values = ContentValues().apply { put("account", id); put("enabled", if (enabled) 1 else 0) }
+            check(sampleDb.insertWithOnConflict("automatic_reset", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+        }
     }
 
     override suspend fun alertSettings(): AlertSettings = mutex.withLock {
@@ -374,6 +409,7 @@ class FileAccountStore(
                 ids.forEach { sampleId -> db.delete("samples", "id = ?", arrayOf(sampleId.toString())) }
                 db.delete("folded_points", "account = ?", arrayOf(id))
                 db.delete("alert_progress", "account = ?", arrayOf(id))
+                db.delete("automatic_reset", "account = ?", arrayOf(id))
                 db.delete("reset_list_read", "account = ?", arrayOf(id))
                 val attempt = readResetAttempt(db, id)
                 if (attempt?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) {

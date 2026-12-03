@@ -46,6 +46,7 @@ class DefaultPoller(
     private val store: Store,
     private val resets: ResetManager,
     private val apiFor: (String) -> GlmApi,
+    private val automatic: io.github.chhsiching.glmquotanotify.reset.AutomaticReset? = null,
 ) : Poller {
     constructor(clock: Clock, store: Store, apiFor: (String) -> GlmApi) :
         this(clock, store, ResetManager(clock, store, apiFor, object : io.github.chhsiching.glmquotanotify.notify.Notifier {
@@ -108,7 +109,7 @@ class DefaultPoller(
             is GlmResult.Err -> result.meta?.serverDate
         }
         if (serverDate != null) updateServerTime(serverDate, resultReceivedAt)
-        resets.onPoll(account, (result as? GlmResult.Ok)?.value)
+        val resetJob = resets.onPoll(account, (result as? GlmResult.Ok)?.value)
         val resetReading = resets.observation(account).value
         val sample = Sample(
             fetchedAt = clock.now(),
@@ -118,6 +119,7 @@ class DefaultPoller(
             error = (result as? GlmResult.Err)?.error,
         )
         store.add(account, sample)
+        automatic?.afterPoll(account, sample, resetJob)
         updates.tryEmit(sample)
         sample
     }

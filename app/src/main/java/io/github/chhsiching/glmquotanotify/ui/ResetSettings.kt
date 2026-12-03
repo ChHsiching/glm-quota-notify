@@ -77,7 +77,7 @@ internal fun ResetSettings(model: AppModel) {
             }
         }
         Column(Modifier.padding(top = if (plan?.winner != null || notice != null) 24.dp else 0.dp)) {
-            SettingsCard { SettingsRow("自动重置额度", divider = false) { Text("关闭", style = GqnTheme.type.body, color = GqnTheme.colors.textSecondary) } }
+            SettingsCard { SettingsRow("自动重置", divider = false) { SettingsSwitch("自动重置", model.automaticResetEnabled, model::chooseAutomaticReset) } }
         }
     }
 }

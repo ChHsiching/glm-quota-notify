@@ -47,6 +47,14 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         }
     }
 
+    private val automaticReset = mutableMapOf<String, Boolean>()
+    override suspend fun automaticResetEnabled(account: Account): Boolean = sampleMutex.withLock {
+        automaticReset[accountId(account)] == true
+    }
+    override suspend fun saveAutomaticResetEnabled(account: Account, enabled: Boolean) = sampleMutex.withLock {
+        if (accountId(account) !in removedAccounts) automaticReset[accountId(account)] = enabled
+    }
+
     private var settings = AlertSettings()
     override suspend fun alertSettings(): AlertSettings = sampleMutex.withLock { settings }
     override suspend fun saveAlertSettings(settings: AlertSettings) { sampleMutex.withLock { this.settings = settings } }
@@ -84,6 +92,17 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         val previous = resetAttempts[id]
         if (id in removedAccounts || (previous != null && previous.phase != ResetPhase.FAILED)) false
         else { resetAttempts[id] = attempt; true }
+    }
+    override suspend fun beginAutomaticReset(account: Account, attempt: ResetAttempt,
+        permit: io.github.chhsiching.glmquotanotify.reset.AutomaticResetPermit): Boolean = sampleMutex.withLock {
+        synchronized(io.github.chhsiching.glmquotanotify.reset.AutomaticResetGuard.lock) {
+            val id = accountId(account)
+            val previous = resetAttempts[id]
+            if (id in removedAccounts || automaticReset[id] != true ||
+                (mode == MonitoringMode.ON_DEMAND && !permit.isOpen()) || !permit.valid() ||
+                (previous != null && previous.phase != ResetPhase.FAILED)) false
+            else { resetAttempts[id] = attempt; true }
+        }
     }
     override suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = sampleMutex.withLock {
         val id = accountId(account)
@@ -141,6 +160,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         folded.keys.removeAll { it.first == id }
         alertStates.keys.removeAll { it.first == id }
         usage.remove(id)
+        automaticReset.remove(id)
         resetListReads.remove(id)
         if (resetAttempts[id]?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) resetAttempts.remove(id)
         Unit

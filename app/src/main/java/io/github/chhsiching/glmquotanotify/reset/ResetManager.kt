@@ -21,6 +21,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -68,6 +69,8 @@ class ResetManager(
     private val entries = ConcurrentHashMap<String, Entry>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private fun entry(account: Account): Entry = entries.computeIfAbsent(accountId(account)) { Entry() }
+    private fun update(e: Entry, transform: (ResetObservation) -> ResetObservation) =
+        synchronized(AutomaticResetGuard.lock) { e.state.update(transform) }
     fun observation(account: Account): StateFlow<ResetObservation> = entry(account).state
 
     /** A completion remains available until a visible screen has displayed it. */
@@ -98,18 +101,18 @@ class ResetManager(
     }
 
     /** Poll observations may reconcile an unknown outcome but never repeat the POST. */
-    fun onPoll(account: Account, allowances: Allowances? = null) {
+    fun onPoll(account: Account, allowances: Allowances? = null): Job {
         val e = entry(account)
-        if (allowances != null) e.latestAllowance = allowances to clock.now()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        if (allowances != null) synchronized(AutomaticResetGuard.lock) { e.latestAllowance = allowances to clock.now() }
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (store.wasRemoved(account)) return@launch
             loadRead(account, e)
             var attempt = store.resetAttempt(account)
-            e.state.update { it.copy(attempt = attempt) }
+            update(e) { it.copy(attempt = attempt) }
             if (!isActive(account) && attempt?.phase == ResetPhase.IN_FLIGHT && allowances != null && allowanceRose(attempt, allowances) &&
                 !clock.now().isBefore(attempt.submittedAt.plusSeconds(2))) {
                 if (store.updateReset(account, attempt.request.requestId, null)) {
-                    e.state.update { it.copy(attempt = null) }
+                    update(e) { it.copy(attempt = null) }
                     attempt = null
                 }
             }
@@ -128,7 +131,7 @@ class ResetManager(
                 if (!isActive(account) && current?.phase == ResetPhase.IN_FLIGHT && list != null &&
                     list.available(now).count { it.kind.name == current.request.resetType } < current.availableCount &&
                     !now.isBefore(current.submittedAt.plusSeconds(2))) {
-                    if (store.updateReset(account, current.request.requestId, null)) e.state.update { it.copy(attempt = null) }
+                    if (store.updateReset(account, current.request.requestId, null)) update(e) { it.copy(attempt = null) }
                 } else if (!isActive(account) && current?.phase == ResetPhase.ACCEPTED && allowances != null && list != null &&
                     current.acceptedAt?.plusSeconds(2)?.let { !now.isBefore(it) } == true) {
                     complete(account, e, current, allowances)
@@ -144,6 +147,7 @@ class ResetManager(
         allowances: Allowances,
         retry: Boolean = false,
         expected: AvailableReset? = null,
+        automatic: AutomaticResetPermit? = null,
     ): ResetUseResult {
         val e = entry(account)
         val accountKey = accountId(account)
@@ -158,7 +162,7 @@ class ResetManager(
             if (expected != null && displayed != expected) return ResetUseResult.CONFIRM_AGAIN
             val old = store.resetAttempt(account)
             if (old != null && old.phase != ResetPhase.FAILED) return ResetUseResult.NOT_SENT
-            val list = e.lock.withLock { readLocked(account, e, force = true) } ?: return ResetUseResult.NOT_SENT
+            val list = e.lock.withLock { readLocked(account, e, force = true, preserveTrust = automatic != null) } ?: return ResetUseResult.NOT_SENT
             if (!matchesConfirmation(e, allowances)) return ResetUseResult.CONFIRM_AGAIN
             val available = list.available(clock.now())
             val chosen = available.firstOrNull { it.kind == kind } ?: return ResetUseResult.CONFIRM_AGAIN
@@ -169,10 +173,17 @@ class ResetManager(
             }?.request?.requestId ?: UUID.randomUUID().toString()
             val request = ResetUseRequest("PERSONAL", kind.name, chosen.record.recordId, requestId, chosen.record.grantType)
             val row = if (kind == ResetKind.FIVE_HOUR) allowances.fiveHour else allowances.weekly
-            val attempt = ResetAttempt(request, clock.now(), available.count { it.kind == kind }, row?.remainingCredits(), ResetPhase.IN_FLIGHT)
-            val started = withContext(NonCancellable) { store.beginReset(account, attempt) }
+            val attempt = ResetAttempt(request, clock.now(), available.count { it.kind == kind }, row?.remainingCredits(), ResetPhase.IN_FLIGHT,
+                origin = if (automatic == null) ResetOrigin.MANUAL else ResetOrigin.AUTOMATIC)
+            val started = withContext(NonCancellable) {
+                if (automatic == null) store.beginReset(account, attempt)
+                else store.beginAutomaticReset(account, attempt, AutomaticResetPermit(automatic.isOpen) {
+                    automatic.valid() && matchesConfirmation(e, allowances) && e.state.value.trusted &&
+                        e.state.value.list?.available(clock.now())?.firstOrNull { it.kind == kind } == chosen
+                })
+            }
             if (!started) return ResetUseResult.NOT_SENT
-            e.state.update { it.copy(attempt = attempt, completedMessage = null, completedSample = null, completionId = null) }
+            update(e) { it.copy(attempt = attempt, completedMessage = null, completedSample = null, completionId = null) }
             when (val result = apiFor(account.key).useReset(request)) {
                 is GlmResult.Err -> {
                     val definite = result.error is GlmError.KeyRefused ||
@@ -185,14 +196,14 @@ class ResetManager(
                         }
                         val failed = attempt.copy(phase = ResetPhase.FAILED, failure = message)
                         withContext(NonCancellable) { store.updateReset(account, requestId, failed) }
-                        e.state.update { it.copy(attempt = failed) }
+                        update(e) { it.copy(attempt = failed) }
                         e.lock.withLock { readLocked(account, e, force = true) }
                     }
                 }
                 is GlmResult.Ok -> {
                     val accepted = attempt.copy(phase = ResetPhase.ACCEPTED, acceptedAt = clock.now())
                     withContext(NonCancellable) { store.updateReset(account, requestId, accepted) }
-                    e.state.update { it.copy(attempt = accepted) }
+                    update(e) { it.copy(attempt = accepted) }
                     delay(2_000)
                     if (store.wasRemoved(account)) return ResetUseResult.SENT
                     val refreshedList = e.lock.withLock {
@@ -213,10 +224,10 @@ class ResetManager(
     private suspend fun loadRead(account: Account, e: Entry) {
         val previous = store.resetListRead(account) ?: return
         e.lastAttempt = previous.startedAt
-        e.state.update { it.copy(list = previous.list, trusted = previous.trusted && !previous.reading, error = previous.error) }
+        update(e) { it.copy(list = previous.list, trusted = previous.trusted && !previous.reading, error = previous.error) }
     }
 
-    private suspend fun readLocked(account: Account, e: Entry, force: Boolean = false): ResetList? {
+    private suspend fun readLocked(account: Account, e: Entry, force: Boolean = false, preserveTrust: Boolean = false): ResetList? {
         val now = clock.now()
         val id = UUID.randomUUID().toString()
         if (!store.beginResetListRead(account, now, id, force)) {
@@ -224,18 +235,18 @@ class ResetManager(
             return null
         }
         e.lastAttempt = now
-        e.state.update { it.copy(trusted = false) }
+        if (!preserveTrust) update(e) { it.copy(trusted = false) }
         return when (val result = apiFor(account.key).resets()) {
             is GlmResult.Ok -> {
                 val read = store.finishResetListRead(account, id, result.value, null)
                 if (read != null) {
-                    e.state.update { it.copy(list = read.list, trusted = true, error = null) }
+                    update(e) { it.copy(list = read.list, trusted = true, error = null) }
                     result.value
                 } else null
             }
             is GlmResult.Err -> {
                 val read = store.finishResetListRead(account, id, null, result.error)
-                if (read != null) e.state.update { it.copy(list = read.list, trusted = false, error = read.error) }
+                if (read != null) update(e) { it.copy(list = read.list, trusted = false, error = read.error) }
                 null
             }
         }
@@ -265,7 +276,7 @@ class ResetManager(
             val kind = if (attempt.request.resetType == ResetKind.FIVE_HOUR.name) "5 小时额度" else "每周额度"
             val message = "${kind}已重置"
             val alreadyPosted = AllowanceAlerts(store, notifier).markManualReset(account, kind, attempt.remainingBefore?.let { it <= 0 } == true)
-            e.state.update { it.copy(attempt = null, completedMessage = message, completedSample = sample, completionId = attempt.request.requestId) }
+            update(e) { it.copy(attempt = null, completedMessage = message, completedSample = sample, completionId = attempt.request.requestId) }
             if (!alreadyPosted && store.monitoringMode() == MonitoringMode.RESIDENT &&
                 store.alertSettings().allowsAlert(clock.now()) && notifier.canPost("alerts")) {
                 val accounts = store.accounts()

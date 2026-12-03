@@ -201,6 +201,7 @@ class AppModel(
     fun chooseMonitoringMode(mode: MonitoringMode) {
         if (monitoringMode == mode) return
         monitoringMode = mode
+        graph.automatic.setMode(mode)
         updateBackgroundStatus()
         scope.launch {
             modeMutex.withLock {
@@ -355,11 +356,22 @@ class AppModel(
         private set
     var resetToast by mutableStateOf<String?>(null)
         private set
+    var automaticResetEnabled by mutableStateOf(false)
+        private set
+
+    fun chooseAutomaticReset(enabled: Boolean) {
+        val current = account ?: return
+        automaticResetEnabled = enabled
+        graph.automatic.setEnabled(current, enabled)
+    }
 
     private fun watchResets(current: Account) {
         resetObservationJob?.cancel()
         resetObservation = graph.resets.observation(current).value
+        automaticResetEnabled = false
         resetObservationJob = scope.launch {
+            val enabled = graph.automatic.load(current)
+            if (account == current) automaticResetEnabled = enabled
             graph.resets.observation(current).collect { observed ->
                 if (account != current) return@collect
                 resetObservation = observed
@@ -474,71 +486,20 @@ class AppModel(
     var resetPlanScene by mutableStateOf<PlanScene?>(null)
         private set
     private var resetPlansByKind by mutableStateOf<Map<ResetKind, ResetPlan>>(emptyMap())
-    private val shownPlanKeys = mutableMapOf<String, MutableMap<ResetKind, PlanKey>>()
-
     fun resetPlanFor(kind: ResetKind): ResetPlan? = resetPlansByKind[kind]
 
-    /** Build one account's scene from the last trusted observations; absent fields stay absent. */
+    /** The same scene and hysteresis are used by the open page and Resident polling. */
     private fun updateResetPlan() {
         val current = account ?: run { resetPlan = null; resetPlanScene = null; resetPlansByKind = emptyMap(); return }
-        fun notice(reason: PlanReason) {
-            resetPlan = ResetPlan(reason = reason)
-            resetPlanScene = null
-            resetPlansByKind = emptyMap()
-        }
-        if (stale || refused != null) { notice(PlanReason.DATA_STALE); return }
-        if (resetInFlight) { notice(PlanReason.OUTCOME_UNKNOWN); return }
-        if (resetAwaitingRefresh) { notice(PlanReason.BLOCK_END_UNKNOWN); return }
-        if (!resetObservation.trusted) { notice(PlanReason.RESET_LIST_UNTRUSTED); return }
-        val inHand = resetObservation.list?.available(serverNow).orEmpty()
-        if (inHand.isEmpty()) { notice(PlanReason.NO_RESET); return }
-        val data = allowances ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
-        val window = data.fiveHour ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
-        val weekly = data.weekly ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
-        val wc = window.usage
-        val wk = weekly.usage
-        val wleft = window.remainingCredits()
-        val kleft = weekly.remainingCredits()
-        val refresh = weekly.resetTime
-        if (wc == null || wk == null || wleft == null || kleft == null || refresh == null ||
-            !wc.isFinite() || !wk.isFinite() || !wleft.isFinite() || !kleft.isFinite() ||
-            wc <= 0 || wk <= 0 || wleft < 0 || kleft < 0 || wleft > wc || kleft > wk) {
-            notice(PlanReason.DATA_INCOMPLETE); return
-        }
-        if (wleft <= 0 && window.resetTime == null) { notice(PlanReason.BLOCK_END_UNKNOWN); return }
-        val rate = forecast?.burnRate?.creditsPerHour
-        if (rate == null || !rate.isFinite() || rate < 0) { notice(PlanReason.BURN_RATE_UNKNOWN); return }
-        val scene = PlanScene(
-            now = serverNow.toEpochMilli().toDouble(), windowCapacity = wc, weeklyCapacity = wk,
-            windowRemaining = wleft, weeklyRemaining = kleft,
-            windowRefresh = window.resetTime?.toEpochMilli()?.toDouble(), weeklyRefresh = refresh.toEpochMilli().toDouble(),
-            pace = rate, working = forecast?.recentActivity == RecentActivity.ACTIVE ||
-                (isOpen && (screen == Screen.MONITOR ||
-                    (screen == Screen.SETTINGS && settingsSection == SettingsSection.RESETS) || resetConfirmation != null)),
-            fresh = true, confirming = false,
-            resets = inHand.map { PlanReset(it.kind, it.expiresAt.toEpochMilli().toDouble(), it.record.recordId.toString()) },
-            tokensPerUnit = null,
-        )
-        resetPlanScene = scene
-        val keys = shownPlanKeys.getOrPut(accountId(current)) { mutableMapOf() }
-        val weekLimited = kleft < wc - wleft
-        val primaryKind = when {
-            weekLimited && inHand.any { it.kind == ResetKind.WEEK } -> ResetKind.WEEK
-            inHand.any { it.kind == ResetKind.FIVE_HOUR } -> ResetKind.FIVE_HOUR
-            inHand.any { it.kind == ResetKind.WEEK } -> ResetKind.WEEK
-            else -> null
-        }
-        val primary = graph.plan.planFor(scene, primaryKind?.let { keys[it] })
-        val byKind = mutableMapOf<ResetKind, ResetPlan>()
-        for (kind in inHand.map { it.kind }.distinct()) {
-            val result = if (primary.kind == kind) primary else graph.plan.planFor(
-                scene.copy(resets = scene.resets.filter { it.kind == kind }), keys[kind],
-            )
-            byKind[kind] = result
-            result.key?.let { keys[kind] = it }
-        }
-        resetPlan = primary
-        resetPlansByKind = byKind
+        val present = isOpen && (screen == Screen.MONITOR ||
+            (screen == Screen.SETTINGS && settingsSection == SettingsSection.RESETS) || resetConfirmation != null)
+        graph.automatic.setFocus(current, present)
+        val view = graph.automatic.evaluate(current, allowances, forecast, resetObservation, serverNow,
+            refreshedAt, stale || refused != null, present)
+        resetPlan = view.plan
+        resetPlanScene = view.scene
+        resetPlansByKind = view.byKind
+        graph.automatic.execute(current)
     }
     var lastError by mutableStateOf<GlmError?>(null)
         private set
@@ -792,7 +753,9 @@ class AppModel(
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
         isOpen = true
+        graph.automatic.setOpen(true)
         monitoringMode = graph.store.monitoringMode()
+        graph.automatic.setMode(monitoringMode)
         updateBackgroundStatus()
         serviceNotificationVisible = graph.service.notificationVisible()
         graph.service.setAppVisible(true)
@@ -963,6 +926,7 @@ class AppModel(
 
     fun close() {
         isOpen = false
+        graph.automatic.setOpen(false)
         updateResetPlan()
         observingResident = false
         modeChangesJob?.cancel()
@@ -1229,7 +1193,6 @@ class AppModel(
             if (accounts.isEmpty()) graph.service.stop() else graph.service.reschedule()
             accountSamples = accountSamples - accountId(removed)
             accountLatest = accountLatest - accountId(removed)
-            shownPlanKeys.remove(accountId(removed))
             if (account?.key == removed.key) {
                 dailyJob?.cancel()
                 periodJob?.cancel()

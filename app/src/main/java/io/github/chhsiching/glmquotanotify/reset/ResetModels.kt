@@ -18,6 +18,8 @@ data class AvailableReset(val kind: ResetKind, val record: ResetRecord, val expi
 
 enum class ResetPhase { IN_FLIGHT, ACCEPTED, FAILED }
 
+enum class ResetOrigin { MANUAL, AUTOMATIC }
+
 /** A list attempt is shared by recreated readers of the same account. */
 data class ResetListRead(
     val requestId: String,
@@ -42,6 +44,7 @@ data class ResetAttempt(
     val phase: ResetPhase,
     val acceptedAt: Instant? = null,
     val failure: String? = null,
+    val origin: ResetOrigin = ResetOrigin.MANUAL,
 )
 
 /** Only available, unexpired records with a parseable Beijing expiry are in hand. */
