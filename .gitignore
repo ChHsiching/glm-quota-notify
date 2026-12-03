@@ -20,3 +20,6 @@ keystore.properties
 *.iml
 .DS_Store
 Thumbs.db
+
+# Local release signing (the owner keeps the keystore off the repository)
+signing.properties
