@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.PlanTier
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.forecast.RateSource
 import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
 import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
@@ -75,9 +77,22 @@ fun MonitorPage(model: AppModel) {
     ) {
         if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
         else if (model.stale) StaleBanner(model)
+        else {
+            ResetFailureBanner(model)
+            ResetReadFailureBanner(model)
+        }
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, model) }
         PaceLine(model)
+        val preferred = expiringReset(model)?.kind ?: when {
+            model.stateWord == "每周额度已用完" -> ResetKind.WEEK
+            model.stateWord == "5 小时额度已用完" -> ResetKind.FIVE_HOUR
+            model.stateWord == "每周余量紧张" && lowLevel(model.allowances?.weekly) == 1 -> ResetKind.WEEK
+            model.stateWord == "5 小时余量紧张" && lowLevel(model.allowances?.fiveHour) == 1 -> ResetKind.FIVE_HOUR
+            model.stateWord == "重置前将用完" -> if (model.weekIsCause()) ResetKind.WEEK else ResetKind.FIVE_HOUR
+            else -> null
+        }
+        ResetActions(model, preferred)
         if (model.allowances != null) AllowanceCurve(model, model.stateWord == "未开始计时" || model.stateWord == "每周额度已用完" || model.weekIsCause())
         model.dailyUsage?.let { TodayUsageRow(it, model::openTodayStatisticsPage) }
         PeakRow(now = model.serverNow)
@@ -87,7 +102,17 @@ fun MonitorPage(model: AppModel) {
 @Composable
 private fun PaceLine(model: AppModel) {
     if (model.stale || model.refused != null || model.stateWord == "正在确认额度" ||
-        model.stateWord == "未开始计时" || model.stateWord.endsWith("额度已用完")) return
+        model.stateWord == "未开始计时" || model.stateWord.startsWith("正在重置") || model.stateWord.endsWith("额度已用完")) return
+    val expiring = expiringReset(model)
+    if (model.stateWord == "余量充足" && expiring != null) {
+        Text(
+            "重置额度 ${resetCountdown(java.time.Duration.between(model.serverNow, expiring.expiresAt))}后过期，可恢复 ${Format.num(model.resetGain(expiring.kind))} 积分",
+            style = GqnTheme.type.bodyRelaxed,
+            color = GqnTheme.colors.warningText,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        return
+    }
     val forecast = model.forecast ?: return
     if (forecast.recentActivity == RecentActivity.NO_REQUESTS) {
         Text(
@@ -129,6 +154,9 @@ private val AppModel.stateWord: String
     get() = when {
         refused != null -> "无法获取额度"
         stale -> "数据已过期"
+        resetObservation.attempt?.phase == ResetPhase.IN_FLIGHT -> "正在确认额度"
+        resetObservation.attempt?.phase == ResetPhase.ACCEPTED ->
+            if (resetObservation.attempt?.request?.resetType == ResetKind.FIVE_HOUR.name) "正在重置 5 小时额度…" else "正在重置每周额度…"
         listOfNotNull(allowances?.fiveHour, allowances?.weekly).any { waitingForRefresh(it, serverNow, refreshedAt) } -> "正在确认额度"
         allowances?.weekly?.let { Format.remaining(it)?.let { left -> left <= 0 } } == true -> "每周额度已用完"
         allowances?.fiveHour?.let { Format.remaining(it)?.let { left -> left <= 0 } } == true -> "5 小时额度已用完"
@@ -186,54 +214,63 @@ private fun lowLevel(allowance: Allowance?): Int = when {
     else -> 3
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MonitorHead(model: AppModel) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
     val spacing = 0.5f + 0.5f * textScale
+    val firstExpiry = model.resetsInHand.firstOrNull()?.expiresAt
+    val longPill = firstExpiry != null && java.time.Duration.between(model.serverNow, firstExpiry) < java.time.Duration.ofDays(1)
+    val stackActions = textScale >= 1.4f || longPill
+    val level = if (model.stateWord == "每周余量紧张") {
+        model.allowances?.weekly?.let(::lowFraction)
+    } else model.allowances?.fiveHour?.let(::lowFraction)
+    val stateColor = when {
+        model.stateWord.endsWith("额度已用完") -> colors.dangerText
+        model.stateWord == "重置前将用完" -> colors.warningText
+        model.stateWord.endsWith("余量紧张") && level != null && level <= 0.15 -> colors.dangerText
+        model.stateWord.endsWith("余量紧张") -> colors.warningText
+        else -> colors.textPrimary
+    }
     Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = (6 + 10 * spacing).dp),
+        Modifier.fillMaxWidth().padding(top = (6 + 10 * spacing).dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val level = if (model.stateWord == "每周余量紧张") {
-                    model.allowances?.weekly?.let(::lowFraction)
-                } else model.allowances?.fiveHour?.let(::lowFraction)
-                val stateColor = when {
-                    model.stateWord.endsWith("额度已用完") -> colors.dangerText
-                    model.stateWord == "重置前将用完" -> colors.warningText
-                    model.stateWord.endsWith("余量紧张") && level != null && level <= 0.15 -> colors.dangerText
-                    model.stateWord.endsWith("余量紧张") -> colors.warningText
-                    else -> colors.textPrimary
-                }
-                Text(model.stateWord, style = type.heading, color = stateColor)
-                model.allowances?.tier?.let { PlanPill(it) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (stackActions) {
+            HeadIdentity(model, Modifier.fillMaxWidth(), stateColor)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically) {
                 GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)
                 GhostIcon(GqnIcons.Settings, "设置", onClick = model::openSettingsPage)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HeadIdentity(model, Modifier.weight(1f), stateColor)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)
+                    GhostIcon(GqnIcons.Settings, "设置") { /* Settings is ticket #9's */ }
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             model.refreshedAt?.let { fetchedAt ->
-                Text(
-                    Format.hms(fetchedAt) + " 更新",
-                    style = type.body,
-                    color = colors.textSecondary,
-                )
+                Text(Format.hms(fetchedAt) + " 更新", style = type.body, color = colors.textSecondary)
             }
-            Box(Modifier.padding(start = 4.dp)) {
-                RefreshButton(onClick = model::refresh)
-            }
+            Box(Modifier.padding(start = 4.dp)) { RefreshButton(onClick = model::refresh) }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeadIdentity(model: AppModel, modifier: Modifier, stateColor: androidx.compose.ui.graphics.Color) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(model.stateWord, style = GqnTheme.type.heading, color = stateColor)
+        model.allowances?.tier?.let { PlanPill(it) }
+        ResetGiftPill(model)
     }
 }
 

@@ -2,6 +2,11 @@ package io.github.chhsiching.glmquotanotify.seam
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
+import io.github.chhsiching.glmquotanotify.reset.ResetListRead
+import io.github.chhsiching.glmquotanotify.api.ResetList
+import io.github.chhsiching.glmquotanotify.api.GlmError
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
@@ -40,6 +45,36 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     private val entries = initial.toMutableList()
     private val sampleMutex = Mutex()
     private val samples = initialSamples.toMutableList()
+    private val resetListReads = mutableMapOf<String, ResetListRead>()
+    override suspend fun resetListRead(account: Account): ResetListRead? = sampleMutex.withLock { resetListReads[accountId(account)] }
+    override suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = sampleMutex.withLock {
+        val id = accountId(account)
+        val old = resetListReads[id]
+        if (old != null && !old.mayStart(at, force)) false
+        else {
+            resetListReads[id] = ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error)
+            true
+        }
+    }
+    override suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = sampleMutex.withLock {
+        val id = accountId(account)
+        val old = resetListReads[id]
+        if (old?.requestId != requestId) null else old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
+            .also { resetListReads[id] = it }
+    }
+    private val resetAttempts = mutableMapOf<String, ResetAttempt>()
+    override suspend fun resetAttempt(account: Account): ResetAttempt? = sampleMutex.withLock { resetAttempts[accountId(account)] }
+    override suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = sampleMutex.withLock {
+        val id = accountId(account)
+        val previous = resetAttempts[id]
+        if (previous != null && previous.phase != ResetPhase.FAILED) false
+        else { resetAttempts[id] = attempt; true }
+    }
+    override suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = sampleMutex.withLock {
+        val id = accountId(account)
+        if (resetAttempts[id]?.request?.requestId != requestId) false
+        else { if (attempt == null) resetAttempts.remove(id) else resetAttempts[id] = attempt; true }
+    }
     private val folded = mutableMapOf<Triple<String, PeriodKind, Instant>, PeriodReading>()
     private val alertStates = mutableMapOf<Pair<String, String>, AlertProgress>()
     override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? =

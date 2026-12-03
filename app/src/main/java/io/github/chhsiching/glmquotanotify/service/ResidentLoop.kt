@@ -5,6 +5,9 @@ import io.github.chhsiching.glmquotanotify.store.Store
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -36,20 +39,26 @@ class ResidentLoop(
     private val restricted: () -> Boolean,
     private val schedule: ResidentSchedule,
 ) {
-    suspend fun run() {
+    suspend fun run() = coroutineScope {
         poller.restoreClock()
+        val jobs = mutableMapOf<io.github.chhsiching.glmquotanotify.store.Account, Job>()
+        var version = schedule.version()
         while (currentCoroutineContext().isActive) {
-            val version = schedule.version()
             val accounts = store.accounts()
-            val backgroundRestricted = !schedule.appVisible && restricted()
-            val waitMillis = accounts.map { account ->
-                poller.interval(store.latestSuccessful(account)?.allowances, backgroundRestricted).toMillis()
-            }.minOrNull() ?: 60_000L
-            val changed = withTimeoutOrNull(waitMillis) { schedule.awaitChange(version); true } ?: false
-            if (!changed) {
-                for (account in accounts) {
-                    if (store.accounts().contains(account)) poller.poll(account)
+            for (removed in jobs.keys.filter { it !in accounts }) jobs.remove(removed)?.cancelAndJoin()
+            for (account in accounts) {
+                if (account !in jobs) {
+                    val last = store.latestSuccessful(account)
+                    jobs[account] = launch {
+                        poller.monitor(account, last) { !schedule.appVisible && restricted() }.collect()
+                    }
                 }
+            }
+            val changed = withTimeoutOrNull(60_000L) { schedule.awaitChange(version); true } ?: false
+            if (changed) {
+                version = schedule.version()
+                jobs.values.forEach { it.cancelAndJoin() }
+                jobs.clear()
             }
         }
     }
