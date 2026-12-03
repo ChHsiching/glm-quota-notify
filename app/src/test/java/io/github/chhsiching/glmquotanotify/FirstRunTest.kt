@@ -210,6 +210,7 @@ class FirstRunTest {
         text("添加").performClick()
         compose.waitForIdle()
         text("保存失败").assertIsDisplayed()
+        text("添加").assertIsEnabled()
         text("后台提醒所需的系统设置").assertDoesNotExist()
         assertThat(runBlocking { graph.store.accounts() }).isEmpty()
     }

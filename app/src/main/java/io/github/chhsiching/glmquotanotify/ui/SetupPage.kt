@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,14 +57,15 @@ fun SetupPage(model: AppModel) {
         if (status.vendorSettingsApplicable) add(SetupRow(SetupSetting.AUTOSTART, "自启动", "开机或更新后尝试启动监控", "设置", "已打开", null))
     }
     Column(Modifier.fillMaxSize()) {
-        PageHead("后台运行", model::closeSetupPage, titleStart = 16.dp)
+        PageHead("后台运行", model::closeSetupPage, titleStart = 16.dp, titleOverlap = (-16 * spacing).dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).padding(top = 8.dp, bottom = (24 * spacing).dp)) {
+            .padding(horizontal = 16.dp).padding(top = 36.dp, bottom = (24 * spacing).dp)) {
             Text("后台提醒所需的系统设置", style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textSecondary)
             Column(Modifier.padding(top = 8.dp)) {
                 SettingsCard {
                     rows.forEachIndexed { index, row ->
-                        SettingsRow(row.title, row.reason, divider = index != 0,
+                        if (index != 0) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rowRule))
+                        SettingsRow(row.title, row.reason, divider = false,
                             onClick = { model.openSystemSetting(row.setting) }) {
                             if (row.status == true) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

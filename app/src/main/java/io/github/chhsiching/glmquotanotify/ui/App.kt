@@ -1492,14 +1492,16 @@ class AppModel(
         val name = form.name
         val key = form.key.trim()
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
+        form = form.copy(verifying = true)
         submitJob = scope.launch {
-            val firstAccount = graph.store.accounts().isEmpty()
-            try {
+            val firstAccount = try {
+                val empty = graph.store.accounts().isEmpty()
                 graph.store.addAccount(name, key)
+                empty
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                form = form.copy(note = FormNote.Warn("保存失败"))
+                form = form.copy(verifying = false, note = FormNote.Warn("保存失败"))
                 return@launch
             }
             accounts = graph.store.accounts()
@@ -1529,10 +1531,12 @@ class AppModel(
             startFreshness()
             val residentOwnsPolling = monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling
             if (residentOwnsPolling) startPolling()
-            poll()
-            graph.service.reschedule()
-            if (!residentOwnsPolling) startPolling()
-            requestDailyUsage(force = true)
+            refreshJob = scope.launch {
+                poll()
+                graph.service.reschedule()
+                if (!residentOwnsPolling) startPolling()
+                requestDailyUsage(force = true)
+            }
         }
     }
 

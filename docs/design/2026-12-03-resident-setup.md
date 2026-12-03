@@ -22,3 +22,7 @@ two controls are identical. The autostart reason likewise says the app tries
 to start after a boot or update. The prototype-only note saying that a row tap
 simulates a return from Settings is omitted from the real app. If storing the
 first account fails, `保存失败` remains on the form instead of advancing.
+
+The Android 16 emulator uses its native system bars, font metrics and
+nonlinear font scaling. In the 200% captures its larger text therefore does
+not scale linearly like the HTML reference; it remains native and readable.
