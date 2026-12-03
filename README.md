@@ -176,7 +176,7 @@ echo no | "$LOCALAPPDATA/Android/Sdk/cmdline-tools/latest/bin/avdmanager.bat" \
 
 The shoot script starts the AVD headless on port 5580, installs the debug APK
 it is given, and for every argument
-`name=scenario[,theme=light|dark][,ts=1|2][,open=account][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
+`name=scenario[,theme=light|dark][,ts=1|2][,open=account|resets][,acc=empty|new|invalid][,fail=allowances:key][,height=DP]`
 sets the night mode and the font scale, starts the on-device runner with the
 scenario and the extras, waits for the screen to settle, and captures into
 `<outdir>/<name>.png`. At the end it shuts the AVD down, always. It never
@@ -188,7 +188,9 @@ The optional `cur=week` taps the weekly curve selector before capture. The
 seed the prototype curve readings for chart comparisons. `curve-week` adds
 prior weekend readings shaped by the prototype for the weekly comparison.
 Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
-for the oldest cycle, matching the prototype addresses.
+for the oldest cycle, matching the prototype addresses. The `resetsoon`,
+`resetexp`, and `reset-list` scenarios reproduce the Reset scenes; use
+`open=resets` to open the Reset list.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
@@ -229,9 +231,11 @@ One Gradle module, `app`; the boundaries are packages under
 - `clock` — the phone clock corrected by the median of five recent poll
   response offsets and the display zone UTC+8 (`DISPLAY_ZONE`). The latest
   offset survives a restart.
-- `poller` — `Poller` and `Sample`: polls allowances, records the result,
-  and decides the next interval from the reading and clock. Reset-list polling
-  belongs to ticket #20.
+- `poller` — `Poller` and `Sample`: polls allowances and the Reset list,
+  records the result, and decides the next interval from the reading and clock.
+- `reset` — `ResetManager` exposes the account-specific list and attempt state,
+  confirms the earliest eligible record, and reconciles a use after two seconds.
+  An unknown use outcome is persisted and never automatically resent.
 - `store` — `Store`: accounts and their Samples. `FileAccountStore` keeps
   encrypted account keys in a JSON file and Samples in private SQLite storage
   for 90 days. Older Samples are folded transactionally into account-scoped
@@ -282,6 +286,7 @@ named after the prototype's own address:
   stored account; `new` opens the account page empty, `invalid` opens it in
   the state a refused verification leaves (name 新账号, the demo key, the
   note `Key 无效`);
+- `open=resets` — opens the Reset list on the monitor;
 - `open=stats`, `ztab=record`, `zwaste=cycle|w12` — the records page
   and waste ledger, seeded by the shared `records` scenario.
 - `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and

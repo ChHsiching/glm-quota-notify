@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.reset.AvailableReset
@@ -70,7 +71,8 @@ internal fun ResetGiftPill(model: AppModel) {
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(GqnIcons.Gift, contentDescription = null, tint = colors.successText, modifier = Modifier.size((13 * scale).dp))
-        Text("${resets.size} 次重置额度$suffix", style = GqnTheme.type.label.copy(fontWeight = FontWeight(500)), color = colors.successText)
+        Text("${resets.size} 次重置额度$suffix", style = GqnTheme.type.label.copy(fontWeight = FontWeight(500)),
+            color = colors.successText, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -81,7 +83,7 @@ internal fun expiringReset(model: AppModel): AvailableReset? = model.resetsInHan
 @Composable
 internal fun ResetActions(model: AppModel, preferred: ResetKind?) {
     val kinds = model.resetsInHand.map { it.kind }.distinct().filter { model.resetGain(it) > 0 }
-    if (kinds.isEmpty() || model.stale || model.refused != null || model.resetInFlight) return
+    if (kinds.isEmpty() || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh) return
     val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
     if (LocalDensity.current.fontScale >= 1.4f) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -122,6 +124,21 @@ internal fun ResetFailureBanner(model: AppModel) {
             }
         }
         SmallResetButton("重试", enabled = model.resetObservation.trusted, onClick = model::retryReset)
+    }
+}
+
+@Composable
+internal fun ResetReadFailureBanner(model: AppModel) {
+    if (model.resetObservation.error == null) return
+    val colors = GqnTheme.colors
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp)).background(colors.fill)
+        .padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(GqnIcons.Info, contentDescription = null, tint = colors.warning, modifier = Modifier.size(16.dp))
+        Column {
+            Text("重置额度", style = GqnTheme.type.bodyRelaxed.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
+            Text("无法更新额度", style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
+        }
     }
 }
 
@@ -175,7 +192,8 @@ internal fun ResetListOverlay(model: AppModel) {
             if (records.isEmpty()) {
                 Text("暂无可用的重置额度", Modifier.padding(vertical = 12.dp), style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
             } else records.forEachIndexed { index, item ->
-                ResetListRow(model, item, priority = index == 0 && records.size > 1, Modifier.padding(top = if (index == 0) 0.dp else 8.dp))
+                ResetListRow(model, item, priority = index == 0 && records.size > 1,
+                    Modifier.padding(horizontal = 4.dp).padding(top = if (index == 0) 0.dp else 8.dp))
             }
         }
     }
@@ -196,7 +214,7 @@ private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolea
                     style = GqnTheme.type.micro, color = colors.textSecondary)
             }
             Text("可恢复 ${Format.num(gain)} 积分", style = GqnTheme.type.label, color = colors.textSecondary)
-            if (weekly && model.resetGain(ResetKind.FIVE_HOUR) > 0) {
+            if (weekly) {
                 Text("5 小时额度同时重置", style = GqnTheme.type.label, color = colors.textSecondary)
             }
             Text(monthDay(item.expiresAt) + "过期", style = GqnTheme.type.label,
@@ -216,6 +234,8 @@ internal fun ResetConfirmationOverlay(model: AppModel) {
     val allowance = (if (kind == ResetKind.FIVE_HOUR) model.allowances?.fiveHour else model.allowances?.weekly) ?: return
     val remaining = allowance.remainingCredits() ?: return
     val gain = model.resetGain(kind)
+    val weeklyLeft = model.allowances?.weekly?.remainingCredits()
+    val capped = kind == ResetKind.FIVE_HOUR && weeklyLeft != null && allowance.usage != null && weeklyLeft < allowance.usage
     val colors = GqnTheme.colors
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
@@ -228,12 +248,14 @@ internal fun ResetConfirmationOverlay(model: AppModel) {
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(Format.percentLeft(allowance), style = GqnTheme.type.heading.copy(fontWeight = FontWeight(600)), color = colors.textSecondary)
                     Icon(GqnIcons.ArrowRight, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
-                    Text("100%", style = GqnTheme.type.heading.copy(fontWeight = FontWeight(600)), color = colors.textPrimary)
+                    val after = if (capped) "${Format.num(weeklyLeft)} 积分" else "100%"
+                    Text(after, style = GqnTheme.type.heading.copy(fontWeight = FontWeight(600)), color = colors.textPrimary)
                 }
             }
             Hint("可恢复 ${Format.num(gain)} 积分")
+            if (capped) Hint("受每周额度限制，最多可用 ${Format.num(weeklyLeft)} 积分", warning = true)
             Hint("现在重置会丢掉 ${Format.num(remaining)} 积分", warning = true)
-            if (kind == ResetKind.WEEK && model.resetGain(ResetKind.FIVE_HOUR) > 0) Hint("5 小时额度同时重置")
+            if (kind == ResetKind.WEEK) Hint("5 小时额度同时重置")
             Hint("消耗 1 次重置额度，${monthDay(record.expiresAt)}过期，重置后无法撤销")
             Hint(if (kind == ResetKind.FIVE_HOUR) "首次请求后开始计时" else "每周额度从重置时开始计时")
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {

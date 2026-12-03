@@ -77,7 +77,10 @@ fun MonitorPage(model: AppModel) {
     ) {
         if (model.refused != null) RefusalBanner(model.refused!!)
         else if (model.stale) StaleBanner(model)
-        else ResetFailureBanner(model)
+        else {
+            ResetFailureBanner(model)
+            ResetReadFailureBanner(model)
+        }
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, model) }
         PaceLine(model)
@@ -99,7 +102,7 @@ fun MonitorPage(model: AppModel) {
 @Composable
 private fun PaceLine(model: AppModel) {
     if (model.stale || model.refused != null || model.stateWord == "正在确认额度" ||
-        model.stateWord == "未开始计时" || model.stateWord.endsWith("额度已用完")) return
+        model.stateWord == "未开始计时" || model.stateWord.startsWith("正在重置") || model.stateWord.endsWith("额度已用完")) return
     val expiring = expiringReset(model)
     if (model.stateWord == "余量充足" && expiring != null) {
         Text(
@@ -218,50 +221,56 @@ private fun MonitorHead(model: AppModel) {
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
     val spacing = 0.5f + 0.5f * textScale
+    val firstExpiry = model.resetsInHand.firstOrNull()?.expiresAt
+    val longPill = firstExpiry != null && java.time.Duration.between(model.serverNow, firstExpiry) < java.time.Duration.ofDays(1)
+    val stackActions = textScale >= 1.4f || longPill
+    val level = if (model.stateWord == "每周余量紧张") {
+        model.allowances?.weekly?.let(::lowFraction)
+    } else model.allowances?.fiveHour?.let(::lowFraction)
+    val stateColor = when {
+        model.stateWord.endsWith("额度已用完") -> colors.dangerText
+        model.stateWord == "重置前将用完" -> colors.warningText
+        model.stateWord.endsWith("余量紧张") && level != null && level <= 0.15 -> colors.dangerText
+        model.stateWord.endsWith("余量紧张") -> colors.warningText
+        else -> colors.textPrimary
+    }
     Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = (6 + 10 * spacing).dp),
+        Modifier.fillMaxWidth().padding(top = (6 + 10 * spacing).dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            FlowRow(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                val level = if (model.stateWord == "每周余量紧张") {
-                    model.allowances?.weekly?.let(::lowFraction)
-                } else model.allowances?.fiveHour?.let(::lowFraction)
-                val stateColor = when {
-                    model.stateWord.endsWith("额度已用完") -> colors.dangerText
-                    model.stateWord == "重置前将用完" -> colors.warningText
-                    model.stateWord.endsWith("余量紧张") && level != null && level <= 0.15 -> colors.dangerText
-                    model.stateWord.endsWith("余量紧张") -> colors.warningText
-                    else -> colors.textPrimary
-                }
-                Text(model.stateWord, style = type.heading, color = stateColor)
-                model.allowances?.tier?.let { PlanPill(it) }
-                ResetGiftPill(model)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (stackActions) {
+            HeadIdentity(model, Modifier.fillMaxWidth(), stateColor)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically) {
                 GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)
                 GhostIcon(GqnIcons.Settings, "设置") { /* Settings is ticket #9's */ }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HeadIdentity(model, Modifier.weight(1f), stateColor)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)
+                    GhostIcon(GqnIcons.Settings, "设置") { /* Settings is ticket #9's */ }
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             model.refreshedAt?.let { fetchedAt ->
-                Text(
-                    Format.hms(fetchedAt) + " 更新",
-                    style = type.body,
-                    color = colors.textSecondary,
-                )
+                Text(Format.hms(fetchedAt) + " 更新", style = type.body, color = colors.textSecondary)
             }
-            Box(Modifier.padding(start = 4.dp)) {
-                RefreshButton(onClick = model::refresh)
-            }
+            Box(Modifier.padding(start = 4.dp)) { RefreshButton(onClick = model::refresh) }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeadIdentity(model: AppModel, modifier: Modifier, stateColor: androidx.compose.ui.graphics.Color) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(model.stateWord, style = GqnTheme.type.heading, color = stateColor)
+        model.allowances?.tier?.let { PlanPill(it) }
+        ResetGiftPill(model)
     }
 }
 

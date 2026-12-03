@@ -47,6 +47,7 @@ import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.reset.ResetObservation
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.reset.ResetUseResult
 import io.github.chhsiching.glmquotanotify.reset.AvailableReset
 import io.github.chhsiching.glmquotanotify.reset.available
 import io.github.chhsiching.glmquotanotify.reset.resetGain
@@ -214,6 +215,9 @@ class AppModel(
         private set
     var resetConfirmation by mutableStateOf<ResetKind?>(null)
         private set
+    private var confirmedReset: AvailableReset? = null
+    private var confirmedAllowances: Allowances? = null
+    private var retryingReset = false
 
     val resetsInHand: List<AvailableReset>
         get() = if (resetObservation.trusted) resetObservation.list?.available(serverNow).orEmpty() else emptyList()
@@ -221,27 +225,53 @@ class AppModel(
         get() = resetObservation.attempt?.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)
 
     fun resetGain(kind: ResetKind): Double = allowances?.resetGain(kind) ?: 0.0
+    val resetAwaitingRefresh: Boolean
+        get() = listOfNotNull(allowances?.fiveHour, allowances?.weekly).any {
+            it.resetTime?.let { at -> !at.isAfter(serverNow) } == true
+        }
 
     fun openResetList() { resetListOpen = true }
     fun closeResetList() { resetListOpen = false }
 
     /** Shared confirmation entry for the Monitor Page and later alert actions. */
     fun openResetConfirmation(kind: ResetKind) {
-        if (stale || refused != null || resetInFlight || !resetObservation.trusted || resetGain(kind) <= 0) return
-        if (resetsInHand.none { it.kind == kind }) return
+        if (stale || refused != null || resetInFlight || resetAwaitingRefresh || !resetObservation.trusted || resetGain(kind) <= 0) return
+        val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
+        confirmedReset = chosen
+        confirmedAllowances = allowances
+        retryingReset = false
         resetConfirmation = kind
     }
 
-    fun cancelResetConfirmation() { resetConfirmation = null }
+    fun cancelResetConfirmation() {
+        resetConfirmation = null
+        confirmedReset = null
+        confirmedAllowances = null
+        retryingReset = false
+    }
 
     fun confirmReset() {
         val current = account ?: return
         val kind = resetConfirmation ?: return
         val data = allowances ?: return
-        if (stale || refused != null || resetInFlight || !resetObservation.trusted || resetGain(kind) <= 0) return
+        val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
+        if (stale || refused != null || resetInFlight || resetAwaitingRefresh || !resetObservation.trusted || resetGain(kind) <= 0) return
+        if (chosen != confirmedReset || data != confirmedAllowances) {
+            confirmedReset = chosen
+            confirmedAllowances = data
+            retryingReset = false
+            resetToast = "额度已更新"
+            return
+        }
+        val retry = retryingReset
         resetConfirmation = null
         resetListOpen = false
-        scope.launch { graph.resets.use(current, kind, data) }
+        scope.launch {
+            if (graph.resets.use(current, kind, data, retry = retry, expected = chosen) == ResetUseResult.CONFIRM_AGAIN && account == current) {
+                openResetConfirmation(kind)
+                resetToast = "额度已更新"
+            }
+        }
     }
 
     fun retryReset() {
@@ -249,6 +279,7 @@ class AppModel(
             ResetKind.entries.firstOrNull { it.name == name }
         } ?: return
         openResetConfirmation(kind)
+        if (resetConfirmation == kind) retryingReset = true
     }
 
     var serverNow by mutableStateOf(graph.clock.now())
@@ -582,8 +613,8 @@ class AppModel(
 
     /** The refresh action: poll again with the account's key. */
     fun refresh() {
+        val wasPolling = pollingJob?.isActive == true || refreshJob?.isActive == true
         refreshJob?.cancel()
-        val wasPolling = pollingJob?.isActive == true
         pollingJob?.cancel()
         refreshJob = scope.launch {
             poll()

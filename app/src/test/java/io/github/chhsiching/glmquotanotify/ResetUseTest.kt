@@ -5,6 +5,7 @@ import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetManager
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
+import io.github.chhsiching.glmquotanotify.reset.ResetUseResult
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import java.time.Duration
 import io.github.chhsiching.glmquotanotify.reset.ResetKind
@@ -64,7 +65,7 @@ class ResetUseTest {
         assertThat(api.requests.count { it.call == GlmCall.RESETS }).isEqualTo(3)
         assertThat(graph.resets.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.FAILED)
 
-        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!, retry = true) }
         runCurrent()
         val posts = api.requests.filter { it.call == GlmCall.RESET_USE }
         assertThat(posts).hasSize(2)
@@ -200,6 +201,228 @@ class ResetUseTest {
         backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, old.allowances!!) }
         runCurrent()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+    }
+
+    @Test
+    fun `a natural refresh due during confirmation prevents spending`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val clock = graph.clock as FixedClock
+        clock.set(java.time.Instant.ofEpochMilli(1795686120000).minusSeconds(1))
+        val sample = graph.poller.poll(account)
+        clock.advance(Duration.ofSeconds(2))
+        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+    }
+
+    @Test
+    fun `a Reset from exhaustion sends one recovery alert across later polls`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val normal = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        api.script(GlmCall.ALLOWANCES, normal.replace("\"remaining\":7440", "\"remaining\":0"))
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.ALLOWANCES, normal.replace("\"remaining\":7440", "\"remaining\":12000"))
+        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
+        advanceTimeBy(2_000)
+        runCurrent()
+        graph.poller.poll(account)
+        val notifications = (graph.notifier as RecordingNotifier).recorded
+        assertThat(notifications.count { it.title == "5 小时额度已重置" }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a changed allowance cannot release the gate while the first POST is still running`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val firstSample = graph.poller.poll(account)
+        api.delayNext(GlmCall.RESET_USE, 120_000)
+        val first = backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, firstSample.allowances!!) }
+        runCurrent()
+
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(3))
+        val body = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"remaining\":7440", "\"remaining\":8000")
+        api.script(GlmCall.ALLOWANCES, body)
+        val later = graph.poller.poll(account)
+        val recreated = ResetManager(graph.clock, graph.store, graph.apiFor, graph.notifier)
+        recreated.onPoll(account, later.allowances)
+        assertThat(recreated.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.IN_FLIGHT)
+        backgroundScope.launch { recreated.use(account, ResetKind.FIVE_HOUR, later.allowances!!) }
+        runCurrent()
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+
+        first.cancel()
+        runCurrent()
+        recreated.onPoll(account, later.allowances)
+        assertThat(recreated.observation(account).value.attempt).isNull()
+    }
+
+    @Test
+    fun `a new action after refusal receives a new request id`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.RESET_USE, """{"code":200,"success":false,"msg":"指定的重置次数不可用，请刷新后重试"}""")
+        graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!)
+        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        val ids = api.requests.filter { it.call == GlmCall.RESET_USE }.map {
+            Json.parseToJsonElement(it.body!!).jsonObject.getValue("requestId").jsonPrimitive.content
+        }
+        assertThat(ids).hasSize(2)
+        assertThat(ids[1]).isNotEqualTo(ids[0])
+    }
+
+    @Test
+    fun `retry with a different Reset record receives a new request id`() = runTest {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val sample = graph.poller.poll(account)
+        val changed = """{"code":200,"success":true,"data":{"fiveHourResets":[
+          {"recordId":7,"grantType":"DIRECT","expireTime":"2026-12-15 23:59:59","available":true}],"weekResets":[]}}"""
+        api.script(GlmCall.RESETS, scenario.account.payloads.getValue(GlmCall.RESETS).toString())
+        api.script(GlmCall.RESETS, changed)
+        api.script(GlmCall.RESETS, changed)
+        api.script(GlmCall.RESET_USE, """{"code":200,"success":false,"msg":"指定的重置次数不可用，请刷新后重试"}""")
+        graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!)
+        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!, retry = true) }
+        runCurrent()
+        val posts = api.requests.filter { it.call == GlmCall.RESET_USE }.map { Json.parseToJsonElement(it.body!!).jsonObject }
+        assertThat(posts).hasSize(2)
+        assertThat(posts[1].getValue("recordId").jsonPrimitive.content).isEqualTo("7")
+        assertThat(posts[1].getValue("grantType").jsonPrimitive.content).isEqualTo("DIRECT")
+        assertThat(posts[1].getValue("requestId").jsonPrimitive.content)
+            .isNotEqualTo(posts[0].getValue("requestId").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a falling list count cannot release the gate while the POST is still running`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val two = """{"code":200,"success":true,"data":{"fiveHourResets":[
+          {"recordId":1,"grantType":"GLOBAL","expireTime":"2026-12-15 23:59:59","available":true},
+          {"recordId":2,"grantType":"DIRECT","expireTime":"2026-12-22 23:59:59","available":true}],"weekResets":[]}}"""
+        val one = """{"code":200,"success":true,"data":{"fiveHourResets":[
+          {"recordId":2,"grantType":"DIRECT","expireTime":"2026-12-22 23:59:59","available":true}],"weekResets":[]}}"""
+        api.script(GlmCall.RESETS, two)
+        api.script(GlmCall.RESETS, two)
+        val sample = graph.poller.poll(account)
+        api.delayNext(GlmCall.RESET_USE, 120_000)
+        val first = backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(61))
+        api.script(GlmCall.RESETS, one)
+        val later = graph.poller.poll(account)
+        val recreated = ResetManager(graph.clock, graph.store, graph.apiFor, graph.notifier)
+        recreated.onPoll(account, later.allowances)
+        backgroundScope.launch { recreated.use(account, ResetKind.FIVE_HOUR, later.allowances!!) }
+        runCurrent()
+        assertThat(recreated.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.IN_FLIGHT)
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+        first.cancel()
+    }
+
+    @Test
+    fun `a poll cannot finish an accepted Reset while its reconciliation is running`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val sample = graph.poller.poll(account)
+        backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
+        val later = graph.poller.poll(account)
+        val recreated = ResetManager(graph.clock, graph.store, graph.apiFor, graph.notifier)
+        recreated.onPoll(account, later.allowances)
+        backgroundScope.launch { recreated.use(account, ResetKind.FIVE_HOUR, later.allowances!!) }
+        runCurrent()
+        assertThat(recreated.observation(account).value.attempt?.phase).isEqualTo(ResetPhase.ACCEPTED)
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a changed Reset record requires a fresh confirmation before any POST`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val sample = graph.poller.poll(account)
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[
+          {"recordId":7,"grantType":"DIRECT","expireTime":"2026-12-15 23:59:59","available":true}],"weekResets":[]}}""")
+        val result = graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!)
+        assertThat(result).isEqualTo(ResetUseResult.CONFIRM_AGAIN)
+        assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+    }
+
+    @Test
+    fun `an accepted Reset resumes its two second refetch after recreation`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val account = graph.store.accounts().single()
+        val sample = graph.poller.poll(account)
+        val first = backgroundScope.launch { graph.resets.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+
+        val manager = ResetManager(graph.clock, graph.store, graph.apiFor, graph.notifier)
+        val poller = io.github.chhsiching.glmquotanotify.poller.AlertingPoller(
+            io.github.chhsiching.glmquotanotify.poller.DefaultPoller(graph.clock, graph.store, manager, graph.apiFor),
+            io.github.chhsiching.glmquotanotify.notify.AllowanceAlerts(graph.store, graph.notifier),
+        )
+        val reopened = GqnGraph(graph.clock, graph.notifier, graph.store, poller, graph.plan, graph.service, graph.apiFor, resets = manager)
+        val model = AppModel(reopened, backgroundScope)
+        model.open()
+        runCurrent()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertThat(api.requests.count { it.call == GlmCall.RESETS }).isEqualTo(3)
+        assertThat((graph.notifier as RecordingNotifier).recorded.any { it.title == "5 小时额度已重置" }).isTrue()
+        assertThat(manager.observation(account).value.attempt).isNull()
+    }
+
+
+    @Test
+    fun `cancellation while saving a completed Reset preserves its feedback`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val account = graph.store.accounts().single()
+        val sample = graph.poller.poll(account)
+        val saving = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val resumeSaving = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val store = object : io.github.chhsiching.glmquotanotify.store.Store by graph.store {
+            override suspend fun add(account: io.github.chhsiching.glmquotanotify.store.Account, sample: io.github.chhsiching.glmquotanotify.poller.Sample) {
+                saving.complete(Unit)
+                resumeSaving.await()
+                graph.store.add(account, sample)
+            }
+        }
+        val manager = ResetManager(graph.clock, store, graph.apiFor, graph.notifier)
+        manager.onPoll(account, sample.allowances)
+        val use = backgroundScope.launch { manager.use(account, ResetKind.FIVE_HOUR, sample.allowances!!) }
+        runCurrent()
+        (graph.clock as FixedClock).advance(Duration.ofSeconds(2))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertThat(saving.isCompleted).isTrue()
+        use.cancel()
+        resumeSaving.complete(Unit)
+        runCurrent()
+        assertThat(manager.observation(account).value.completedMessage).isEqualTo("5 小时额度已重置")
+        assertThat((graph.notifier as RecordingNotifier).recorded.any { it.title == "5 小时额度已重置" }).isTrue()
     }
 
 }

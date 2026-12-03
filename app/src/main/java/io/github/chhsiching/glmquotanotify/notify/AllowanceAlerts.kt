@@ -14,6 +14,9 @@ import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.Format
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 
 /** The last observation and sent tiers for one account and allowance. */
@@ -21,7 +24,29 @@ data class AlertProgress(val resetTime: Instant?, val share: Double, val sent: S
 
 /** Decides alerts from successful Samples and remembers each tier across restarts. */
 class AllowanceAlerts(private val store: Store, private val notifier: Notifier) {
-    suspend fun accept(account: Account, sample: Sample) {
+    suspend fun accept(account: Account, sample: Sample) = lock(account).withLock {
+        acceptLocked(account, sample)
+    }
+
+    /** Coalesces a manual success with the same allowance's recovery transition. */
+    suspend fun markManualReset(account: Account, label: String, wasExhausted: Boolean): Boolean = lock(account).withLock {
+        val previous = store.alertProgress(account, label) ?: return@withLock false
+        if (previous.share <= 0) {
+            store.saveAlertProgress(account, label, previous.copy(sent = previous.sent + MANUAL_RECOVERY))
+            false
+        } else if (wasExhausted && RECOVERY_EMITTED in previous.sent) {
+            true
+        } else {
+            if (wasExhausted && RECOVERY_PENDING in previous.sent) {
+                store.saveAlertProgress(account, label, previous.copy(sent = previous.sent - RECOVERY_PENDING + RECOVERY_EMITTED))
+            }
+            false
+        }
+    }
+
+    private fun lock(account: Account): Mutex = locks.computeIfAbsent(accountId(account)) { Mutex() }
+
+    private suspend fun acceptLocked(account: Account, sample: Sample) {
         val allowances = sample.allowances ?: return
         val prefix = if (store.accounts().size > 1) "${account.name} " else ""
         val history = store.history(account, sample.fetchedAt.minusSeconds(7 * 24 * 3600 + 1800)).first()
@@ -44,6 +69,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         val previous = store.alertProgress(account, label)
         val tiers = previous?.sent?.toMutableSet() ?: mutableSetOf()
         val wasExhausted = previous?.share?.let { it <= 0 } == true
+        val manualRecovery = MANUAL_RECOVERY in tiers
         val newPeriod = previous != null && previous.resetTime != reset &&
             ((previous.resetTime != null && previous.resetTime <= now) || share > previous.share)
         if (newPeriod) tiers.clear()
@@ -65,11 +91,12 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         }
         if (wasExhausted) {
             tiers.clear()
-            tiers.add(RECOVERY_PENDING)
+            if (!manualRecovery) tiers.add(RECOVERY_PENDING)
         }
         if (RECOVERY_PENDING in tiers && notifier.canPost("alerts")) {
             notifier.post(notification("alerts", "${prefix}${label}已重置", "新额度已可用"))
             tiers.remove(RECOVERY_PENDING)
+            tiers.add(RECOVERY_EMITTED)
         }
         if (remaining != null && reset != null && reset > now &&
             Duration.between(now, reset) <= Duration.ofMinutes(30)) {
@@ -104,11 +131,14 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
     }
 
     private companion object {
+        val locks = ConcurrentHashMap<String, Mutex>()
         const val EXHAUSTED = 0
         const val LOW_15 = 15
         const val LOW_30 = 30
         const val REFRESH = 31
         const val FORECAST = 32
         const val RECOVERY_PENDING = 33
+        const val RECOVERY_EMITTED = 34
+        const val MANUAL_RECOVERY = 35
     }
 }

@@ -806,6 +806,153 @@
   ],
   "events": [
     {
+      "at": -13200,
+      "change": {
+        "windowRemaining": 12000,
+        "weeklyRemaining": 31966.020833332914
+      }
+    },
+    {
+      "at": -12600,
+      "change": {
+        "windowRemaining": 11854.728728751841,
+        "weeklyRemaining": 31903.52083333209
+      }
+    },
+    {
+      "at": -12000,
+      "change": {
+        "windowRemaining": 11768.64431137085,
+        "weeklyRemaining": 31841.02083333127
+      }
+    },
+    {
+      "at": -11400,
+      "change": {
+        "windowRemaining": 11659.022622619023,
+        "weeklyRemaining": 31778.52083333045
+      }
+    },
+    {
+      "at": -10800,
+      "change": {
+        "windowRemaining": 11569.12672673743,
+        "weeklyRemaining": 31716.02083332963
+      }
+    },
+    {
+      "at": -10200,
+      "change": {
+        "windowRemaining": 11482.552495001335,
+        "weeklyRemaining": 31653.520833328806
+      }
+    },
+    {
+      "at": -9600,
+      "change": {
+        "windowRemaining": 11336.4880880833,
+        "weeklyRemaining": 31523.168886180138
+      }
+    },
+    {
+      "at": -9000,
+      "change": {
+        "windowRemaining": 11204.027627643914,
+        "weeklyRemaining": 31314.33111377914
+      }
+    },
+    {
+      "at": -8400,
+      "change": {
+        "windowRemaining": 11048.037524933996,
+        "weeklyRemaining": 31105.493341378136
+      }
+    },
+    {
+      "at": -7800,
+      "change": {
+        "windowRemaining": 10847.7633633571,
+        "weeklyRemaining": 30896.655568977134
+      }
+    },
+    {
+      "at": -7200,
+      "change": {
+        "windowRemaining": 10740.15175176261,
+        "weeklyRemaining": 30687.81779657613
+      }
+    },
+    {
+      "at": -6600,
+      "change": {
+        "windowRemaining": 10415.878642677033,
+        "weeklyRemaining": 30478.980024175133
+      }
+    },
+    {
+      "at": -6000,
+      "change": {
+        "windowRemaining": 10027.523523511825,
+        "weeklyRemaining": 30271.939880918788
+      }
+    },
+    {
+      "at": -5400,
+      "change": {
+        "windowRemaining": 9838.952952971256,
+        "weeklyRemaining": 30066.582738072437
+      }
+    },
+    {
+      "at": -4800,
+      "change": {
+        "windowRemaining": 9696.582834317245,
+        "weeklyRemaining": 29861.22559522609
+      }
+    },
+    {
+      "at": -4200,
+      "change": {
+        "windowRemaining": 9405.707307297553,
+        "weeklyRemaining": 29655.86845237974
+      }
+    },
+    {
+      "at": -3600,
+      "change": {
+        "windowRemaining": 9160.129729759048,
+        "weeklyRemaining": 29450.51130953339
+      }
+    },
+    {
+      "at": -3000,
+      "change": {
+        "windowRemaining": 9042.659481028806,
+        "weeklyRemaining": 29245.154166687043
+      }
+    },
+    {
+      "at": -2400,
+      "change": {
+        "windowRemaining": 8899.58318317854,
+        "weeklyRemaining": 29037.135281407864
+      }
+    },
+    {
+      "at": -1800,
+      "change": {
+        "windowRemaining": 8815.0,
+        "weeklyRemaining": 28826.09632035983
+      }
+    },
+    {
+      "at": -1200,
+      "change": {
+        "windowRemaining": 8356.666666666666,
+        "weeklyRemaining": 28615.05735931179
+      }
+    },
+    {
       "at": -600,
       "change": {
         "windowRemaining": 7898.333333333333,

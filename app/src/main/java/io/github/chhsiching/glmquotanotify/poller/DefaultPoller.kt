@@ -8,6 +8,7 @@ import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.reset.available
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.reset.ResetManager
+import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.Store
 import io.github.chhsiching.glmquotanotify.store.accountId
@@ -66,7 +67,12 @@ class DefaultPoller(
         val observed = resets.observation(account)
         fun cadence(): Duration {
             val reading = observed.value
-            return pollCadence(last?.allowances, clock.now(), restricted(), reading.list.takeIf { reading.trusted })
+            val now = clock.now()
+            val usual = pollCadence(last?.allowances, now, restricted(), reading.list.takeIf { reading.trusted })
+            val accepted = reading.attempt?.takeIf { it.phase == ResetPhase.ACCEPTED && !resets.isActive(account) }
+            val deadline = accepted?.acceptedAt?.plusSeconds(2) ?: return usual
+            val until = Duration.between(now, deadline)
+            return minOf(usual, if (until.isNegative || until.isZero) Duration.ofSeconds(10) else until)
         }
         var due = clock.now().plus(cadence())
         while (true) {

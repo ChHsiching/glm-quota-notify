@@ -245,6 +245,18 @@ class GlmApiMockWebServerTest {
         assertThat(server.requestCount).isEqualTo(1)
     }
 
+    @Test
+    fun `a reset unavailable response is a definite refusal`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody(
+            """{"code":400,"msg":"指定的重置次数不可用，请刷新后重试","success":false}""",
+        ))
+        val result = api.useReset(ResetUseRequest("PERSONAL", "FIVE_HOUR", 10, "u", "GLOBAL"))
+        val error = (result as GlmResult.Err).error as GlmError.Malformed
+        assertThat(error.definiteRefusal).isTrue()
+        assertThat(error.message).isEqualTo("指定的重置次数不可用，请刷新后重试")
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
     companion object {
         val RECORDED_PRO_BODY = """
             {"code":200,"msg":"操作成功","data":{"limits":[
