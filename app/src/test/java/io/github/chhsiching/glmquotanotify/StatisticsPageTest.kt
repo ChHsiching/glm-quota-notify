@@ -212,7 +212,7 @@ class StatisticsPageTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("用量统计").performClick()
         compose.onNodeWithText("记录").performClick()
-        compose.onNodeWithText("暂无").assertIsDisplayed()
+        compose.onNodeWithText("窗口记录").assertExists()
         compose.onNodeWithText("用量").performClick()
         compose.onNodeWithText("近 7 天").performClick()
         compose.onNodeWithText("暂无").assertExists()

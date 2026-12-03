@@ -85,8 +85,11 @@ run_inner() {
         fail=""
         zm=""
         zby=""
+        ztab=""
+        zwaste=""
         fullh=""
         height=""
+        scroll=""
         IFS=',' read -r -a parts <<<"$rest"
         for part in "${parts[@]}"; do
             case "$part" in
@@ -97,8 +100,11 @@ run_inner() {
                 fail=*) fail="${part#fail=}" ;;
                 zm=*) zm="${part#zm=}" ;;
                 zby=*) zby="${part#zby=}" ;;
+                ztab=*) ztab="${part#ztab=}" ;;
+                zwaste=*) zwaste="${part#zwaste=}" ;;
                 fullh=*) fullh="${part#fullh=}" ;;
                 height=*) height="${part#height=}" ;;
+                scroll=tail) scroll="tail" ;;
                 *) scenario="$part" ;;
             esac
         done
@@ -132,6 +138,8 @@ run_inner() {
         if [ -n "$fail" ]; then extra+=(-e fail "$fail"); fi
         if [ -n "$zm" ]; then extra+=(-e zm "$zm"); fi
         if [ -n "$zby" ]; then extra+=(-e zby "$zby"); fi
+        if [ -n "$ztab" ]; then extra+=(-e ztab "$ztab"); fi
+        if [ -n "$zwaste" ]; then extra+=(-e zwaste "$zwaste"); fi
         "$ADB" -s "$SERIAL" shell am start -S -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             "${extra[@]}" >/dev/null
 
@@ -139,6 +147,14 @@ run_inner() {
         sleep 4
         "$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP >/dev/null
         sleep 4
+        if [ "$scroll" = "tail" ]; then
+            swipe_start=$((${height:-869} * 3 - 150))
+            if [ "$swipe_start" -gt 7500 ]; then swipe_start=7500; fi
+            for unused in 1 2 3 4 5 6; do
+                "$ADB" -s "$SERIAL" shell input swipe 600 "$swipe_start" 600 300 300 >/dev/null
+            done
+            sleep 2
+        fi
 
         out="$outdir/$name.png"
         "$ADB" -s "$SERIAL" exec-out screencap -p > "$out"
