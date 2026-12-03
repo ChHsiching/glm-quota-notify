@@ -9,6 +9,7 @@ import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
+import io.github.chhsiching.glmquotanotify.notify.PollAlertProgress
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
@@ -97,6 +98,12 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {
         sampleMutex.withLock { if (accountId(account) !in removedAccounts) alertStates[accountId(account) to allowance] = progress }
     }
+    private val pollAlerts = mutableMapOf<String, PollAlertProgress>()
+    override suspend fun pollAlertProgress(account: Account): PollAlertProgress =
+        sampleMutex.withLock { pollAlerts[accountId(account)] ?: PollAlertProgress() }
+    override suspend fun savePollAlertProgress(account: Account, progress: PollAlertProgress) {
+        sampleMutex.withLock { if (accountId(account) !in removedAccounts) pollAlerts[accountId(account)] = progress }
+    }
     private val usage = mutableMapOf<String, DailyUsage>()
 
     override suspend fun accounts(): List<Account> = sampleMutex.withLock { entries.toList() }
@@ -122,7 +129,10 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         val index = entries.indexOfFirst { it.key == account.key }
         if (index < 0 || entries.any { it.key == key && it.key != account.key }) return@withLock false
         val replacement = Account(name, key)
-        if (account.key != key) removedAccounts.add(accountId(account))
+        if (account.key != key) {
+            removedAccounts.add(accountId(account))
+            pollAlerts.remove(accountId(replacement))
+        }
         removedAccounts.remove(accountId(replacement))
         entries[index] = replacement
         if (selectedId == accountId(account)) selectedId = accountId(replacement)
@@ -140,6 +150,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         samples.removeAll { it.accountId == id }
         folded.keys.removeAll { it.first == id }
         alertStates.keys.removeAll { it.first == id }
+        pollAlerts.remove(id)
         usage.remove(id)
         resetListReads.remove(id)
         if (resetAttempts[id]?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) resetAttempts.remove(id)

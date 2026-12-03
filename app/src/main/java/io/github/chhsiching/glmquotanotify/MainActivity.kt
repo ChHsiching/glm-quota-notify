@@ -20,6 +20,7 @@ import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.ui.App
 import io.github.chhsiching.glmquotanotify.ui.AccountRoute
 import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
+import io.github.chhsiching.glmquotanotify.notify.notificationDestination
 
 class MainActivity : ComponentActivity() {
     private var notificationRoute by mutableStateOf<AccountRoute?>(null)
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
 
     private fun route(intent: Intent?) {
         intent?.getStringExtra(AndroidNotifier.EXTRA_ACCOUNT_ID)?.let { id ->
-            notificationRoute = AccountRoute(id, ++routeSequence)
+            notificationRoute = AccountRoute(id, ++routeSequence, notificationDestination(intent.getStringExtra(AndroidNotifier.EXTRA_DESTINATION)))
         }
     }
 }
