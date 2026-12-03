@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 data class HourlyDay(val date: LocalDate, val throughHour: Int, val detail: UsageDetail?)
 
 /** A missing bucket is null; a zero is an observed zero. */
-data class HourlyDistribution(val credits: List<Double?>, val offPeakPercent: Int?)
+data class HourlyDistribution(val credits: List<Double?>, val offPeakPercent: Int?, val complete: Boolean)
 
 fun hourlyDistribution(days: List<HourlyDay>): HourlyDistribution {
     val sums = DoubleArray(24)
@@ -37,6 +37,7 @@ fun hourlyDistribution(days: List<HourlyDay>): HourlyDistribution {
     return HourlyDistribution(
         credits = List(24) { hour -> if (expected[hour] && complete[hour]) sums[hour] else null },
         offPeakPercent = if (allComplete && total > 0) (offPeak / total * 100).roundToInt() else null,
+        complete = allComplete,
     )
 }
 

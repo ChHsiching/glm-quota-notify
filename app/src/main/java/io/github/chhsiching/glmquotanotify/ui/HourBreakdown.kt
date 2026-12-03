@@ -70,5 +70,14 @@ internal fun HourBreakdown(distribution: HourlyDistribution?) {
         val share = distribution?.offPeakPercent?.let { "$it%" } ?: "暂无"
         Text("低峰时段占 $share 的积分", modifier = Modifier.padding(top = 12.dp),
             style = type.bodyRelaxed, color = colors.textSecondary)
+        if (distribution == null || !distribution.complete) {
+            val message = if (distribution?.credits?.any { it != null } == true) {
+                "部分时段数据暂无"
+            } else {
+                "暂无时段数据"
+            }
+            Text(message, modifier = Modifier.padding(top = 6.dp),
+                style = type.micro, color = colors.textSecondary)
+        }
     }
 }

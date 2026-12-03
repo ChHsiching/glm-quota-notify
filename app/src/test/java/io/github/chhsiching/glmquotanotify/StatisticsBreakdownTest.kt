@@ -104,6 +104,7 @@ class StatisticsBreakdownTest {
         compose.waitForIdle()
         compose.onNodeWithText("低峰时段占 暂无 的积分").performScrollTo().assertExists()
         compose.onNodeWithContentDescription("14:00，暂无 积分").assertExists()
+        compose.onNodeWithText("暂无时段数据").assertExists()
     }
 
     @Test
@@ -121,7 +122,26 @@ class StatisticsBreakdownTest {
         compose.onNodeWithText("时段分布").performScrollTo().assertExists()
         compose.onNodeWithContentDescription("00:00，暂无 积分").assertExists()
         compose.onNodeWithContentDescription("01:00，50 积分").assertExists()
+        compose.onNodeWithText("部分时段数据暂无").assertExists()
         compose.onNodeWithText("低峰时段占 暂无 的积分").assertExists()
+    }
+
+    @Test
+    fun `an observed zero day is not presented as missing hourly data`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        api.script(GlmCall.USAGE_DETAIL_TODAY, """
+            {"code":200,"data":{"summary":{"totalCredits":{"value":0}},
+              "modelUsage":{"xTime":[],"modelDataList":[]}}}
+        """.trimIndent())
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("时段分布").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("00:00，0 积分").assertExists()
+        compose.onNodeWithText("暂无时段数据").assertDoesNotExist()
+        compose.onNodeWithText("部分时段数据暂无").assertDoesNotExist()
     }
 
     @Test
