@@ -103,6 +103,8 @@ fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) ->
                             AlertsSettings(model) { model.pauseAlerts(); toastVersion++ }
                         }
                     }
+                } else if (model.settingsSection == SettingsSection.ACCOUNTS) {
+                    Column(Modifier.padding(top = 16.dp)) { AccountsSettings(model) }
                 } else {
                     otherSection(model.settingsSection)
                 }

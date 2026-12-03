@@ -57,7 +57,7 @@ fun AccountPage(model: AppModel) {
     val textScale = LocalDensity.current.fontScale
     val spacing = 0.5f + 0.5f * textScale
     Column(Modifier.fillMaxSize()) {
-        PageHead(title = "添加账号", onBack = model::closeAccountPage)
+        PageHead(title = if (model.form.editing == null) "添加账号" else "账号", onBack = model::closeAccountPage)
         Column(
             Modifier
                 .fillMaxSize()
@@ -79,7 +79,7 @@ fun AccountPage(model: AppModel) {
                     placeholder = "账号名称",
                     description = "名称",
                 )
-                if (model.form.verified && model.form.name.isBlank()) {
+                if ((model.form.verified || model.form.editing != null) && model.form.name.isBlank()) {
                     // the prototype's accNameNote: the key checked out, the name is what is missing
                     Text(
                         "未填写名称",
@@ -88,16 +88,24 @@ fun AccountPage(model: AppModel) {
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                FormField(
-                    label = "API key",
-                    value = model.form.key,
-                    onValueChange = model::editKey,
-                    placeholder = "API key",
-                    description = "API key",
-                    password = true,
-                    modifier = Modifier.padding(top = 16.dp),
-                    trailing = { PasteButton(onPaste = model::pasteKey) },
-                )
+                if (model.form.editing == null) {
+                    FormField(
+                        label = "API key",
+                        value = model.form.key,
+                        onValueChange = model::editKey,
+                        placeholder = "API key",
+                        description = "API key",
+                        password = true,
+                        modifier = Modifier.padding(top = 16.dp),
+                        trailing = { PasteButton(onPaste = model::pasteKey) },
+                    )
+                } else {
+                    Column(Modifier.padding(top = 16.dp)) {
+                        Text("API key", style = type.body.copy(fontWeight = FontWeight(500)), color = colors.textSoft)
+                        Text(maskedKey(model.form.editing!!.key), style = type.body, color = colors.textSecondary,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
             }
             Text(
                 "key 仅保存在本机，仅发送至智谱官方接口",
@@ -123,7 +131,7 @@ fun AccountPage(model: AppModel) {
                 )
             }
             PrimaryButton(
-                "添加",
+                if (model.form.editing == null) "添加" else "保存",
                 onClick = model::submitAccount,
                 enabled = model.form.canSubmit,
                 modifier = Modifier.padding(top = 24.dp),

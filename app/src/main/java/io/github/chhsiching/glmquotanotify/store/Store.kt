@@ -52,6 +52,9 @@ interface Store {
     /** Adds one account; the key goes to rest through the cipher. */
     suspend fun addAccount(name: String, key: String)
 
+    /** Changes the owner's label without changing the account's Sample identity. */
+    suspend fun renameAccount(account: Account, name: String): Boolean
+
     /** The last usage data belonging to this account. */
     suspend fun dailyUsage(account: Account): DailyUsage?
 

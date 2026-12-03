@@ -50,6 +50,14 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         entries += Account(name = name, key = key)
     }
 
+    override suspend fun renameAccount(account: Account, name: String): Boolean = sampleMutex.withLock {
+        val index = entries.indexOfFirst { it.key == account.key }
+        if (index < 0) false else {
+            entries[index] = entries[index].copy(name = name)
+            true
+        }
+    }
+
     override suspend fun dailyUsage(account: Account): DailyUsage? = usage[accountId(account)]
 
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) {

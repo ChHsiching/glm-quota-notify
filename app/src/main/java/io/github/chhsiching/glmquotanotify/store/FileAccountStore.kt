@@ -140,6 +140,20 @@ class FileAccountStore(
         file.writeText(updated.toString())
     }
 
+    override suspend fun renameAccount(account: Account, name: String): Boolean = mutex.withLock {
+        val entries = readEntries().toMutableList()
+        val index = entries.indexOfFirst { element ->
+            val entry = element as? JsonObject ?: return@indexOfFirst false
+            val encrypted = (entry["key"] as? JsonPrimitive)?.content ?: return@indexOfFirst false
+            String(cipher.decrypt(java.util.Base64.getDecoder().decode(encrypted))) == account.key
+        }
+        if (index < 0) return@withLock false
+        val entry = entries[index] as JsonObject
+        entries[index] = JsonObject(entry + ("name" to JsonPrimitive(name)))
+        file.writeText(JsonArray(entries).toString())
+        true
+    }
+
     override suspend fun dailyUsage(account: Account): DailyUsage? = mutex.withLock { usage[accountId(account)] }
 
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) = mutex.withLock {

@@ -35,6 +35,7 @@ class UnbuiltBoundary :
     override suspend fun saveAlertSettings(settings: AlertSettings) = refuse("Store")
     override suspend fun accounts(): List<Account> = refuse("Store")
     override suspend fun addAccount(name: String, key: String) = refuse("Store")
+    override suspend fun renameAccount(account: Account, name: String): Boolean = refuse("Store")
     override suspend fun dailyUsage(account: Account): DailyUsage? = refuse("Store")
     override suspend fun saveDailyUsage(account: Account, usage: DailyUsage) = refuse("Store")
     override suspend fun add(sample: Sample) = refuse("Store")
