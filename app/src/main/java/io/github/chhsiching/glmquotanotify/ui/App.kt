@@ -30,6 +30,13 @@ import io.github.chhsiching.glmquotanotify.api.ModelUsageReport
 import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.clock.Clock
 import io.github.chhsiching.glmquotanotify.forecast.Forecast
+import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
+import io.github.chhsiching.glmquotanotify.plan.PlanKey
+import io.github.chhsiching.glmquotanotify.plan.PlanReason
+import io.github.chhsiching.glmquotanotify.plan.PlanReset
+import io.github.chhsiching.glmquotanotify.plan.PlanScene
+import io.github.chhsiching.glmquotanotify.plan.ResetPlan
+import io.github.chhsiching.glmquotanotify.reset.remainingCredits
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
@@ -206,6 +213,7 @@ class AppModel(
 
     fun openSettingsPage() {
         screen = Screen.SETTINGS
+        updateResetPlan()
         settingsSection = if (monitoringMode == MonitoringMode.ON_DEMAND) SettingsSection.RESETS else SettingsSection.ALERTS
         settingsLoaded = false
         settingsLoadJob?.cancel()
@@ -226,6 +234,7 @@ class AppModel(
 
     fun closeSettingsPage() {
         screen = Screen.MONITOR
+        updateResetPlan()
         if (!hasAccount) freshnessJob?.cancel()
     }
 
@@ -332,6 +341,7 @@ class AppModel(
             graph.resets.observation(current).collect { observed ->
                 if (account != current) return@collect
                 resetObservation = observed
+                updateResetPlan()
                 val sample = observed.completedSample
                 val completion = observed.completionId
                 if (sample != null && completion != null && completion != seenResetCompletion) {
@@ -374,12 +384,14 @@ class AppModel(
 
     /** Shared confirmation entry for the Monitor Page and later alert actions. */
     fun openResetConfirmation(kind: ResetKind) {
-        if (stale || refused != null || resetInFlight || resetAwaitingRefresh || !resetObservation.trusted || resetGain(kind) <= 0) return
+        if (stale || refused != null || resetInFlight || resetAwaitingRefresh ||
+            resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN || !resetObservation.trusted || resetGain(kind) <= 0) return
         val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
         confirmedReset = chosen
         confirmedAllowances = allowances
         retryingReset = false
         resetConfirmation = kind
+        updateResetPlan()
     }
 
     fun cancelResetConfirmation() {
@@ -387,6 +399,7 @@ class AppModel(
         confirmedReset = null
         confirmedAllowances = null
         retryingReset = false
+        updateResetPlan()
     }
 
     fun confirmReset() {
@@ -394,7 +407,8 @@ class AppModel(
         val kind = resetConfirmation ?: return
         val data = allowances ?: return
         val chosen = resetsInHand.firstOrNull { it.kind == kind } ?: return
-        if (stale || refused != null || resetInFlight || resetAwaitingRefresh || !resetObservation.trusted || resetGain(kind) <= 0) return
+        if (stale || refused != null || resetInFlight || resetAwaitingRefresh ||
+            resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN || !resetObservation.trusted || resetGain(kind) <= 0) return
         if (chosen != confirmedReset || data != confirmedAllowances) {
             confirmedReset = chosen
             confirmedAllowances = data
@@ -433,6 +447,76 @@ class AppModel(
         private set
     var planSample by mutableStateOf<Sample?>(null)
         private set
+    var resetPlan by mutableStateOf<ResetPlan?>(null)
+        private set
+    var resetPlanScene by mutableStateOf<PlanScene?>(null)
+        private set
+    private var resetPlansByKind by mutableStateOf<Map<ResetKind, ResetPlan>>(emptyMap())
+    private val shownPlanKeys = mutableMapOf<String, MutableMap<ResetKind, PlanKey>>()
+
+    fun resetPlanFor(kind: ResetKind): ResetPlan? = resetPlansByKind[kind]
+
+    /** Build one account's scene from the last trusted observations; absent fields stay absent. */
+    private fun updateResetPlan() {
+        val current = account ?: run { resetPlan = null; resetPlanScene = null; resetPlansByKind = emptyMap(); return }
+        fun notice(reason: PlanReason) {
+            resetPlan = ResetPlan(reason = reason)
+            resetPlanScene = null
+            resetPlansByKind = emptyMap()
+        }
+        if (stale || refused != null) { notice(PlanReason.DATA_STALE); return }
+        if (resetInFlight) { notice(PlanReason.OUTCOME_UNKNOWN); return }
+        if (resetAwaitingRefresh) { notice(PlanReason.BLOCK_END_UNKNOWN); return }
+        if (!resetObservation.trusted) { notice(PlanReason.RESET_LIST_UNTRUSTED); return }
+        val inHand = resetObservation.list?.available(serverNow).orEmpty()
+        if (inHand.isEmpty()) { notice(PlanReason.NO_RESET); return }
+        val data = allowances ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
+        val window = data.fiveHour ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
+        val weekly = data.weekly ?: run { notice(PlanReason.DATA_INCOMPLETE); return }
+        val wc = window.usage
+        val wk = weekly.usage
+        val wleft = window.remainingCredits()
+        val kleft = weekly.remainingCredits()
+        val refresh = weekly.resetTime
+        if (wc == null || wk == null || wleft == null || kleft == null || refresh == null ||
+            !wc.isFinite() || !wk.isFinite() || !wleft.isFinite() || !kleft.isFinite() ||
+            wc <= 0 || wk <= 0 || wleft < 0 || kleft < 0 || wleft > wc || kleft > wk) {
+            notice(PlanReason.DATA_INCOMPLETE); return
+        }
+        if (wleft <= 0 && window.resetTime == null) { notice(PlanReason.BLOCK_END_UNKNOWN); return }
+        val rate = forecast?.burnRate?.creditsPerHour
+        if (rate == null || !rate.isFinite() || rate < 0) { notice(PlanReason.BURN_RATE_UNKNOWN); return }
+        val scene = PlanScene(
+            now = serverNow.toEpochMilli().toDouble(), windowCapacity = wc, weeklyCapacity = wk,
+            windowRemaining = wleft, weeklyRemaining = kleft,
+            windowRefresh = window.resetTime?.toEpochMilli()?.toDouble(), weeklyRefresh = refresh.toEpochMilli().toDouble(),
+            pace = rate, working = forecast?.recentActivity == RecentActivity.ACTIVE ||
+                screen == Screen.MONITOR || resetConfirmation != null,
+            fresh = true, confirming = false,
+            resets = inHand.map { PlanReset(it.kind, it.expiresAt.toEpochMilli().toDouble(), it.record.recordId.toString()) },
+            tokensPerUnit = null,
+        )
+        resetPlanScene = scene
+        val keys = shownPlanKeys.getOrPut(accountId(current)) { mutableMapOf() }
+        val weekLimited = kleft < wc - wleft
+        val primaryKind = when {
+            weekLimited && inHand.any { it.kind == ResetKind.WEEK } -> ResetKind.WEEK
+            inHand.any { it.kind == ResetKind.FIVE_HOUR } -> ResetKind.FIVE_HOUR
+            inHand.any { it.kind == ResetKind.WEEK } -> ResetKind.WEEK
+            else -> null
+        }
+        val primary = graph.plan.planFor(scene, primaryKind?.let { keys[it] })
+        val byKind = mutableMapOf<ResetKind, ResetPlan>()
+        for (kind in inHand.map { it.kind }.distinct()) {
+            val result = if (primary.kind == kind) primary else graph.plan.planFor(
+                scene.copy(resets = scene.resets.filter { it.kind == kind }), keys[kind],
+            )
+            byKind[kind] = result
+            result.key?.let { keys[kind] = it }
+        }
+        resetPlan = primary
+        resetPlansByKind = byKind
+    }
     var lastError by mutableStateOf<GlmError?>(null)
         private set
 
@@ -728,6 +812,9 @@ class AppModel(
 
     private suspend fun loadLastSample(current: Account) {
         forecast = null
+        resetPlan = null
+        resetPlanScene = null
+        resetPlansByKind = emptyMap()
         recentSamples = emptyList()
         lastSuccessfulSample = graph.store.latestSuccessful(current)
         allowances = lastSuccessfulSample?.allowances
@@ -829,6 +916,7 @@ class AppModel(
         recentSamples = samples
         forecast = estimateForecast(samples, now)
         updateFreshness()
+        updateResetPlan()
         if (screen == Screen.STATISTICS) {
             requestRecordData()
             if (activityUsage?.end != now.atZone(DISPLAY_ZONE).toLocalDate() && activityJob?.isActive != true) {
@@ -848,11 +936,15 @@ class AppModel(
 
     private fun updateFreshness() {
         updateBackgroundStatus()
+        val wasWaiting = resetAwaitingRefresh
+        val previousResets = resetsInHand
         serverNow = clock.now()
         val last = lastSuccessfulSample
         val since = last?.fetchedAt ?: monitoringStartedAt
+        val wasStale = stale
         stale = since != null && !serverNow.isBefore(since.plusSeconds(120))
         planSample = last?.copy(stale = stale)
+        if (stale != wasStale || wasWaiting != resetAwaitingRefresh || previousResets != resetsInHand) updateResetPlan()
     }
 
     fun openStatisticsPage() {

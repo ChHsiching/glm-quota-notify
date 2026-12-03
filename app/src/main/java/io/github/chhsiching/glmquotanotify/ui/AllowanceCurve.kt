@@ -225,7 +225,7 @@ internal fun AllowanceCurve(model: AppModel, defaultWeek: Boolean) {
             }
             if (curve != null) Column {
                 CurvePlot(curve, scale)
-                if (curve.weekly && curve.missingHistory) Column(Modifier.fillMaxWidth().padding(16.dp),
+                if (curve.weekly && curve.missingHistory && (model.allowances?.weekly?.let(Format::remaining) ?: 0.0) > 0) Column(Modifier.fillMaxWidth().padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("按近 7 天各时段的用量", style = GqnTheme.type.body, color = colors.textSecondary)
                     Text("暂无", style = GqnTheme.type.body, color = colors.textSecondary)
