@@ -33,6 +33,106 @@ most), and pass `--no-daemon` to every invocation.
 CI (`.github/workflows/ci.yml`) runs the suite and builds the debug APK on
 every push and pull request, and keeps the APK as an artifact for 14 days.
 
+## Release
+
+Every pushed tag `vMAJOR.MINOR.PATCH` (each part 0..99) runs
+`.github/workflows/release.yml`: it builds the signed release APK on GitHub
+Actions and attaches it to a GitHub Release as `glm-quota-notify-<tag>.apk`,
+with the tag's message as the notes. The tag also names the version:
+`v1.2.3` is versionName `1.2.3` and versionCode `10203` (major, minor and
+patch, two digits each). A build off a branch is `0.0.0`, and the workflow
+releases tags only. The workflow checks the four signing secrets first and
+fails naming each missing one, and verifies with `apksigner` that the APK is
+signed and not with a debug key.
+
+Signing needs one keystore the owner keeps, and four repository secrets.
+Nothing of it is committed: `*.keystore`, `*.jks` and `signing.properties`
+are gitignored.
+
+### Generate the keystore once
+
+Run this once on the owner's machine, outside every repository, and keep the
+file and its passwords backed up: with the key lost, no later release
+installs over an earlier one.
+
+```bash
+keytool -genkeypair -v -keystore glm-quota-notify-release.keystore \
+  -alias glmquotanotify -keyalg RSA -keysize 4096 -validity 10950 \
+  -storetype PKCS12
+```
+
+`-validity 10950` is 30 years and `-storetype PKCS12` is the format current
+JDKs read and write. Answer the prompts; the two passwords it asks for
+become two of the secrets below.
+
+### Set the four secrets once
+
+Settings › Secrets and variables › Actions › New repository secret:
+
+| Secret | Value |
+|---|---|
+| `RELEASE_KEYSTORE` | the keystore file as base64, with no line breaks: `base64 -w0 glm-quota-notify-release.keystore` (Git Bash), or `[Convert]::ToBase64String([IO.File]::ReadAllBytes('glm-quota-notify-release.keystore'))` in PowerShell |
+| `RELEASE_KEYSTORE_PASSWORD` | the store password from `keytool` |
+| `RELEASE_KEY_ALIAS` | `glmquotanotify` |
+| `RELEASE_KEY_PASSWORD` | the key password from `keytool` |
+
+The same four through `gh`:
+
+```bash
+base64 -w0 glm-quota-notify-release.keystore | gh secret set RELEASE_KEYSTORE --repo ChHsiching/glm-quota-notify
+gh secret set RELEASE_KEYSTORE_PASSWORD --repo ChHsiching/glm-quota-notify   # prompts for the value
+gh secret set RELEASE_KEY_ALIAS --repo ChHsiching/glm-quota-notify
+gh secret set RELEASE_KEY_PASSWORD --repo ChHsiching/glm-quota-notify
+```
+
+### Push a release tag
+
+```bash
+git tag -a v0.1.0 -m "GLM 额度监控 0.1.0"
+git push origin v0.1.0
+```
+
+The workflow builds, verifies and publishes the Release for the tag.
+
+### Verify a downloaded APK
+
+```bash
+apksigner verify --print-certs glm-quota-notify-v0.1.0.apk
+```
+
+`apksigner` ships in the Android SDK's `build-tools`. The printed certificate
+SHA-256 must be the one of the keystore generated above (`keytool -list -v
+-keystore glm-quota-notify-release.keystore` prints it); any other
+certificate means the APK is not this project's release.
+
+### Install over a previous version
+
+An APK signed with the same key installs over the previous version and keeps
+the app's data: open it on the phone, or `adb install -r
+glm-quota-notify-v0.1.0.apk`. An APK signed with a different key cannot be
+installed over it; uninstall the app first, which deletes its data (accounts,
+settings, samples), then install. That is why the keystore is never
+regenerated.
+
+### A local signed build
+
+`assembleRelease` signs when the four `RELEASE_*` environment variables are
+set, or when a gitignored `signing.properties` sits in the repository root:
+
+```properties
+keystore.file=C:/keys/glm-quota-notify-release.keystore
+keystore.password=...
+key.alias=glmquotanotify
+key.password=...
+```
+
+With none of the four set it builds `app-release-unsigned.apk` and prints
+that it did; with only some set it fails naming the ones missing.
+
+```bash
+./gradlew --no-daemon :app:assembleRelease
+```
+
 ## The design documents
 
 - `GLOSSARY.md` — the vocabulary of the code, the comments and the screens
