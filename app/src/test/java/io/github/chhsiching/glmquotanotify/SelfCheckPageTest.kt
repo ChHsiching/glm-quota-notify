@@ -560,6 +560,8 @@ class SelfCheckPageTest {
         compose.onNodeWithText("1,161 / 1,440 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("261 / 540 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("中断 2 段，最长 3 小时 12 分钟", substring = true, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("最长 3 小时 12 分钟，\n前后完成：01:10 至 04:22", substring = true, useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("01:10 至 04:22", substring = true, useUnmergedTree = true).assertCountEquals(2)
         compose.onAllNodesWithText("05:29 至 06:58", substring = true, useUnmergedTree = true).assertCountEquals(2)
     }

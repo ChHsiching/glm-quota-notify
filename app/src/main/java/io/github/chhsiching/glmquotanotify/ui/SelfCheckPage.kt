@@ -77,7 +77,7 @@ private data class SelfCheckPeriod(val runs: List<ResidentRun>, val now: Instant
             val after = completions.filter { !it.isBefore(end) }.minOrNull() ?: return ""
             "${Format.hm(before)} 至 ${Format.hm(after)}"
         }
-        return ranges.joinToString(prefix = "，", separator = "，")
+        return ranges.joinToString(prefix = "，\n前后完成：", separator = "，")
     }
     val value: String get() {
         val scheduled = runs.filter { it.planned && !it.cancelled }
