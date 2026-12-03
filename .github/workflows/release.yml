@@ -1,0 +1,114 @@
+name: Release
+
+# Pushing a tag vMAJOR.MINOR.PATCH builds the signed release APK and attaches
+# it to a GitHub Release for that tag. The signing key comes from four
+# repository secrets the owner sets once (README, Release): RELEASE_KEYSTORE
+# holds the keystore file as base64, the other three its passwords and alias.
+# Nothing secret is ever echoed; the steps print the names of what they found.
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The tag object itself, for the Release notes from the tag's message.
+          fetch-depth: 0
+
+      - name: Check the four signing secrets
+        env:
+          RELEASE_KEYSTORE_PRESENT: ${{ secrets.RELEASE_KEYSTORE != '' }}
+          RELEASE_KEYSTORE_PASSWORD_PRESENT: ${{ secrets.RELEASE_KEYSTORE_PASSWORD != '' }}
+          RELEASE_KEY_ALIAS_PRESENT: ${{ secrets.RELEASE_KEY_ALIAS != '' }}
+          RELEASE_KEY_PASSWORD_PRESENT: ${{ secrets.RELEASE_KEY_PASSWORD != '' }}
+        run: |
+          missing=""
+          add() { if [ -n "$missing" ]; then missing="$missing; "; fi; missing="$missing$1 is not set"; }
+          [ "$RELEASE_KEYSTORE_PRESENT" = "true" ] || add RELEASE_KEYSTORE
+          [ "$RELEASE_KEYSTORE_PASSWORD_PRESENT" = "true" ] || add RELEASE_KEYSTORE_PASSWORD
+          [ "$RELEASE_KEY_ALIAS_PRESENT" = "true" ] || add RELEASE_KEY_ALIAS
+          [ "$RELEASE_KEY_PASSWORD_PRESENT" = "true" ] || add RELEASE_KEY_PASSWORD
+          if [ -n "$missing" ]; then
+            echo "::error::Release secrets missing: $missing. Set all four repository secrets: RELEASE_KEYSTORE (the keystore file, base64), RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD."
+            exit 1
+          fi
+          echo "Release secrets present: RELEASE_KEYSTORE, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD"
+
+      - name: Refuse a reference that is not a release tag
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "::error::The release workflow runs on tags only; ${GITHUB_REF} is not a tag. The release is refused."
+            exit 1
+          fi
+          if ! printf '%s' "$GITHUB_REF" | grep -Eq '^refs/tags/v(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$'; then
+            echo "::error::Tag ${GITHUB_REF#refs/tags/} does not give a version: expected vMAJOR.MINOR.PATCH with each part 0..99, for example v1.2.3. The release is refused."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Ensure the Android SDK has platform 36 and build-tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Write the keystore out of the secret
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE }}
+        run: printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+
+      - name: Build the signed release APK
+        env:
+          RELEASE_KEYSTORE: ${{ runner.temp }}/release.keystore
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify the APK is signed, and not with a debug key
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [ ! -f "$APK" ]; then
+            echo "::error::No signed APK at $APK; the release build produced none."
+            ls app/build/outputs/apk/release/
+            exit 1
+          fi
+          if ! CERTS=$("$APKSIGNER" verify --print-certs "$APK"); then
+            echo "::error::The release APK is unsigned or its signature is broken."
+            exit 1
+          fi
+          echo "$CERTS"
+          if printf '%s' "$CERTS" | grep -q 'CN=Android Debug'; then
+            echo "::error::The release APK is signed with the Android debug key, not the release key."
+            exit 1
+          fi
+
+      - name: Create the GitHub Release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          APK="glm-quota-notify-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          git tag -l --format='%(contents)' "$TAG" > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            printf 'Release %s\n' "$TAG" > "$RUNNER_TEMP/notes.md"
+          fi
+          gh release create "$TAG" "$APK" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
