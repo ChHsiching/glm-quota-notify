@@ -3,6 +3,7 @@ package io.github.chhsiching.glmquotanotify.notify
 import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.forecast.BurnRate
 import io.github.chhsiching.glmquotanotify.forecast.RateSource
+import io.github.chhsiching.glmquotanotify.forecast.RecentActivity
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
 import io.github.chhsiching.glmquotanotify.forecast.remainingAt
@@ -24,12 +25,16 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
         val allowances = sample.allowances ?: return
         val prefix = if (store.accounts().size > 1) "${account.name} " else ""
         val history = store.history(account, sample.fetchedAt.minusSeconds(7 * 24 * 3600 + 1800)).first()
-        val rate = estimateForecast(history, sample.fetchedAt).burnRate
-        check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, rate)
-        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, rate)
+        val forecast = estimateForecast(history, sample.fetchedAt)
+        check(account, "5 小时额度", allowances.fiveHour, prefix, sample.fetchedAt, forecast.burnRate,
+            forecastEndEnabled = forecast.recentActivity != RecentActivity.NO_REQUESTS)
+        check(account, "每周额度", allowances.weekly, prefix, sample.fetchedAt, forecast.burnRate, forecastEndEnabled = true)
     }
 
-    private suspend fun check(account: Account, label: String, allowance: Allowance?, prefix: String, now: Instant, rate: BurnRate?) {
+    private suspend fun check(
+        account: Account, label: String, allowance: Allowance?, prefix: String,
+        now: Instant, rate: BurnRate?, forecastEndEnabled: Boolean,
+    ) {
         allowance ?: return
         val remaining = Format.remaining(allowance)
         val cap = allowance.usage?.takeIf { it > 0 }
@@ -84,7 +89,7 @@ class AllowanceAlerts(private val store: Store, private val notifier: Notifier) 
                     if (label == "每周额度") "" else "，比重置早 ${Format.dur(Duration.between(end, reset))}"
             }
         }
-        if (end != null && reset != null && end > now && end < reset &&
+        if (forecastEndEnabled && end != null && reset != null && end > now && end < reset &&
             Duration.between(now, end) <= Duration.ofMinutes(30)) {
             val lead = Format.dur(Duration.between(now, end), ceil = true)
             postOnce(FORECAST, notification("alerts", "${prefix}${label} ${lead}后用完", "比重置早 ${Format.dur(Duration.between(end, reset))}"))

@@ -98,6 +98,36 @@ class AllowanceAlertsTest {
         assertThat(warning.text).isEqualTo("比重置早 42 分钟")
     }
     @Test
+    fun `an idle window stays flat while the weekly forecast and scarcity notices continue`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        val clock = graph.clock as FixedClock
+        val account = graph.store.accounts().single()
+        val notifier = graph.notifier as RecordingNotifier
+        val historyPoller = DefaultPoller(clock, graph.store, graph.apiFor)
+        clock.set(java.time.Instant.parse("2026-11-26T07:00:00Z"))
+        api.script(GlmCall.ALLOWANCES, allowanceResponse(4200, 30000))
+        historyPoller.poll(account)
+        clock.advance(Duration.ofMinutes(30))
+        api.script(GlmCall.ALLOWANCES, allowanceResponse(600, 30000))
+        historyPoller.poll(account)
+        clock.advance(Duration.ofMinutes(30))
+        api.script(GlmCall.ALLOWANCES, allowanceResponse(600, 600))
+        graph.poller.poll(account)
+
+        val forecastWarnings = notifier.recorded.filter { it.title.contains("后用完") }
+        assertThat(forecastWarnings.map { it.title }).containsExactly("每周额度 10 分钟后用完")
+        assertThat(notifier.recorded.map { it.title }).containsAtLeast(
+            "5 小时额度剩余 5%", "每周额度剩余 1%",
+        )
+        clock.advance(Duration.ofMinutes(1))
+        api.script(GlmCall.ALLOWANCES, allowanceResponse(60, 540))
+        graph.poller.poll(account)
+        assertThat(notifier.recorded.filter { it.title.contains("后用完") }.map { it.title }).containsExactly(
+            "每周额度 10 分钟后用完", "5 小时额度 4 分钟后用完",
+        ).inOrder()
+    }
+    @Test
     fun `a tier remains sent after a restart and is available in the next window`() = runTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
