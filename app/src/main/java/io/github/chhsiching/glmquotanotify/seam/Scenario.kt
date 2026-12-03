@@ -16,9 +16,9 @@ import kotlinx.serialization.json.jsonObject
  *
  * Shape: `id`, `now` (ISO 8601 with the +08:00 offset), `accounts[]` with
  * `name`, `plan` and the payloads per call (the literal response bodies of
- * the seven calls), and optional `events[]` (a time offset and the change)
- * for the tests of later tickets. A negative event with `windowRemaining`
- * and optional `weeklyRemaining` seeds an earlier Sample for this account.
+ * the seven calls), and optional `events[]` with a time offset and change.
+ * Allowance changes seed records history; a negative event with `windowRemaining`
+ * and optional `weeklyRemaining` seeds an earlier forecast Sample for this account.
  */
 data class Scenario(
     val id: String,
@@ -121,4 +121,19 @@ object ScenarioReader {
     }
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+}
+
+/** Seed the same historical readings in the test and the debug runner. */
+suspend fun Scenario.seedSamples(
+    store: io.github.chhsiching.glmquotanotify.store.Store,
+    account: io.github.chhsiching.glmquotanotify.store.Account,
+) {
+    events.forEach { event ->
+        val payload = event.change["allowances"] as? JsonObject ?: return@forEach
+        store.add(account, io.github.chhsiching.glmquotanotify.poller.Sample(
+            now.plusSeconds(event.offsetSeconds),
+            io.github.chhsiching.glmquotanotify.api.GlmJson.allowances(payload),
+            null,
+        ))
+    }
 }

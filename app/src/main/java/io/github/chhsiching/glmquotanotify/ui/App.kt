@@ -28,6 +28,9 @@ import io.github.chhsiching.glmquotanotify.forecast.Forecast
 import io.github.chhsiching.glmquotanotify.forecast.estimateForecast
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
+import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
+import io.github.chhsiching.glmquotanotify.statistics.WastedCredits
+import io.github.chhsiching.glmquotanotify.statistics.wasteFor
 import io.github.chhsiching.glmquotanotify.statistics.PeriodUsage
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
@@ -36,6 +39,8 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -135,6 +140,8 @@ class AppModel(
     private var pollingJob: Job? = null
     private var freshnessJob: Job? = null
     private var dailyJob: Job? = null
+    private var recordJob: Job? = null
+    private var recordAccount: Account? = null
     private var periodJob: Job? = null
     private var lastSuccessfulSample: Sample? = null
     private var monitoringStartedAt: Instant? = null
@@ -172,6 +179,22 @@ class AppModel(
 
     var dailyUsage by mutableStateOf<DailyUsage?>(null)
         private set
+
+    var recordHistory by mutableStateOf<List<PeriodRecord>>(emptyList())
+        private set
+    var currentWaste by mutableStateOf(WastedCredits(0.0, 0.0, 0.0, 0.0))
+        private set
+    var twelveWeekWaste by mutableStateOf(WastedCredits(0.0, 0.0, 0.0, 0.0))
+        private set
+    var statisticsStartRecord by mutableStateOf(false)
+        private set
+    var statisticsStartTwelveWeeks by mutableStateOf(false)
+        private set
+
+    fun configureRecordStatistics(record: Boolean, twelveWeeks: Boolean) {
+        statisticsStartRecord = record
+        statisticsStartTwelveWeeks = twelveWeeks
+    }
 
     var statisticsRange by mutableStateOf(0)
         private set
@@ -262,6 +285,7 @@ class AppModel(
         graph.poller.restoreClock()
         val storedAccount = graph.store.accounts().firstOrNull()
         if (account != storedAccount) {
+            clearRecordData()
             dailyJob?.cancel()
             periodJob?.cancel()
             dailyUsage = null
@@ -318,6 +342,7 @@ class AppModel(
         refreshJob?.cancel()
         submitJob?.cancel()
         dailyJob?.cancel()
+        recordJob?.cancel()
         periodJob?.cancel()
     }
 
@@ -353,6 +378,7 @@ class AppModel(
         }
         forecast = estimateForecast(samples, now)
         updateFreshness()
+        if (screen == Screen.STATISTICS) requestRecordData()
     }
 
     private fun updateFreshness() {
@@ -367,9 +393,38 @@ class AppModel(
         if (hasAccount) {
             screen = Screen.STATISTICS
             if (statisticsRange == 0) requestDailyUsage() else ensurePeriodUsage()
+            requestRecordData()
         }
     }
 
+    private fun requestRecordData() {
+        val current = account ?: return
+        recordJob?.cancel()
+        if (recordAccount != current) {
+            clearRecordData()
+            recordAccount = current
+        }
+        recordJob = scope.launch {
+            val now = graph.clock.now()
+            val data = withContext(Dispatchers.IO) {
+                val history = graph.store.records(current, now)
+                Triple(history, wasteFor(history, now, false), wasteFor(history, now, true))
+            }
+            if (account == current) {
+                recordHistory = data.first
+                currentWaste = data.second
+                twelveWeekWaste = data.third
+            }
+        }
+    }
+
+    private fun clearRecordData() {
+        recordJob?.cancel()
+        recordAccount = null
+        recordHistory = emptyList()
+        currentWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
+        twelveWeekWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
+    }
     private fun requestDailyUsage(force: Boolean = false) {
         if (force) dailyJob?.cancel()
         if (dailyJob?.isActive == true) return
@@ -489,6 +544,7 @@ class AppModel(
             periodJob?.cancel()
             periodUsage = null
             dailyUsage = null
+            clearRecordData()
             account = Account(name = name, key = key)
             refused = null
             lastError = null
