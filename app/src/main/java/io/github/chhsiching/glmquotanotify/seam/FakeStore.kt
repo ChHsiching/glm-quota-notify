@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.seam
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
 import io.github.chhsiching.glmquotanotify.api.ResetList
@@ -28,6 +29,10 @@ import kotlinx.coroutines.sync.withLock
  * can read what the owner's flow stored.
  */
 class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
+
+    private var mode = MonitoringMode.RESIDENT
+    override suspend fun monitoringMode(): MonitoringMode = sampleMutex.withLock { mode }
+    override suspend fun saveMonitoringMode(mode: MonitoringMode) { sampleMutex.withLock { this.mode = mode } }
 
     private var settings = AlertSettings()
     override suspend fun alertSettings(): AlertSettings = sampleMutex.withLock { settings }
