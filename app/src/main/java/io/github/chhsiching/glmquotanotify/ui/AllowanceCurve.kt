@@ -49,6 +49,9 @@ import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.forecast.creditPrice
 import io.github.chhsiching.glmquotanotify.forecast.ForecastPoint
 import io.github.chhsiching.glmquotanotify.forecast.exhaustionAt
+import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
+import io.github.chhsiching.glmquotanotify.statistics.periodReadings
+import io.github.chhsiching.glmquotanotify.statistics.periodRecords
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Duration
 import java.time.Instant
@@ -110,8 +113,6 @@ private fun windowCurve(model: AppModel): Curve? {
     return Curve(start, reset, asOf.coerceAtMost(reset), capacity, sampledHistory(segments, 600), projection, false)
 }
 
-private data class WeeklyReading(val at: Instant, val left: Double, val reset: Instant?, val capacity: Double?)
-
 private fun weeklyCurve(model: AppModel): Curve? {
     val allowance = model.allowances?.weekly ?: return null
     val reset = allowance.resetTime ?: return null
@@ -120,34 +121,37 @@ private fun weeklyCurve(model: AppModel): Curve? {
     val asOf = model.refreshedAt ?: return null
     val start = reset.minusSeconds(7 * 24 * 3600L)
     val cutoff = asOf.minusSeconds(7 * 24 * 3600L)
-    val readings = model.recentSamples.mapNotNull { sample ->
-        val row = sample.allowances?.weekly ?: return@mapNotNull null
-        val left = Format.remaining(row) ?: return@mapNotNull null
-        if (sample.fetchedAt > asOf) return@mapNotNull null
-        WeeklyReading(sample.fetchedAt, left, row.resetTime, row.usage)
-    }.distinctBy { it.at }.sortedBy { it.at }
-    val seconds = DoubleArray(24)
-    val standardCredits = DoubleArray(24)
-    readings.zipWithNext().forEach { (a, b) ->
+    // Use the same period boundaries as the records view so a corrected reset time
+    // does not erase readings from the active cycle. Samples are already account-scoped
+    // and limited to the recent seven days by the monitor.
+    val readings = model.recentSamples.flatMap { it.periodReadings() }
+        .filter { it.kind == PeriodKind.WEEKLY && it.at <= asOf }
+        .distinctBy { it.at }.sortedBy { it.at }
+    val records = periodRecords(readings, asOf).filter { it.kind == PeriodKind.WEEKLY }
+    val capacities = readings.associate { it.at to it.capacity }
+    val seconds = Array(2) { DoubleArray(24) }
+    val standardCredits = Array(2) { DoubleArray(24) }
+    records.forEach { record -> record.curve.zipWithNext().forEach interval@ { (a, b) ->
         val duration = Duration.between(a.at, b.at).toMillis() / 1000.0
-        val spent = a.left - b.left
-        if (duration <= 0 || duration > 1800 || b.at <= cutoff || a.reset != b.reset ||
-            a.capacity != b.capacity || spent < 0) return@forEach
+        val spent = a.remaining - b.remaining
+        if (duration <= 0 || duration > 1800 || b.at <= cutoff ||
+            capacities[a.at] != capacities[b.at] || spent < 0) return@interval
         var at = maxOf(a.at, cutoff)
         while (at < b.at) {
-            val nextHour = at.atZone(DISPLAY_ZONE).truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant()
+            val local = at.atZone(DISPLAY_ZONE)
+            val nextHour = local.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant()
             val end = minOf(nextHour, b.at)
             val part = Duration.between(at, end).toMillis() / 1000.0
-            val hour = at.atZone(DISPLAY_ZONE).hour
-            seconds[hour] += part
-            standardCredits[hour] += spent * part / duration / creditPrice(at)
+            val day = if (local.dayOfWeek.value >= 6) 1 else 0
+            seconds[day][local.hour] += part
+            standardCredits[day][local.hour] += spent * part / duration / creditPrice(at)
             at = end
         }
-    }
-    val missing = seconds.any { it < 3600.0 }
+    } }
+    val missing = seconds.any { day -> day.any { it < 3600.0 } }
     val history = mutableListOf<MutableList<ForecastPoint>>()
-    readings.filter { it.reset == reset && it.at >= start }.forEach { reading ->
-        val point = ForecastPoint(reading.at, reading.left.coerceIn(0.0, capacity))
+    records.firstOrNull { it.end == reset }?.curve.orEmpty().forEach { reading ->
+        val point = ForecastPoint(reading.at, reading.remaining.coerceIn(0.0, capacity))
         val last = history.lastOrNull()?.lastOrNull()
         if (last == null || Duration.between(last.at, point.at) > Duration.ofMinutes(30))
             history.add(mutableListOf(point)) else history.last().add(point)
@@ -158,11 +162,13 @@ private fun weeklyCurve(model: AppModel): Curve? {
         var left = remaining
         forecast += ForecastPoint(at, left)
         while (at < reset && left > 0) {
-            val hour = at.atZone(DISPLAY_ZONE).hour
-            val nextHour = at.atZone(DISPLAY_ZONE).truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant()
+            val local = at.atZone(DISPLAY_ZONE)
+            val day = if (local.dayOfWeek.value >= 6) 1 else 0
+            val hour = local.hour
+            val nextHour = local.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant()
             val end = minOf(nextHour, reset)
             val duration = Duration.between(at, end).toMillis().toDouble()
-            val rate = standardCredits[hour] * 3600.0 / seconds[hour] * creditPrice(at)
+            val rate = standardCredits[day][hour] * 3600.0 / seconds[day][hour] * creditPrice(at)
             val spent = rate * duration / 3600000.0
             if (spent >= left && spent > 0) {
                 at = at.plusMillis((duration * left / spent).toLong())

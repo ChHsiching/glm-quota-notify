@@ -61,7 +61,7 @@ class AllowanceCurveTest {
         compose.onNodeWithText("按近 7 天各时段的用量").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("暂无").performScrollTo().assertIsDisplayed()
     }
-    @Test fun `the weekly forecast follows the observed hour of work`() {
+    @Test fun `the weekly forecast follows observed weekday and weekend hours separately`() {
         val scenario = ScenarioReader.readResource("normal")
         val graph = GqnGraph.fake(scenario)
         val payload = scenario.account.payloads.getValue(GlmCall.ALLOWANCES)
@@ -73,6 +73,14 @@ class AllowanceCurveTest {
         } }.filter { it < scenario.now }
         runBlocking {
             val account = graph.store.accounts().single()
+            // A complete quiet weekend day makes the weekend profile observably different.
+            val sunday = today.minusDays(4)
+            repeat(49) { halfHour ->
+                val at = sunday.atStartOfDay(DISPLAY_ZONE).toInstant().plusSeconds(halfHour * 1800L)
+                val weekly = base.weekly!!.copy(remaining = 35000.0,
+                    resetTime = base.weekly.resetTime!!.minusSeconds(7 * 24 * 3600L))
+                graph.store.add(account, Sample(at, base.copy(weekly = weekly), null))
+            }
             days.forEach { day ->
                 repeat(48) { halfHour ->
                     val at = day.atStartOfDay(DISPLAY_ZONE).toInstant().plusSeconds(halfHour * 1800L)
@@ -89,9 +97,30 @@ class AllowanceCurveTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("每周").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("每周剩余额度曲线，预计剩 27%", substring = true)
+        compose.onNodeWithContentDescription("每周剩余额度曲线，预计剩 37%", substring = true)
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("按近 7 天各时段的用量", substring = true).assertIsDisplayed()
+    }
+    @Test fun `a missing weekend profile is reported as unavailable`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val payload = scenario.account.payloads.getValue(GlmCall.ALLOWANCES)
+        val base = GlmJson.allowances(GlmJson.envelopeData(payload, strictSuccess = false)!!)
+        val day = scenario.now.atZone(DISPLAY_ZONE).toLocalDate().minusDays(1)
+        runBlocking {
+            val account = graph.store.accounts().single()
+            repeat(49) { halfHour ->
+                val at = day.atStartOfDay(DISPLAY_ZONE).toInstant().plusSeconds(halfHour * 1800L)
+                graph.store.add(account, Sample(at, base, null))
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) { App(graph, darkTheme = false) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("每周").performScrollTo().performClick()
+        compose.onNodeWithText("按近 7 天各时段的用量").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("暂无").performScrollTo().assertIsDisplayed()
     }
     @Test fun `the forecast identifies when it enters both alert levels`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("forecast-pace"))
@@ -123,5 +152,33 @@ class AllowanceCurveTest {
         }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("5 小时剩余额度曲线，已用完").performScrollTo().assertIsDisplayed()
+    }
+    @Test fun `a corrected weekly reset time keeps the active cycle history readable`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        val payload = scenario.account.payloads.getValue(GlmCall.ALLOWANCES)
+        val base = GlmJson.allowances(GlmJson.envelopeData(payload, strictSuccess = false)!!)
+        val week = base.weekly!!
+        val reset = week.resetTime!!
+        runBlocking {
+            val account = graph.store.accounts().single()
+            listOf(-1800L to 30000.0, -900L to 29100.0).forEach { (offset, left) ->
+                val earlier = week.copy(remaining = left, resetTime = reset.minusSeconds(60))
+                graph.store.add(account, Sample(scenario.now.plusSeconds(offset), base.copy(weekly = earlier), null))
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) { App(graph, darkTheme = false) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("每周").performScrollTo().performClick()
+        val curve = compose.onNodeWithContentDescription("每周剩余额度曲线", substring = true)
+        curve.performScrollTo()
+        val target = scenario.now.minusSeconds(1350)
+        val elapsed = java.time.Duration.between(reset.minusSeconds(7 * 24 * 3600L), target).toMillis().toDouble()
+        val x = ((42.4 + 287.6 * elapsed / (7 * 24 * 3600_000.0)) / 336.0).toFloat()
+        curve.performTouchInput { down(Offset(width * x, height / 2f)) }
+        curve.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "周四 15:57 剩 49%"))
+        curve.performTouchInput { up() }
     }
 }
