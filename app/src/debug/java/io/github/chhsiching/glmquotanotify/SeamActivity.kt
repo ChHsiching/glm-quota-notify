@@ -25,6 +25,7 @@ import io.github.chhsiching.glmquotanotify.setup.SetupAccess
 import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.seam.seedResetAttempt
+import io.github.chhsiching.glmquotanotify.seam.seedResetObservations
 import io.github.chhsiching.glmquotanotify.seam.seedAutomaticCompletion
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
@@ -186,6 +187,7 @@ class SeamActivity : ComponentActivity() {
             runBlocking {
                 val account = graph.store.accounts().first()
                 scenario.seedSamples(graph.store, account)
+                scenario.seedResetObservations(graph, account)
                 scenario.seedResetAttempt(graph.store, account)
                 scenario.seedAutomaticCompletion(graph.store, account)
             }

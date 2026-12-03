@@ -4,6 +4,7 @@ import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
+import io.github.chhsiching.glmquotanotify.reset.ResetFate
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
@@ -62,7 +63,10 @@ interface Store {
     suspend fun finishResetListRead(
         account: Account, requestId: String, list: ResetList?, error: GlmError?,
         resetAlertSeeds: Map<String, AlertProgress> = emptyMap(),
+        observedAt: Instant? = null,
+        resetFates: List<ResetFate> = emptyList(),
     ): ResetListRead? = null
+    suspend fun resetFates(account: Account): List<ResetFate> = emptyList()
     /** Compare-and-set gates for a Reset attempt, scoped by account. */
     suspend fun resetAttempt(account: Account): ResetAttempt? = null
     suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = false
@@ -142,7 +146,7 @@ interface Store {
         periodRecords(recordReadings(account), now)
 
     suspend fun wastedCredits(account: Account, now: Instant, weeks12: Boolean = false): WastedCredits =
-        wasteFor(records(account, now), now, weeks12)
+        wasteFor(records(account, now), now, weeks12, resetFates(account))
 
     suspend fun latestSuccessful(account: Account): Sample? =
         history(account).first().lastOrNull { it.allowances != null }
