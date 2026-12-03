@@ -89,6 +89,8 @@ run_inner() {
         zwaste=""
         zrange=""
         zstep=""
+        window_index=""
+        cycle_index=""
         fullh=""
         height=""
         scroll=""
@@ -106,6 +108,8 @@ run_inner() {
                 zwaste=*) zwaste="${part#zwaste=}" ;;
                 zrange=*) zrange="${part#zrange=}" ;;
                 zstep=*) zstep="${part#zstep=}" ;;
+                w=*) window_index="${part#w=}" ;;
+                c=*) cycle_index="${part#c=}" ;;
                 fullh=*) fullh="${part#fullh=}" ;;
                 height=*) height="${part#height=}" ;;
                 scroll=tail) scroll="tail" ;;
@@ -146,6 +150,8 @@ run_inner() {
         if [ -n "$zwaste" ]; then extra+=(-e zwaste "$zwaste"); fi
         if [ -n "$zrange" ]; then extra+=(-e zrange "$zrange"); fi
         if [ -n "$zstep" ]; then extra+=(-e zstep "$zstep"); fi
+        if [ -n "$window_index" ]; then extra+=(-e w "$window_index"); fi
+        if [ -n "$cycle_index" ]; then extra+=(-e c "$cycle_index"); fi
         "$ADB" -s "$SERIAL" shell am start -S -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
             "${extra[@]}" >/dev/null
 

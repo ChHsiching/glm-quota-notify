@@ -183,6 +183,8 @@ scenario and the extras, waits for the screen to settle, and captures into
 touches `emulator-5554` (the owner's emulator). The optional `height=DP`
 sets a taller 400 dp-wide display for a full-page, 200% text comparison.
 The optional `scroll=tail` captures the bottom when the emulator caps that height.
+Record details use `open=win,w=0` for the newest window or `open=cyc,c=0`
+for the oldest cycle, matching the prototype addresses.
 
 ```bash
 bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
