@@ -166,6 +166,9 @@ suspend fun Scenario.seedAutomaticCompletion(
         request, at, 1, 0.0, io.github.chhsiching.glmquotanotify.reset.ResetPhase.ACCEPTED,
         acceptedAt = at, origin = io.github.chhsiching.glmquotanotify.reset.ResetOrigin.AUTOMATIC,
     )
-    if (store.beginReset(account, attempt)) store.completeReset(account, request.requestId,
-        io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion(request.requestId, kind, at, toastPending = false))
+    if (store.beginReset(account, attempt)) {
+        store.completeReset(account, request.requestId,
+            io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion(request.requestId, kind, at, toastPending = false))
+        store.saveAutomaticResetEnabled(account, true)
+    }
 }

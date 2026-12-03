@@ -802,21 +802,21 @@
       "at": -30600,
       "change": {
         "windowRemaining": 9000,
-        "weeklyRemaining": 61000
+        "weeklyRemaining": 59000
       }
     },
     {
       "at": -30000,
       "change": {
         "windowRemaining": 8583.333333333334,
-        "weeklyRemaining": 60583.333333333336
+        "weeklyRemaining": 58583.333333333336
       }
     },
     {
       "at": -29400,
       "change": {
         "windowRemaining": 8166.666666666667,
-        "weeklyRemaining": 60166.666666666664
+        "weeklyRemaining": 58166.666666666664
       }
     },
     {

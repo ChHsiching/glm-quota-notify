@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.plan.PlanAction
+import io.github.chhsiching.glmquotanotify.plan.PlanTrigger
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
@@ -109,6 +110,16 @@ class AutomaticResetUiTest {
         compose.waitUntil(5000) { model?.automaticResetEnabled == true }
         compose.waitForIdle()
         assertThat(ShadowToast.getTextOfLatestToast()).isEqualTo("21:28 用完后自动重置")
+    }
+
+    @Test
+    fun `an already due expiry is not presented as a later plan`() {
+        val scenario = ScenarioReader.readResource("auto-screen-exp")
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, "automatic-due-expiry-fake")), automaticScope = automaticScope)
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitUntil(5000) { model?.resetPlan?.trigger == PlanTrigger.BEFORE_EXPIRY }
+        compose.onNodeWithText("开启自动重置").assertDoesNotExist()
     }
 
 }
