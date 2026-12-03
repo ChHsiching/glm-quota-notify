@@ -224,8 +224,8 @@ class AppModel(
 
     fun openSettingsPage() {
         screen = Screen.SETTINGS
-        updateResetPlan()
         settingsSection = if (monitoringMode == MonitoringMode.ON_DEMAND) SettingsSection.RESETS else SettingsSection.ALERTS
+        updateResetPlan()
         settingsLoaded = false
         settingsLoadJob?.cancel()
         settingsLoadJob = scope.launch {
@@ -234,14 +234,17 @@ class AppModel(
             updateBackgroundStatus()
             serviceNotificationVisible = graph.service.notificationVisible()
             if (monitoringMode == MonitoringMode.ON_DEMAND && settingsSection == SettingsSection.ALERTS) {
-                settingsSection = SettingsSection.RESETS
+                selectSettingsSection(SettingsSection.RESETS)
             }
             settingsLoaded = true
         }
         startFreshness()
     }
 
-    fun selectSettingsSection(section: SettingsSection) { settingsSection = section }
+    fun selectSettingsSection(section: SettingsSection) {
+        settingsSection = section
+        updateResetPlan()
+    }
 
     fun closeSettingsPage() {
         screen = Screen.MONITOR
@@ -510,7 +513,8 @@ class AppModel(
             windowRemaining = wleft, weeklyRemaining = kleft,
             windowRefresh = window.resetTime?.toEpochMilli()?.toDouble(), weeklyRefresh = refresh.toEpochMilli().toDouble(),
             pace = rate, working = forecast?.recentActivity == RecentActivity.ACTIVE ||
-                screen == Screen.MONITOR || resetConfirmation != null,
+                (isOpen && (screen == Screen.MONITOR ||
+                    (screen == Screen.SETTINGS && settingsSection == SettingsSection.RESETS) || resetConfirmation != null)),
             fresh = true, confirming = false,
             resets = inHand.map { PlanReset(it.kind, it.expiresAt.toEpochMilli().toDouble(), it.record.recordId.toString()) },
             tokensPerUnit = null,
@@ -959,6 +963,7 @@ class AppModel(
 
     fun close() {
         isOpen = false
+        updateResetPlan()
         observingResident = false
         modeChangesJob?.cancel()
         graph.service.setAppVisible(false)
