@@ -85,7 +85,8 @@ internal fun expiringReset(model: AppModel): AvailableReset? = model.resetsInHan
 @Composable
 internal fun ResetActions(model: AppModel, preferred: ResetKind?) {
     val kinds = model.resetsInHand.map { it.kind }.distinct().filter { model.resetGain(it) > 0 }
-    val adopt = !model.automaticResetEnabled && model.resetPlan?.action == PlanAction.USE_LATER && model.resetPlan?.at != null
+    val adopt = !model.automaticResetEnabled && model.resetPlan?.action == PlanAction.USE_LATER &&
+        model.resetPlan?.at?.let { it > model.serverNow.toEpochMilli().toDouble() } == true
     if ((kinds.isEmpty() && !adopt) || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh ||
         model.resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN) return
     val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)

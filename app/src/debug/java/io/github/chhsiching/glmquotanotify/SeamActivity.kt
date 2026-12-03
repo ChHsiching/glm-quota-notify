@@ -114,8 +114,8 @@ class SeamActivity : ComponentActivity() {
             fake.script(GlmCall.RESETS, list)
             fake.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
             fake.script(GlmCall.ALLOWANCES, allowance)
-            fake.script(GlmCall.ALLOWANCES, allowance.replace("\"remaining\":7440", "\"remaining\":12000")
-                .replace("\"currentValue\":4560", "\"currentValue\":0")
+            fake.script(GlmCall.ALLOWANCES, allowance.replace("\"remaining\":1080", "\"remaining\":12000")
+                .replace("\"currentValue\":10920", "\"currentValue\":0")
                 .replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":null"))
             runBlocking { graph.store.saveAutomaticResetEnabled(account, true) }
         }

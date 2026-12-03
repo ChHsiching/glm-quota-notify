@@ -1,6 +1,6 @@
 {
   "id": "alert-autoreset",
-  "now": "2026-11-26T16:20:07+08:00",
+  "now": "2026-11-26T16:25:07+08:00",
   "accounts": [
     {
       "name": "小明",
@@ -18,9 +18,9 @@
                 "unit": 3,
                 "number": 5,
                 "usage": 12000,
-                "currentValue": 4560,
-                "remaining": 7440,
-                "percentage": 38,
+                "currentValue": 10920,
+                "remaining": 1080,
+                "percentage": 91,
                 "nextResetTime": 1795686120000
               },
               {
@@ -753,7 +753,7 @@
               {
                 "recordId": 1,
                 "grantType": "GLOBAL",
-                "expireTime": "2026-11-26 16:21:37",
+                "expireTime": "2026-11-26 16:40:07",
                 "available": true
               }
             ],
@@ -801,22 +801,22 @@
     {
       "at": -1800,
       "change": {
-        "windowRemaining": 8815.0,
-        "weeklyRemaining": 29575.0
+        "windowRemaining": 1980.0,
+        "weeklyRemaining": 29100.0
       }
     },
     {
       "at": -1200,
       "change": {
-        "windowRemaining": 8356.666666666666,
-        "weeklyRemaining": 29116.666666666668
+        "windowRemaining": 1680.0,
+        "weeklyRemaining": 28800.0
       }
     },
     {
       "at": -600,
       "change": {
-        "windowRemaining": 7898.333333333333,
-        "weeklyRemaining": 28658.333333333332
+        "windowRemaining": 1380.0,
+        "weeklyRemaining": 28500.0
       }
     }
   ]

@@ -432,6 +432,7 @@ class AppModel(
     fun adoptAutomaticReset() {
         val plan = resetPlan?.takeIf { it.action == io.github.chhsiching.glmquotanotify.plan.PlanAction.USE_LATER } ?: return
         val at = plan.at?.let { Instant.ofEpochMilli(it.toLong()) } ?: return
+        if (!at.isAfter(serverNow)) return
         val moment = Format.whenText(at, serverNow)
         val suffix = when (plan.trigger) {
             io.github.chhsiching.glmquotanotify.plan.PlanTrigger.AT_EXHAUSTION,

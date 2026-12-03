@@ -114,12 +114,49 @@ class AutomaticResetUiTest {
 
     @Test
     fun `an already due expiry is not presented as a later plan`() {
-        val scenario = ScenarioReader.readResource("auto-screen-exp")
-        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, "automatic-due-expiry-fake")), automaticScope = automaticScope)
+        val scenario = ScenarioReader.readResource("auto-expiry")
+        val key = "automatic-due-expiry-fake"
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, key)), automaticScope = automaticScope)
+        val api = graph.apiFor(key) as FakeGlmApi
+        val clock = graph.clock as FixedClock
         var model: AppModel? = null
         compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
         compose.waitUntil(5000) { model?.resetPlan?.trigger == PlanTrigger.BEFORE_EXPIRY }
+        compose.onNodeWithText("开启自动重置").assertExists()
+        clock.advance(Duration.ofMinutes(5))
+        val allowance = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+            .replace("\"remaining\":1080", "\"remaining\":930")
+            .replace("\"remaining\":28200", "\"remaining\":28050")
+        api.script(GlmCall.ALLOWANCES, allowance)
+        compose.runOnIdle { model!!.refresh() }
+        compose.waitUntil(5000) { model?.refreshedAt == clock.now() }
+        compose.waitForIdle()
+        assertThat(model!!.resetPlan?.trigger).isEqualTo(PlanTrigger.BEFORE_EXPIRY)
+        assertThat(model!!.resetPlan!!.at).isAtMost(clock.now().toEpochMilli().toDouble())
         compose.onNodeWithText("开启自动重置").assertDoesNotExist()
+    }
+
+    @Test
+    fun `an expiry due now posts the automatic completion notice`() {
+        val scenario = ScenarioReader.readResource("alert-autoreset")
+        val key = "automatic-expiry-completion-fake"
+        val graph = GqnGraph.fake(scenario, accounts = listOf(Account(scenario.account.name, key)), automaticScope = automaticScope)
+        val api = graph.apiFor(key) as FakeGlmApi
+        val list = scenario.account.payloads.getValue(GlmCall.RESETS).toString()
+        val allowance = scenario.account.payloads.getValue(GlmCall.ALLOWANCES).toString()
+        api.script(GlmCall.RESETS, list)
+        api.script(GlmCall.RESETS, list)
+        api.script(GlmCall.RESETS, """{"code":200,"success":true,"data":{"fiveHourResets":[],"weekResets":[]}}""")
+        api.script(GlmCall.ALLOWANCES, allowance)
+        api.script(GlmCall.ALLOWANCES, allowance.replace("\"remaining\":1080", "\"remaining\":12000")
+            .replace("\"currentValue\":10920", "\"currentValue\":0")
+            .replace("\"nextResetTime\":1795686120000", "\"nextResetTime\":null"))
+        runBlocking { graph.store.saveAutomaticResetEnabled(graph.store.accounts().single(), true) }
+        compose.setContent { App(graph, darkTheme = false) }
+        val notifier = graph.notifier as RecordingNotifier
+        compose.waitUntil(8000) { notifier.recorded.any { it.title == "5 小时额度已自动重置" } }
+        assertThat(api.requests.count { it.call == GlmCall.RESET_USE }).isEqualTo(1)
+        assertThat(notifier.recorded.single { it.title == "5 小时额度已自动重置" }.channel).isEqualTo("notices")
     }
 
 }
