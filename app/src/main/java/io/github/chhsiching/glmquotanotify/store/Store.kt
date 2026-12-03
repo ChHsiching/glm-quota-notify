@@ -11,5 +11,5 @@ interface Store {
     suspend fun add(sample: Sample)
 
     /** The kept samples of the recent range, oldest first. */
-    fun samples(): Flow<List<Sample>>
+    fun history(): Flow<List<Sample>>
 }

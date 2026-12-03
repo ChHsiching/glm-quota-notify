@@ -38,26 +38,39 @@ data class GqnType(
     companion object {
         private val system = FontFamily.Default
 
-        val micro: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight(500))
-        val label: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 13.sp, lineHeight = 19.5.sp, fontWeight = FontWeight(400))
-        val labelTight: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 13.sp, lineHeight = 17.875.sp, fontWeight = FontWeight(400))
-        val body: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight(400))
-        val bodyRelaxed: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 14.sp, lineHeight = 22.75.sp, fontWeight = FontWeight(400))
-        val bodyLoose: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 14.sp, lineHeight = 23.996.sp, fontWeight = FontWeight(400))
-        val heading: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight(500))
-        val figure: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 18.sp, lineHeight = 27.sp, fontWeight = FontWeight(600), letterSpacing = (-0.18).sp)
-        val display: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight(600), letterSpacing = (-0.6).sp)
-        val chartText: TextStyle =
-            TextStyle(fontFamily = system, fontSize = 12.sp, lineHeight = 12.sp, fontWeight = FontWeight(400))
+        // The CSS line box: the line height is the box, glyphs centred in it
+        // (half-leading), the box exactly the line height on every platform.
+        private fun style(
+            size: androidx.compose.ui.unit.TextUnit,
+            line: androidx.compose.ui.unit.TextUnit,
+            weight: FontWeight,
+            tracking: androidx.compose.ui.unit.TextUnit? = null,
+        ): TextStyle = TextStyle(
+            fontFamily = system,
+            fontSize = size,
+            lineHeight = line,
+            fontWeight = weight,
+            letterSpacing = tracking ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+                // the box is the line height even where the font's own metrics are taller,
+                // as the browser's half-leading model does
+                mode = androidx.compose.ui.text.style.LineHeightStyle.Mode.Tight,
+            ),
+        )
+
+        val micro: TextStyle = style(12.sp, 18.sp, FontWeight(500))
+        val label: TextStyle = style(13.sp, 19.5.sp, FontWeight(400))
+        val labelTight: TextStyle = style(13.sp, 17.875.sp, FontWeight(400))
+        val body: TextStyle = style(14.sp, 21.sp, FontWeight(400))
+        val bodyRelaxed: TextStyle = style(14.sp, 22.75.sp, FontWeight(400))
+        val bodyLoose: TextStyle = style(14.sp, 23.996.sp, FontWeight(400))
+        val heading: TextStyle = style(16.sp, 24.sp, FontWeight(500))
+        val figure: TextStyle = style(18.sp, 27.sp, FontWeight(600), tracking = (-0.18).sp)
+        val display: TextStyle = style(24.sp, 32.sp, FontWeight(600), tracking = (-0.6).sp)
+        val chartText: TextStyle = style(12.sp, 12.sp, FontWeight(400))
 
         /** The shared set, for building the Material mapping. */
         val all: GqnType = GqnType(micro, label, labelTight, body, bodyRelaxed, bodyLoose, heading, figure, display, chartText)

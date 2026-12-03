@@ -1,0 +1,37 @@
+package io.github.chhsiching.glmquotanotify.graph
+
+import io.github.chhsiching.glmquotanotify.notify.GqnNotification
+import io.github.chhsiching.glmquotanotify.notify.Notifier
+import io.github.chhsiching.glmquotanotify.plan.Plan
+import io.github.chhsiching.glmquotanotify.plan.ResetPlan
+import io.github.chhsiching.glmquotanotify.poller.Poller
+import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitorService
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.store.Store
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
+/**
+ * A stand-in for the boundaries whose tickets have not built them. Every
+ * method refuses loudly, so wiring a graph before its tickets land is caught
+ * at the first use, never silently.
+ */
+class UnbuiltBoundary :
+    Notifier,
+    Store,
+    Poller,
+    Plan,
+    MonitorService {
+
+    private fun refuse(what: String): Nothing =
+        throw UnsupportedOperationException("$what is unbuilt; its ticket builds it")
+
+    override suspend fun post(notification: GqnNotification) = refuse("Notifier")
+    override suspend fun add(sample: Sample) = refuse("Store")
+    override fun history(): Flow<List<Sample>> = refuse("Store")
+    override fun samples(): Flow<Sample> = emptyFlow()
+    override fun planFor(sample: Sample): ResetPlan? = refuse("Plan")
+    override fun start(mode: MonitoringMode) = refuse("MonitorService")
+    override fun stop() = refuse("MonitorService")
+}

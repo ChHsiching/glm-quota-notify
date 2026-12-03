@@ -56,6 +56,12 @@ object ScenarioReader {
         return read(text, accountName)
     }
 
+    /** The same scenario folder, packaged as the debug build's assets. */
+    fun readAsset(assets: android.content.res.AssetManager, name: String, accountName: String? = null): Scenario {
+        val text = assets.open("$name.json").bufferedReader().use { it.readText() }
+        return read(text, accountName)
+    }
+
     fun read(text: String, accountName: String? = null): Scenario {
         val root = json.parseToJsonElement(text) as? JsonObject ?: error("scenario is not a JSON object")
         val id = root.str("id") ?: error("scenario has no id")

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The debug build only: the on-device runner. It takes the scenario id in
+     the `scenario` extra, follows the system theme like the app does, and is
+     not a launcher entry — only the main activity is. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".SeamActivity"
+            android:exported="true" />
+    </application>
+</manifest>
