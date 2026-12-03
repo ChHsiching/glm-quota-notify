@@ -85,6 +85,29 @@ class ResetSettingsTest {
     }
 
     @Test
+    fun `the Weekly plan sentence stays consistent when opening settings`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("plan-out"))
+        var model: AppModel? = null
+        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.waitForIdle()
+        val sentence = "明天 11:31 用完后重置本周额度。28 分钟后可用，连续可用 4 天 4 小时"
+        compose.onNodeWithText(sentence).assertIsDisplayed()
+        val account = model!!.account
+        val now = model!!.resetPlanScene!!.now
+        compose.runOnIdle { model!!.openSettingsPage(); model!!.selectSettingsSection(SettingsSection.RESETS) }
+        compose.onNodeWithText(sentence).performScrollTo().assertIsDisplayed()
+        assertThat(model!!.account).isEqualTo(account)
+        assertThat(model!!.resetPlanScene!!.now).isEqualTo(now)
+        assertThat(model!!.resetPlanScene!!.working).isTrue()
+        compose.runOnIdle { model!!.selectSettingsSection(SettingsSection.ACCOUNTS) }
+        assertThat(model!!.resetPlanScene!!.working).isFalse()
+        compose.runOnIdle { model!!.selectSettingsSection(SettingsSection.RESETS) }
+        assertThat(model!!.resetPlanScene!!.working).isTrue()
+        compose.runOnIdle { model!!.close() }
+        assertThat(model!!.resetPlanScene!!.working).isFalse()
+    }
+
+    @Test
     fun `stale data replaces the plan with a notice`() {
         val graph = GqnGraph.fake(ScenarioReader.readResource("plan-resetq"))
         var model: AppModel? = null
