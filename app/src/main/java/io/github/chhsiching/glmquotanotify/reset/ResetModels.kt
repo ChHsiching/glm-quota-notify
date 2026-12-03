@@ -18,6 +18,17 @@ data class AvailableReset(val kind: ResetKind, val record: ResetRecord, val expi
 
 enum class ResetPhase { IN_FLIGHT, ACCEPTED, FAILED }
 
+/** A durable outcome of a Reset observed for one account. */
+enum class ResetFateKind { EXPIRED_UNUSED, BLOCKED }
+
+data class ResetFate(
+    val kind: ResetKind,
+    val recordId: Long,
+    val expiresAt: Instant,
+    val outcome: ResetFateKind,
+    val credits: Double? = null,
+)
+
 enum class ResetOrigin { MANUAL, AUTOMATIC }
 
 data class AutomaticResetCompletion(
@@ -35,6 +46,7 @@ data class ResetListRead(
     val list: ResetList?,
     val trusted: Boolean,
     val error: GlmError?,
+    val lastSuccessAt: Instant? = null,
 ) {
     fun mayStart(now: Instant, force: Boolean): Boolean {
         val withinMinute = now.isBefore(startedAt.plusSeconds(60))

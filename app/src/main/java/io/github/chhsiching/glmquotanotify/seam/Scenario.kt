@@ -153,6 +153,29 @@ suspend fun Scenario.seedResetAttempt(
     ))
 }
 
+/** Replay scripted historical Reset-list and Allowance observations through the fake API. */
+suspend fun Scenario.seedResetObservations(
+    graph: io.github.chhsiching.glmquotanotify.graph.GqnGraph,
+    account: io.github.chhsiching.glmquotanotify.store.Account,
+) {
+    val clock = graph.clock as FixedClock
+    val api = graph.apiFor(account.key) as FakeGlmApi
+    val original = clock.now()
+    try {
+        events.sortedBy { it.offsetSeconds }.forEach { event ->
+            val observation = event.change["resetObservation"] as? JsonObject ?: return@forEach
+            val allowances = observation["allowances"] as? JsonObject ?: return@forEach
+            val resets = observation["resets"] as? JsonObject ?: return@forEach
+            clock.set(now.plusSeconds(event.offsetSeconds))
+            api.script(GlmCall.ALLOWANCES, allowances.toString())
+            api.script(GlmCall.RESETS, resets.toString())
+            graph.poller.poll(account)
+        }
+    } finally {
+        clock.set(original)
+    }
+}
+
 /** Seed a completed automatic Reset for the same screenshot and test scenario. */
 suspend fun Scenario.seedAutomaticCompletion(
     store: io.github.chhsiching.glmquotanotify.store.Store,

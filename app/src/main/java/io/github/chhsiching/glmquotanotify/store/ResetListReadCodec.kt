@@ -13,6 +13,7 @@ internal object ResetListReadCodec {
         "requestId" to JsonPrimitive(value.requestId),
         "reading" to JsonPrimitive(value.reading),
         "trusted" to JsonPrimitive(value.trusted),
+        "lastSuccessAt" to JsonPrimitive(value.lastSuccessAt?.toString()),
         "sample" to JsonPrimitive(SampleCodec.encode(Sample(value.startedAt, null, value.list, error = value.error))),
     )).toString()
 
@@ -26,6 +27,8 @@ internal object ResetListReadCodec {
             sample.resets,
             (fields.getValue("trusted") as JsonPrimitive).boolean,
             sample.error,
+            (fields["lastSuccessAt"] as? JsonPrimitive)?.content?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+                ?: sample.fetchedAt.takeIf { (fields.getValue("trusted") as JsonPrimitive).boolean && !(fields.getValue("reading") as JsonPrimitive).boolean },
         )
     }
 }

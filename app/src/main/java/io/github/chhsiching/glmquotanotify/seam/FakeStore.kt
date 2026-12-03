@@ -4,6 +4,9 @@ import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.reset.ResetAttempt
 import io.github.chhsiching.glmquotanotify.reset.ResetListRead
+import io.github.chhsiching.glmquotanotify.reset.ResetFate
+import io.github.chhsiching.glmquotanotify.reset.ResetFateKind
+import io.github.chhsiching.glmquotanotify.reset.ResetKind
 import io.github.chhsiching.glmquotanotify.api.ResetList
 import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
@@ -71,27 +74,40 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     private val samples = initialSamples.toMutableList()
     private val alertStates = mutableMapOf<Pair<String, String>, AlertProgress>()
     private val resetListReads = mutableMapOf<String, ResetListRead>()
+    private val fates = mutableMapOf<Triple<String, ResetKind, Long>, ResetFate>()
+    override suspend fun resetFates(account: Account): List<ResetFate> = sampleMutex.withLock {
+        fates.filterKeys { it.first == accountId(account) }.values.toList()
+    }
     override suspend fun resetListRead(account: Account): ResetListRead? = sampleMutex.withLock { resetListReads[accountId(account)] }
     override suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = sampleMutex.withLock {
         val id = accountId(account)
         val old = resetListReads[id]
         if (id in removedAccounts || (old != null && !old.mayStart(at, force))) false
         else {
-            resetListReads[id] = ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error)
+            resetListReads[id] = ResetListRead(requestId, at, true, old?.list, old?.trusted ?: false, old?.error, old?.lastSuccessAt)
             true
         }
     }
     override suspend fun finishResetListRead(
         account: Account, requestId: String, list: ResetList?, error: GlmError?,
-        resetAlertSeeds: Map<String, AlertProgress>,
+        resetAlertSeeds: Map<String, AlertProgress>, observedAt: Instant?, resetFates: List<ResetFate>,
     ): ResetListRead? = sampleMutex.withLock {
         val id = accountId(account)
         if (id in removedAccounts) return@withLock null
         val old = resetListReads[id]
-        if (old?.requestId != requestId) null else old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error)
+        if (old?.requestId != requestId) null else old.copy(reading = false, list = list ?: old.list, trusted = list != null, error = error,
+            lastSuccessAt = if (list != null) observedAt ?: old.startedAt else old.lastSuccessAt)
             .also { read ->
                 resetListReads[id] = read
-                if (list != null) resetAlertSeeds.forEach { (key, progress) -> alertStates.putIfAbsent(id to key, progress) }
+                if (list != null) {
+                    resetAlertSeeds.forEach { (key, progress) -> alertStates.putIfAbsent(id to key, progress) }
+                    val attempt = resetAttempts[id]
+                    resetFates.forEach { fate ->
+                        val pending = attempt?.phase in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED) &&
+                            attempt?.request?.resetType == fate.kind.name && attempt.request.recordId == fate.recordId
+                        if (!pending) fates.putIfAbsent(Triple(id, fate.kind, fate.recordId), fate)
+                    }
+                }
             }
     }
     private val automaticCompletions = mutableMapOf<String, io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion>()
@@ -105,7 +121,12 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun completeReset(account: Account, requestId: String,
         completion: io.github.chhsiching.glmquotanotify.reset.AutomaticResetCompletion?): Boolean = sampleMutex.withLock {
         val id = accountId(account)
-        if (resetAttempts[id]?.request?.requestId != requestId) false else {
+        val old = resetAttempts[id]
+        if (old == null || old.request.requestId != requestId) false else {
+            ResetKind.entries.firstOrNull { it.name == old.request.resetType }?.let { kind ->
+                fates.putIfAbsent(Triple(id, kind, old.request.recordId), ResetFate(kind, old.request.recordId,
+                    old.submittedAt, ResetFateKind.BLOCKED))
+            }
             resetAttempts.remove(id)
             if (completion != null) automaticCompletions[id] = completion
             true
@@ -134,7 +155,17 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
     override suspend fun updateReset(account: Account, requestId: String, attempt: ResetAttempt?): Boolean = sampleMutex.withLock {
         val id = accountId(account)
         if (resetAttempts[id]?.request?.requestId != requestId) false
-        else { if (attempt == null) resetAttempts.remove(id) else resetAttempts[id] = attempt; true }
+        else {
+            val old = resetAttempts[id]!!
+            if (attempt == null) {
+                ResetKind.entries.firstOrNull { it.name == old.request.resetType }?.let { kind ->
+                    fates.putIfAbsent(Triple(id, kind, old.request.recordId), ResetFate(kind, old.request.recordId,
+                        old.submittedAt, ResetFateKind.BLOCKED))
+                }
+                resetAttempts.remove(id)
+            } else resetAttempts[id] = attempt
+            true
+        }
     }
     private val folded = mutableMapOf<Triple<String, PeriodKind, Instant>, PeriodReading>()
     override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? =
@@ -201,6 +232,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         automaticReset.remove(id)
         automaticCompletions.remove(id)
         resetListReads.remove(id)
+        fates.keys.removeAll { it.first == id }
         if (resetAttempts[id]?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) resetAttempts.remove(id)
         Unit
     }

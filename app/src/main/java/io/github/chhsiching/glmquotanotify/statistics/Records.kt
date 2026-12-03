@@ -1,6 +1,8 @@
 package io.github.chhsiching.glmquotanotify.statistics
 
 import io.github.chhsiching.glmquotanotify.api.Allowance
+import io.github.chhsiching.glmquotanotify.reset.ResetFate
+import io.github.chhsiching.glmquotanotify.reset.ResetFateKind
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import java.time.Duration
 import java.time.Instant
@@ -29,8 +31,10 @@ data class WastedCredits(
     val cycleRemainder: Double,
     val used: Double,
     val granted: Double,
+    val expiredResets: Double = 0.0,
+    val unknownExpiredResets: Int = 0,
 ) {
-    val total: Double get() = windowRemainder + cycleRemainder
+    val total: Double get() = windowRemainder + cycleRemainder + expiredResets
 }
 
 /** A point in the retained curve of one allowance. */
@@ -109,7 +113,7 @@ internal fun periodRecords(readings: List<PeriodReading>, now: Instant): List<Pe
     return result.sortedByDescending { it.start }
 }
 
-internal fun wasteFor(records: List<PeriodRecord>, now: Instant, weeks12: Boolean): WastedCredits {
+internal fun wasteFor(records: List<PeriodRecord>, now: Instant, weeks12: Boolean, fates: List<ResetFate> = emptyList()): WastedCredits {
     val cycles = records.filter { it.kind == PeriodKind.WEEKLY }
     val current = cycles.firstOrNull { it.inProgress }
     val start = if (weeks12) now.minus(Duration.ofDays(84)) else current?.start
@@ -122,10 +126,13 @@ internal fun wasteFor(records: List<PeriodRecord>, now: Instant, weeks12: Boolea
         if (weeks12) !it.inProgress && it.end.isAfter(start) && !it.end.isAfter(end)
         else it == current
     }
+    val expired = fates.filter { it.outcome == ResetFateKind.EXPIRED_UNUSED && it.expiresAt.isAfter(start) && !it.expiresAt.isAfter(end) }
     return WastedCredits(
         windows.sumOf { it.remaining },
         includedCycles.filter { !it.inProgress && !it.end.isAfter(now) }.sumOf { it.remaining },
         includedCycles.sumOf { it.used },
         includedCycles.sumOf { it.capacity },
+        expired.sumOf { it.credits ?: 0.0 },
+        expired.count { it.credits == null },
     )
 }

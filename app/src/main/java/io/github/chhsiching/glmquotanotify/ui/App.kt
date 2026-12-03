@@ -1269,7 +1269,8 @@ class AppModel(
             val now = graph.clock.now()
             val data = withContext(Dispatchers.IO) {
                 val history = graph.store.records(current, now)
-                Triple(history, wasteFor(history, now, false), wasteFor(history, now, true))
+                val fates = graph.store.resetFates(current)
+                Triple(history, wasteFor(history, now, false, fates), wasteFor(history, now, true, fates))
             }
             if (account == current) {
                 recordHistory = data.first

@@ -73,7 +73,9 @@ internal fun RecordPage(model: AppModel, kind: Int, onKind: (Int) -> Unit, range
         WasteLedger(waste, range == 1)
         if (model.allowances?.tier == PlanTier.PRO) {
             val money = waste.total * 538.0 / (60_000.0 * 30.0 / 7.0)
-            Text("按 Pro 月付标价 ¥538 折算，浪费合计 ¥" + String.format(Locale.US, "%.1f", money),
+            val moneyText = if (waste.unknownExpiredResets > 0) "暂无"
+                else "¥" + String.format(Locale.US, "%.1f", money)
+            Text("按 Pro 月付标价 ¥538 折算，浪费合计 " + moneyText,
                 modifier = Modifier.padding(top = 12.dp), style = type.bodyRelaxed, color = colors.textSecondary)
         }
 
@@ -202,7 +204,7 @@ private fun WasteLedger(waste: WastedCredits, twelveWeeks: Boolean) {
     RecordCard {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(Format.num(waste.total), style = type.figure, color = colors.textPrimary)
+                Text(if (waste.unknownExpiredResets > 0) "暂无" else Format.num(waste.total), style = type.figure, color = colors.textPrimary)
                 Text(if (twelveWeeks) "利用率 ${if (waste.granted > 0) (waste.used / waste.granted * 100).roundToInt() else 0}%"
                     else "周期结束后结算", style = type.body, color = colors.textSecondary)
             }
@@ -216,14 +218,17 @@ private fun WasteLedger(waste: WastedCredits, twelveWeeks: Boolean) {
             }
             val parts = listOf(Triple("已使用", waste.used, colors.series1),
                 Triple("窗口到期剩余", waste.windowRemainder, colors.series2),
-                Triple("周期结束剩余", waste.cycleRemainder, colors.warning)).filter { it.second > 0 }
+                Triple("周期结束剩余", waste.cycleRemainder, colors.warning),
+                Triple("重置额度过期未用", waste.expiredResets, colors.danger))
+                .filter { it.second > 0 || it.first == "重置额度过期未用" && waste.unknownExpiredResets > 0 }
             parts.forEachIndexed { index, (label, value, color) ->
                 Row(Modifier.fillMaxWidth().padding(top = if (index == 0) 16.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(color))
                     Text(label, style = type.body, color = colors.textPrimary)
                     Meter(if (waste.granted > 0) value / waste.granted else 0.0, color, Modifier.weight(1f))
-                    Text("${if (waste.granted > 0) (value / waste.granted * 100).roundToInt() else 0}%",
+                    val unknown = label == "重置额度过期未用" && waste.unknownExpiredResets > 0
+                    Text(if (unknown) "暂无" else "${if (waste.granted > 0) (value / waste.granted * 100).roundToInt() else 0}%",
                         Modifier.width((44 * LocalDensity.current.fontScale).dp), textAlign = TextAlign.Right,
                         style = type.body, color = colors.textSecondary)
                 }

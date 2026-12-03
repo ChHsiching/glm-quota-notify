@@ -290,6 +290,13 @@ One Gradle module, `app`; the boundaries are packages under
   tickets have not landed stand in as `UnbuiltBoundary`, which refuses
   loudly on first use.
 
+The expiry ledger uses successful Reset-list observations around the validity
+boundary. A disappearance or unavailable record before expiry, a changed
+Reset timestamp, or an unresolved use cannot prove an unused expiry. Its value
+comes from a boundary Sample, or equal readings on both sides in the same
+allowance period. If no reading supports a value, the ledger keeps it unknown;
+when monitoring misses the boundary, it does not invent an expiry.
+
 The seam (package `seam`) is what every test drives: `FakeGlmApi` (scripted
 from a scenario, a queue of answers per call when one must change over time,
 scripted Date headers and delays, a one-shot failure and a lasting failure
@@ -323,6 +330,8 @@ named after the prototype's own address:
 - `notif=fgs` — the native Resident notification on the fake graph;
 - `open=stats`, `ztab=record`, `zwaste=cycle|w12` — the records page
   and waste ledger, seeded by the shared `records` scenario.
+  `records-expired` replays historical fake Reset-list and allowance responses
+  and adds an evidenced expiry to the twelve-week range.
 - `open=stats` with `zrange=today|7d|30d`, `zstep=1`, `zm=credits|tokens` and
   `zby=model|type` — opens the corresponding usage trend. The `statistics_ranges`
   scenario supplies the prototype's fixed figures for the recent ranges and an
