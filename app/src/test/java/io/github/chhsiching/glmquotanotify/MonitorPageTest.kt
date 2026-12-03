@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
@@ -85,16 +86,16 @@ class MonitorPageTest {
         text("还可用 2 个 5 小时窗口").assertIsDisplayed()
 
         // the row of facts about Peak Hours, the time to its end from the clock
-        text("高峰时段").assertIsDisplayed()
+        text("高峰时段").performScrollTo().assertIsDisplayed()
         text("按标准积分消耗，18:00 结束").assertIsDisplayed()
 
         // what left the phone: one quota call with the account's key, bare
         val fake = fakeOf(graph)
-        assertThat(fake.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(1)
-        assertThat(fake.requests[0].call).isEqualTo(GlmCall.ALLOWANCES)
-        assertThat(fake.requests[0].method).isEqualTo("GET")
-        assertThat(fake.requests[0].path).isEqualTo("/api/monitor/usage/quota/limit")
-        assertThat(fake.requests[0].headers["Authorization"]).isEqualTo("fake-key")
+        val quotaRequests = fake.requests.filter { it.call == GlmCall.ALLOWANCES }
+        assertThat(quotaRequests).hasSize(1)
+        assertThat(quotaRequests[0].method).isEqualTo("GET")
+        assertThat(quotaRequests[0].path).isEqualTo("/api/monitor/usage/quota/limit")
+        assertThat(quotaRequests[0].headers["Authorization"]).isEqualTo("fake-key")
     }
 
     @Test
@@ -146,8 +147,8 @@ class MonitorPageTest {
         compose.waitForIdle()
 
         // what left the phone: a second quota request
-        assertThat(fakeOf(graph).requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(2)
-        assertThat(fakeOf(graph).requests.filter { it.call == GlmCall.ALLOWANCES }[1].call).isEqualTo(GlmCall.ALLOWANCES)
+        val quotaRequests = fakeOf(graph).requests.filter { it.call == GlmCall.ALLOWANCES }
+        assertThat(quotaRequests).hasSize(2)
         // the line of the last refresh follows the fixed clock
         text("16:22:07 更新").assertIsDisplayed()
         // the data is still on screen

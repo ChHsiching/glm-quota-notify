@@ -3,6 +3,8 @@ package io.github.chhsiching.glmquotanotify.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +42,7 @@ import io.github.chhsiching.glmquotanotify.api.Allowance
 import io.github.chhsiching.glmquotanotify.api.Allowances
 import io.github.chhsiching.glmquotanotify.api.PlanTier
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnShapes
+import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 
 /**
@@ -70,6 +73,7 @@ fun MonitorPage(model: AppModel) {
         else if (model.stale) StaleBanner(model)
         MonitorHead(model)
         model.allowances?.let { data -> AllowanceTiles(data, now = model.clock.now()) }
+        model.dailyUsage?.let { TodayUsageRow(it, model::openStatisticsPage) }
         PeakRow(now = model.clock.now())
     }
 }
@@ -117,7 +121,7 @@ private fun MonitorHead(model: AppModel) {
                 model.allowances?.tier?.let { PlanPill(it) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GhostIcon(GqnIcons.Chart, "用量统计") { /* the statistics page is ticket #15's */ }
+                GhostIcon(GqnIcons.Chart, "用量统计", onClick = model::openStatisticsPage)
                 GhostIcon(GqnIcons.Settings, "设置") { /* Settings is ticket #9's */ }
             }
         }
@@ -392,6 +396,40 @@ private fun AllowanceTile(title: String, allowance: Allowance, weekly: Boolean, 
                 color = colors.textSecondary,
                 modifier = Modifier.padding(top = 8.dp),
             )
+        }
+    }
+}
+
+/** The day's credits, tokens and calls open the statistics for today. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TodayUsageRow(usage: DailyUsage, onClick: () -> Unit) {
+    val colors = GqnTheme.colors
+    val type = GqnTheme.type
+    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(12.dp))
+        .background(colors.fill).clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = "今日用量，打开用量统计" }
+        .padding(horizontal = 16.dp, vertical = (12 * spacing).dp)) {
+        Text("今日用量", style = type.body, color = colors.textSecondary)
+        val credits = number(usage.today?.summary?.totalCredits?.value) + " 积分"
+        val tokens = compact(usage.todayModels?.totalTokensUsage) + " Token"
+        val calls = number(usage.todayModels?.totalModelCallCount) + " 次调用"
+        if (LocalDensity.current.fontScale < 1.4f) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(credits, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
+                Text(tokens, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
+                Text(calls, modifier = Modifier.weight(1f), style = type.body, color = colors.textPrimary)
+                Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+            }
+        } else {
+            FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(credits, style = type.body, color = colors.textPrimary)
+                Text(tokens, style = type.body, color = colors.textPrimary)
+                Text(calls, style = type.body, color = colors.textPrimary)
+                Icon(GqnIcons.Chevron, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }

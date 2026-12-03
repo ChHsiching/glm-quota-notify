@@ -63,6 +63,12 @@ object GqnIcons {
         "M4 3.5v15a1.5 1.5 0 0 0 1.5 1.5H21 M8.6 16.5v-5.2M13 16.5V8.2M17.4 16.5v-2.8",
     )
 
+    /** The clock of the records tab. */
+    val Clock: ImageVector = vector("GqnClock", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M12 7v5l3 2")
+
+    /** The chevron of a row that opens a page. */
+    val Chevron: ImageVector = vector("GqnChevron", "M9 5.6l6.4 6.4L9 18.4")
+
     /** `settings` (J 82): the gear beside the state word. */
     val Settings: ImageVector = vector(
         "GqnSettings",
