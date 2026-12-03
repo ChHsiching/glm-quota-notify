@@ -109,7 +109,7 @@ internal fun UsageTrend(
     }
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
-            .background(colors.fillTile).padding(12.dp),
+            .background(colors.fillTile).semantics { contentDescription = "用量趋势" }.padding(12.dp),
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TrendSegment(listOf("积分", "Token"), if (tokens) 1 else 0) { tokens = it == 1; onMeasureChanged(tokens) }

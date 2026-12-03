@@ -1,6 +1,14 @@
 package io.github.chhsiching.glmquotanotify
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -114,6 +122,25 @@ class StatisticsBreakdownTest {
         compose.onNodeWithContentDescription("00:00，暂无 积分").assertExists()
         compose.onNodeWithContentDescription("01:00，50 积分").assertExists()
         compose.onNodeWithText("低峰时段占 暂无 的积分").assertExists()
+    }
+
+    @Test
+    fun `model percentages remain fully readable at twice the text size`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("statistics"))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+                App(graph, darkTheme = false)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        val share = compose.onNode(hasText("67%") and hasAnyAncestor(hasContentDescription("按模型"))).performScrollTo()
+        val layouts = mutableListOf<TextLayoutResult>()
+        val node = share.fetchSemanticsNode()
+        node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        assertThat(node.boundsInRoot.width).isAtLeast(64f)
+        assertThat(layouts.single().lineCount).isEqualTo(1)
+        assertThat(layouts.single().getLineEnd(0)).isEqualTo(3)
     }
 
     @Test

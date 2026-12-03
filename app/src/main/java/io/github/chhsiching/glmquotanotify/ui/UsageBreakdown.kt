@@ -23,6 +23,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
@@ -34,7 +37,8 @@ import kotlin.math.roundToInt
 internal fun ModelBreakdown(detail: UsageDetail?, tokens: Boolean) {
     val colors = GqnTheme.colors
     val type = GqnTheme.type
-    val spacing = .5f + .5f * LocalDensity.current.fontScale
+    val textScale = LocalDensity.current.fontScale
+    val spacing = .5f + .5f * textScale
     val palette = listOf(colors.series1, colors.series2, colors.series3, colors.series4)
     val models = detail?.perModel.orEmpty().withIndex()
         .filter { it.value.modelName != null || it.value.modelCode != null }
@@ -45,7 +49,8 @@ internal fun ModelBreakdown(detail: UsageDetail?, tokens: Boolean) {
     Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
         Text("按模型", style = type.heading, color = colors.textPrimary)
         Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-            .background(colors.card).border(1.dp, colors.cardEdge, RoundedCornerShape(12.dp))) {
+            .background(colors.card).border(1.dp, colors.cardEdge, RoundedCornerShape(12.dp))
+            .semantics { contentDescription = "按模型" }) {
             if (models.isEmpty()) {
                 Text("暂无", modifier = Modifier.padding(horizontal = 16.dp, vertical = (12 * spacing).dp),
                     style = type.body, color = colors.textSecondary)
@@ -64,6 +69,8 @@ internal fun ModelBreakdown(detail: UsageDetail?, tokens: Boolean) {
                         Text(model.modelName ?: model.modelCode.orEmpty(), modifier = Modifier.weight(1f),
                             style = type.body, color = colors.textPrimary)
                         Text(if (value == null || total == null) "暂无" else "${if (total > 0) (value / total * 100).roundToInt() else 0}%",
+                            modifier = Modifier.widthIn(min = (44 + 20 * (textScale - 1)).dp),
+                            textAlign = TextAlign.Right, maxLines = 1, softWrap = false,
                             style = type.body, color = colors.textSecondary)
                     }
                     Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(6.dp).clip(CircleShape).background(colors.fillHover)) {
