@@ -43,6 +43,7 @@ import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
 import io.github.chhsiching.glmquotanotify.notify.ResetExpiryAlert
 import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
+import io.github.chhsiching.glmquotanotify.notify.NotificationDestination
 import io.github.chhsiching.glmquotanotify.statistics.ActivityUsage
 import io.github.chhsiching.glmquotanotify.statistics.activityUsage
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
@@ -98,7 +99,11 @@ import kotlinx.coroutines.sync.withLock
  * service; On-demand polling stops with the activity. The last Sample remains
  * visible when stale.
  */
-data class AccountRoute(val accountId: String, val sequence: Long)
+data class AccountRoute(
+    val accountId: String,
+    val sequence: Long,
+    val destination: NotificationDestination = NotificationDestination.Monitor,
+)
 
 @Composable
 fun App(
@@ -114,7 +119,11 @@ fun App(
     GqnTheme(darkTheme = darkTheme) {
         Surface(modifier = modifier.fillMaxSize(), color = GqnTheme.colors.page) {
             val scope = rememberCoroutineScope()
-            val model = remember(graph) { AppModel(graph, scope, onResidentSelected = onResidentSelected) }
+            val model = remember(graph) {
+                AppModel(graph, scope, onResidentSelected = onResidentSelected).also { model ->
+                    notificationRoute?.let(model::openNotification)
+                }
+            }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             LaunchedEffect(model, lifecycle) {
                 onModel(model)
@@ -128,7 +137,7 @@ fun App(
                 }
             }
             LaunchedEffect(model, notificationRoute) {
-                notificationRoute?.let { model.openNotification(it.accountId) }
+                notificationRoute?.let(model::openNotification)
             }
             val context = LocalContext.current
             val resetToast = model.resetToast
@@ -549,7 +558,9 @@ class AppModel(
     var accountMenuOpen by mutableStateOf(false)
         private set
     private var selectionJob: Job? = null
-    private var pendingNotificationAccount: String? = null
+    private var pendingNotificationRoute: AccountRoute? = null
+    private var lastNotificationRoute: AccountRoute? = null
+    private var opening = false
 
     /** the account the monitor watches; null while none is stored */
     var account by mutableStateOf<Account?>(null)
@@ -784,6 +795,7 @@ class AppModel(
 
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
+        opening = true
         isOpen = true
         monitoringMode = graph.store.monitoringMode()
         updateBackgroundStatus()
@@ -808,11 +820,11 @@ class AppModel(
         accountLatest = accounts.mapNotNull { stored ->
             graph.store.history(stored).first().lastOrNull()?.let { accountId(stored) to it }
         }.toMap()
-        val routed = pendingNotificationAccount
-        val selected = routed ?: account?.let(::accountId) ?: graph.store.selectedAccountId()
+        val routed = pendingNotificationRoute
+        val selected = routed?.accountId ?: account?.let(::accountId) ?: graph.store.selectedAccountId()
         val storedAccount = accounts.firstOrNull { accountId(it) == selected } ?: accounts.firstOrNull()
-        if (routed != null && storedAccount?.let(::accountId) == routed) graph.store.saveSelectedAccountId(routed)
-        pendingNotificationAccount = null
+        if (routed != null && storedAccount?.let(::accountId) == routed.accountId) graph.store.saveSelectedAccountId(routed.accountId)
+        pendingNotificationRoute = null
         if (account != storedAccount) {
             clearRecordData()
             dailyJob?.cancel()
@@ -834,8 +846,11 @@ class AppModel(
             loadLastSample(account!!)
             watchResets(current)
             startFreshness()
-            startPolling(pollOnStart = true)?.await()
-            requestDailyUsage(force = true)
+            val editingRefusedKey = routed?.destination == NotificationDestination.EditAccount &&
+                routed.accountId == accountId(current)
+            if (editingRefusedKey) editAccount(current)
+            startPolling(pollOnStart = true, skipInitialAccount = if (editingRefusedKey) accountId(current) else null)?.await()
+            if (!editingRefusedKey) requestDailyUsage(force = true)
             if (screen == Screen.STATISTICS) {
                 if (statisticsRange != 0) {
                     ensurePeriodUsage()
@@ -843,6 +858,11 @@ class AppModel(
                 }
                 requestActivity()
             }
+        }
+        opening = false
+        pendingNotificationRoute?.let { pending ->
+            pendingNotificationRoute = null
+            dispatchNotification(pending)
         }
     }
 
@@ -873,7 +893,7 @@ class AppModel(
         }
     }
 
-    private fun startPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
+    private fun startPolling(pollOnStart: Boolean = false, skipInitialAccount: String? = null): CompletableDeferred<Unit>? {
         pollingJob?.cancel()
         initialPollJob?.cancel()
         observingResident = false
@@ -895,8 +915,10 @@ class AppModel(
                         configured.forEach { monitored ->
                             launch {
                                 try {
-                                    acceptSample(graph.poller.poll(monitored))
-                                    graph.service.reschedule()
+                                    if (accountId(monitored) != skipInitialAccount) {
+                                        acceptSample(graph.poller.poll(monitored))
+                                        graph.service.reschedule()
+                                    }
                                 } finally {
                                     if (monitored.key == current.key) selectedReady.complete(Unit)
                                 }
@@ -909,10 +931,10 @@ class AppModel(
             }
             pollingJob?.cancel()
         }
-        return startForegroundPolling(pollOnStart)
+        return startForegroundPolling(pollOnStart, skipInitialAccount)
     }
 
-    private fun startForegroundPolling(pollOnStart: Boolean = false): CompletableDeferred<Unit>? {
+    private fun startForegroundPolling(pollOnStart: Boolean = false, skipInitialAccount: String? = null): CompletableDeferred<Unit>? {
         observingResident = false
         pollingJob?.cancel()
         val current = account ?: return null
@@ -924,7 +946,7 @@ class AppModel(
                 configured.forEach { monitored ->
                     launch {
                         try {
-                            if (pollOnStart) acceptSample(graph.poller.poll(monitored))
+                            if (pollOnStart && accountId(monitored) != skipInitialAccount) acceptSample(graph.poller.poll(monitored))
                             val initial = graph.store.latestSuccessful(monitored)
                             val monitor = launch(start = CoroutineStart.UNDISPATCHED) {
                                 graph.poller.monitor(monitored, initial) { false }.collect { sample ->
@@ -946,6 +968,7 @@ class AppModel(
 
     fun close() {
         isOpen = false
+        opening = false
         observingResident = false
         modeChangesJob?.cancel()
         graph.service.setAppVisible(false)
@@ -1037,11 +1060,36 @@ class AppModel(
     }
 
     fun openNotification(id: String) {
-        pendingNotificationAccount = id
-        screen = Screen.MONITOR
-        accounts.firstOrNull { accountId(it) == id }?.let { target ->
-            pendingNotificationAccount = null
-            selectAccount(target)
+        routeNotification(AccountRoute(id, 0))
+    }
+
+    fun openNotification(route: AccountRoute) {
+        if (route == lastNotificationRoute) return
+        lastNotificationRoute = route
+        routeNotification(route)
+    }
+
+    private fun routeNotification(route: AccountRoute) {
+        if (route.destination != NotificationDestination.EditAccount) screen = Screen.MONITOR
+        if (!isOpen || opening) pendingNotificationRoute = route else dispatchNotification(route)
+    }
+
+    private fun dispatchNotification(route: AccountRoute) {
+        val target = accounts.firstOrNull { accountId(it) == route.accountId } ?: return
+        when (route.destination) {
+            NotificationDestination.EditAccount -> editAccount(target)
+            NotificationDestination.Monitor -> {
+                screen = Screen.MONITOR
+                selectAccount(target)
+            }
+            NotificationDestination.Retry -> {
+                screen = Screen.MONITOR
+                selectAccount(target)
+                scope.launch {
+                    acceptSample(graph.poller.poll(target))
+                    graph.service.reschedule()
+                }
+            }
         }
     }
 

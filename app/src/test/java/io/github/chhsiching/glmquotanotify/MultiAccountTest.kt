@@ -234,4 +234,56 @@ class MultiAccountTest {
         assertThat(graph.store.latestSuccessful(Account("小明", key))).isNotNull()
     }
 
+    @Test
+    fun `retry from an open activity polls the intended account immediately`() = runTest {
+        val first = Account("小明", "first-test-key")
+        val second = Account("工作机", "second-test-key")
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), listOf(first, second))
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        val firstApi = graph.apiFor(first.key) as FakeGlmApi
+        val secondApi = graph.apiFor(second.key) as FakeGlmApi
+        val beforeFirst = firstApi.requests.count { it.call == GlmCall.ALLOWANCES }
+        val beforeSecond = secondApi.requests.count { it.call == GlmCall.ALLOWANCES }
+        model.openNotification(io.github.chhsiching.glmquotanotify.ui.AccountRoute(
+            accountId(second), 1, io.github.chhsiching.glmquotanotify.notify.NotificationDestination.Retry,
+        ))
+        runCurrent()
+        assertThat(model.account).isEqualTo(second)
+        assertThat(firstApi.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(beforeFirst)
+        assertThat(secondApi.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(beforeSecond + 1)
+    }
+    @Test
+    fun `opening a refused key notification edits its account without retrying`() = runTest {
+        val first = Account("小明", "first-test-key")
+        val second = Account("工作机", "second-test-key")
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), listOf(first, second))
+        val model = AppModel(graph, backgroundScope)
+        val secondApi = graph.apiFor(second.key) as FakeGlmApi
+        model.openNotification(io.github.chhsiching.glmquotanotify.ui.AccountRoute(
+            accountId(second), 1, io.github.chhsiching.glmquotanotify.notify.NotificationDestination.EditAccount,
+        ))
+        model.open()
+        runCurrent()
+        assertThat(model.screen).isEqualTo(AppModel.Screen.ACCOUNT)
+        assertThat(model.form.editing).isEqualTo(second)
+        assertThat(secondApi.requests.filter { it.call == GlmCall.ALLOWANCES }).isEmpty()
+    }
+    @Test
+    fun `a monitor notification returns a stopped activity to its account monitor`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+        val account = graph.store.accounts().single()
+        model.openSettingsPage()
+        model.close()
+        model.openNotification(io.github.chhsiching.glmquotanotify.ui.AccountRoute(
+            accountId(account), 1, io.github.chhsiching.glmquotanotify.notify.NotificationDestination.Monitor,
+        ))
+        model.open()
+        runCurrent()
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
+    }
 }

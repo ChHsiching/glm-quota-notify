@@ -11,6 +11,7 @@ import io.github.chhsiching.glmquotanotify.api.GlmError
 import io.github.chhsiching.glmquotanotify.reset.ResetPhase
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
+import io.github.chhsiching.glmquotanotify.notify.PollAlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
 import io.github.chhsiching.glmquotanotify.notify.ResetExpiryAlert
 import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
@@ -59,6 +60,7 @@ class FileAccountStore(
             execSQL("CREATE TABLE IF NOT EXISTS reset_list_read (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS reset_attempt (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS poll_alert_progress (account TEXT PRIMARY KEY, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS monitoring_settings (id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
@@ -226,6 +228,34 @@ class FileAccountStore(
         check(sampleDb.insertWithOnConflict("alert_progress", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
         Unit
     }
+    override suspend fun pollAlertProgress(account: Account): PollAlertProgress = mutex.withLock {
+        sampleDb.rawQuery("SELECT data FROM poll_alert_progress WHERE account = ?", arrayOf(accountId(account))).use { cursor ->
+            if (!cursor.moveToFirst()) PollAlertProgress() else {
+                val data = json.parseToJsonElement(cursor.getString(0)) as JsonObject
+                PollAlertProgress(
+                    peakStartDay = (data["peakStartDay"] as? JsonPrimitive)?.content,
+                    peakEndDay = (data["peakEndDay"] as? JsonPrimitive)?.content,
+                    consecutiveFailures = (data["consecutiveFailures"] as? JsonPrimitive)?.intOrNull ?: 0,
+                    failureSent = (data["failureSent"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    keyRefusedSent = (data["keyRefusedSent"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                )
+            }
+        }
+    }
+
+    override suspend fun savePollAlertProgress(account: Account, progress: PollAlertProgress) = mutex.withLock {
+        if (accountId(account) in removedAccounts) return@withLock
+        val data = mutableMapOf<String, JsonElement>()
+        progress.peakStartDay?.let { data["peakStartDay"] = JsonPrimitive(it) }
+        progress.peakEndDay?.let { data["peakEndDay"] = JsonPrimitive(it) }
+        data["consecutiveFailures"] = JsonPrimitive(progress.consecutiveFailures)
+        data["failureSent"] = JsonPrimitive(progress.failureSent)
+        data["keyRefusedSent"] = JsonPrimitive(progress.keyRefusedSent)
+        val values = ContentValues().apply { put("account", accountId(account)); put("data", JsonObject(data).toString()) }
+        check(sampleDb.insertWithOnConflict("poll_alert_progress", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+        Unit
+    }
+
     override suspend fun serverOffsetMillis(): Long = mutex.withLock {
         File(dir, "server-offset-ms").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
     }
@@ -289,7 +319,10 @@ class FileAccountStore(
         file.writeText(JsonArray(entries).toString())
         val oldId = accountId(account)
         val newId = accountId(Account(name, key))
-        if (oldId != newId) removedAccounts.add(oldId)
+        if (oldId != newId) {
+            removedAccounts.add(oldId)
+            sampleDb.delete("poll_alert_progress", "account = ?", arrayOf(newId))
+        }
         removedAccounts.remove(newId)
         val selection = File(dir, "selected-account")
         if (selection.exists() && selection.readText().trim() == oldId) selection.writeText(newId)
@@ -319,6 +352,7 @@ class FileAccountStore(
                 ids.forEach { sampleId -> db.delete("samples", "id = ?", arrayOf(sampleId.toString())) }
                 db.delete("folded_points", "account = ?", arrayOf(id))
                 db.delete("alert_progress", "account = ?", arrayOf(id))
+                db.delete("poll_alert_progress", "account = ?", arrayOf(id))
                 db.delete("reset_list_read", "account = ?", arrayOf(id))
                 val attempt = readResetAttempt(db, id)
                 if (attempt?.phase !in setOf(ResetPhase.IN_FLIGHT, ResetPhase.ACCEPTED)) {
