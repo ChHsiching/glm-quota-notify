@@ -256,9 +256,13 @@ One Gradle module, `app`; the boundaries are packages under
   not running; the open app keeps its normal cadence. Android can delay jobs or
   block all background execution in the fully Restricted state. See [Android's
   background restriction guidance](https://developer.android.com/topic/performance/background-optimization).
-  Boot, update,
-  sticky restart, and the watchdog belong to the survival ticket; the Setup and
-  Self-check destinations are staged for their own tickets.
+  The service accepts sticky null-intent restarts and guarded boot, package
+  replacement, and ten-minute exact-alarm watchdog recovery. The watchdog is
+  armed only for Resident mode; exact-alarm access and its settings intent are
+  exposed to Setup. Android can refuse starts or suppress alarms entirely.
+  Observed starts and completed-poll gaps are kept locally for Self-check; a
+  completed night's significant interruption is shown once on the monitor.
+  Setup and Self-check destinations are staged for their own tickets.
 - `ui` — `App()` (takes the graph; owns `AppModel`, the two screens of ticket
   #4 and the formatter of the prototype's time and figure words), `PageHead`
   (every page's head), the icons copied as `ImageVector` from the prototype,

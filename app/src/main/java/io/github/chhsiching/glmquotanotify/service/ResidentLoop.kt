@@ -50,7 +50,10 @@ class ResidentLoop(
                 if (account !in jobs) {
                     val last = store.latestSuccessful(account)
                     jobs[account] = launch {
-                        poller.monitor(account, last) { !schedule.appVisible && restricted() }.collect()
+                        poller.monitor(account, last) { !schedule.appVisible && restricted() }.collect { sample ->
+                            val interval = poller.interval(sample.allowances, !schedule.appVisible && restricted(), sample.resets)
+                            store.recordResidentPoll(sample.fetchedAt, interval)
+                        }
                     }
                 }
             }

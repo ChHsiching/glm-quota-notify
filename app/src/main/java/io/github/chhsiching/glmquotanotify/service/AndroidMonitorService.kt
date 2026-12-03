@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 /** The platform boundary owns service starts, channel settings and the fallback job. */
 class AndroidMonitorService(private val context: Context) : MonitorService {
     internal val schedule = ResidentSchedule()
+    internal val watchdog = ResidentWatchdog(context)
     private val modes = MutableSharedFlow<MonitoringMode>(extraBufferCapacity = 1)
     private var fallbackScheduled = false
     @Volatile private var residentRequested = false
@@ -49,11 +50,21 @@ class AndroidMonitorService(private val context: Context) : MonitorService {
         internal set
     override val managesPolling: Boolean get() = true
 
-    override fun start(mode: MonitoringMode) {
+    private var stopGeneration = 0L
+
+    @Synchronized override fun start(mode: MonitoringMode) {
         if (mode != MonitoringMode.RESIDENT) { stop(); return }
+        stopGeneration++
         residentRequested = true
+        watchdog.arm()
+        requestStart(ResidentStartReason.USER)
+    }
+
+    private fun requestStart(reason: ResidentStartReason) {
         try {
-            ContextCompat.startForegroundService(context, Intent(context, ResidentForegroundService::class.java))
+            val intent = Intent(context, ResidentForegroundService::class.java)
+                .putExtra(ResidentForegroundService.EXTRA_START_REASON, reason.name)
+            ContextCompat.startForegroundService(context, intent)
             startFailed = false
         } catch (_: RuntimeException) {
             startFailed = true
@@ -61,13 +72,27 @@ class AndroidMonitorService(private val context: Context) : MonitorService {
         }
     }
 
-    override fun stop() {
+    @Synchronized internal fun recoveryGeneration(): Long = stopGeneration
+
+    @Synchronized internal fun cancelRecovery(generation: Long) {
+        if (generation == stopGeneration) watchdog.cancel()
+    }
+
+    @Synchronized internal fun recover(generation: Long, reason: ResidentStartReason) {
+        if (generation != stopGeneration) return
+        residentRequested = true
+        watchdog.arm(force = true)
+        if (!running) requestStart(reason)
+    }
+
+    @Synchronized override fun stop() {
+        stopGeneration++
         residentRequested = false
+        watchdog.cancel()
         cancelFallback()
         context.stopService(Intent(context, ResidentForegroundService::class.java))
         running = false
     }
-
     override fun setAppVisible(visible: Boolean) {
         schedule.setVisible(visible)
         if (!visible && residentRequested && context.getSystemService(ActivityManager::class.java).isBackgroundRestricted) scheduleFallback()
@@ -75,12 +100,22 @@ class AndroidMonitorService(private val context: Context) : MonitorService {
     }
     override fun reschedule() = schedule.wake()
     override fun modeChanges(): Flow<MonitoringMode> = modes
-    internal fun modeChanged(mode: MonitoringMode) {
+    @Synchronized internal fun modeChanged(mode: MonitoringMode) {
+        if (mode != MonitoringMode.RESIDENT) stopGeneration++
         residentRequested = mode == MonitoringMode.RESIDENT
-        if (!residentRequested) cancelFallback()
+        if (!residentRequested) { watchdog.cancel(); cancelFallback() }
         modes.tryEmit(mode)
     }
-    internal fun residentStarted() { residentRequested = true }
+    @Synchronized internal fun residentStarted(generation: Long): Boolean {
+        if (generation != stopGeneration && !residentRequested) return false
+        residentRequested = true
+        watchdog.arm()
+        return true
+    }
+
+    override val exactAlarmAllowed: Boolean get() = watchdog.allowed()
+    override val watchdogArmed: Boolean get() = watchdog.armed()
+    override fun openExactAlarmSettings() = watchdog.openPermissionSettings()
 
     override fun notificationVisible(): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -119,11 +154,15 @@ class ResidentForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var graph: GqnGraph
     private var loopJob: Job? = null
+    private var promoted = false
+    private var startRecorded = false
     private val control get() = graph.service as? AndroidMonitorService
 
     override fun onCreate() {
         super.onCreate()
         graph = graphProvider(applicationContext)
+        val serviceControl = control
+        val startupGeneration = serviceControl?.recoveryGeneration()
         val initial = residentNotification(this, graph, emptyList())
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -133,6 +172,7 @@ class ResidentForegroundService : Service() {
             stopSelf()
             return
         }
+        promoted = true
         control?.apply { running = true; startFailed = false }
         loopJob = scope.launch {
             if (graph.store.monitoringMode() != MonitoringMode.RESIDENT) {
@@ -140,8 +180,11 @@ class ResidentForegroundService : Service() {
                 stopSelf()
                 return@launch
             }
+            if (serviceControl != null && startupGeneration != null && !serviceControl.residentStarted(startupGeneration)) {
+                stopSelf()
+                return@launch
+            }
             control?.apply {
-                residentStarted()
                 if (!schedule.appVisible && graph.isBackgroundRestricted()) scheduleFallback() else cancelFallback()
             }
             launch {
@@ -175,7 +218,18 @@ class ResidentForegroundService : Service() {
             }
             return START_NOT_STICKY
         }
-        return START_NOT_STICKY
+        if (promoted && !startRecorded) {
+            startRecorded = true
+            val reason = if (intent == null) ResidentStartReason.STICKY else
+                ResidentStartReason.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_START_REASON) } ?: ResidentStartReason.USER
+            scope.launch {
+                if (graph.store.monitoringMode() == MonitoringMode.RESIDENT) {
+                    graph.poller.restoreClock()
+                    graph.store.recordResidentStart(ResidentStart(graph.clock.now(), reason))
+                }
+            }
+        }
+        return START_STICKY
     }
 
     private suspend fun updateNotification() {
@@ -199,6 +253,7 @@ class ResidentForegroundService : Service() {
 
     companion object {
         const val ACTION_STOP = "io.github.chhsiching.glmquotanotify.STOP_RESIDENT"
+        const val EXTRA_START_REASON = "resident_start_reason"
         const val NOTIFICATION_ID = 10720
         internal var graphProvider: (Context) -> GqnGraph = { GqnGraph.real(it) }
     }

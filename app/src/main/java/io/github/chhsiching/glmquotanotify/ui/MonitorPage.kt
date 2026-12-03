@@ -61,7 +61,7 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
  * Without an account the page is the empty state with its one action.
  */
 @Composable
-fun MonitorPage(model: AppModel) {
+fun MonitorPage(model: AppModel, onOpenSelfCheck: () -> Unit = {}) {
     if (!model.hasAccount) {
         EmptyMonitor(model)
         return
@@ -76,6 +76,7 @@ fun MonitorPage(model: AppModel) {
             .padding(bottom = (24 * spacing).dp),
     ) {
         if (model.backgroundRestricted) DegradedBanner(model::openSettingsPage)
+        else if (model.nightInterruption != null) NightBanner(model.nightInterruption!!, onOpenSelfCheck)
         else if (model.refused != null) RefusalBanner(model.refused!!, model::openSettingsPage)
         else if (model.stale) StaleBanner(model)
         else {
@@ -368,6 +369,31 @@ private fun DegradedBanner(onSettings: () -> Unit) {
     }
 }
 
+/** A completed night with a confirmed interruption, shown once. */
+@Composable
+private fun NightBanner(longest: java.time.Duration, onSelfCheck: () -> Unit) {
+    val colors = GqnTheme.colors
+    val type = GqnTheme.type
+    val textScale = LocalDensity.current.fontScale
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+            .background(colors.fill).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(GqnIcons.Info, contentDescription = null, tint = colors.warning, modifier = Modifier.size((16 * textScale).dp))
+        Column(Modifier.weight(1f)) {
+            Text("昨夜监控中断", style = type.bodyRelaxed.copy(fontWeight = FontWeight(500)), color = colors.textPrimary)
+            Text("最长 ${Format.dur(longest)}，提醒延迟", style = type.bodyRelaxed, color = colors.textSecondary)
+            if (textScale >= 1.5f) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterEnd) {
+                    SmallButton("查看自检", onSelfCheck)
+                }
+            }
+        }
+        if (textScale < 1.5f) SmallButton("查看自检", onSelfCheck)
+    }
+}
 /** The stale-data notice and its retry action, as drawn by the prototype. */
 @Composable
 private fun StaleBanner(model: AppModel) {

@@ -30,9 +30,15 @@ import kotlinx.coroutines.sync.withLock
  */
 class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sample> = emptyList()) : Store {
 
+    private val survival = io.github.chhsiching.glmquotanotify.service.SurvivalState()
+    override suspend fun recordResidentPoll(at: Instant, nextInterval: java.time.Duration) = sampleMutex.withLock { survival.recordPoll(at, nextInterval) }
+    override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = sampleMutex.withLock { survival.takeLastNight(now) }
+    override suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) = sampleMutex.withLock { survival.recordStart(start) }
+    override suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = sampleMutex.withLock { survival.startsSince(from) }
+
     private var mode = MonitoringMode.RESIDENT
     override suspend fun monitoringMode(): MonitoringMode = sampleMutex.withLock { mode }
-    override suspend fun saveMonitoringMode(mode: MonitoringMode) { sampleMutex.withLock { this.mode = mode } }
+    override suspend fun saveMonitoringMode(mode: MonitoringMode) { sampleMutex.withLock { this.mode = mode; if (mode == MonitoringMode.ON_DEMAND) survival.interruptContinuity() } }
 
     private var settings = AlertSettings()
     override suspend fun alertSettings(): AlertSettings = sampleMutex.withLock { settings }

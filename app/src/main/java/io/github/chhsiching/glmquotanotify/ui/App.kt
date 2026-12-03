@@ -98,6 +98,7 @@ fun App(
      *  first load, so a shot can open a screen the flow would need taps for. */
     onModel: (AppModel) -> Unit = {},
     onResidentSelected: () -> Unit = {},
+    onOpenSelfCheck: (() -> Unit)? = null,
 ) {
     GqnTheme(darkTheme = darkTheme) {
         Surface(modifier = modifier.fillMaxSize(), color = GqnTheme.colors.page) {
@@ -127,10 +128,10 @@ fun App(
                 // The status bar is the system's; pages clear its inset.
                 Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                     when (model.screen) {
-                        AppModel.Screen.MONITOR -> MonitorPage(model)
+                        AppModel.Screen.MONITOR -> MonitorPage(model, onOpenSelfCheck ?: {})
                         AppModel.Screen.ACCOUNT -> AccountPage(model)
                         AppModel.Screen.STATISTICS -> StatisticsPage(model)
-                        AppModel.Screen.SETTINGS -> SettingsPage(model)
+                        AppModel.Screen.SETTINGS -> SettingsPage(model, onOpenSelfCheck = onOpenSelfCheck)
                     }
                 }
                 if (model.resetListOpen) ResetListOverlay(model)
@@ -168,6 +169,8 @@ class AppModel(
     var serviceNotificationVisible by mutableStateOf(true)
         private set
     var backgroundServiceRunning by mutableStateOf(graph.service.running || !graph.service.managesPolling)
+        private set
+    var nightInterruption by mutableStateOf<java.time.Duration?>(null)
         private set
     var backgroundRestricted by mutableStateOf(isRestricted() || graph.service.startFailed)
         private set
@@ -703,6 +706,9 @@ class AppModel(
         }
         account = storedAccount
         if (account != null) {
+            if (monitoringMode == MonitoringMode.RESIDENT && !backgroundRestricted && nightInterruption == null) {
+                nightInterruption = graph.store.takeLastNightInterruption(clock.now())
+            }
             val current = account!!
             dailyUsage = graph.store.dailyUsage(current)?.takeIf {
                 it.date == graph.clock.now().atZone(DISPLAY_ZONE).toLocalDate()
@@ -738,9 +744,16 @@ class AppModel(
     private fun startFreshness() {
         freshnessJob?.cancel()
         freshnessJob = scope.launch {
+            var checkedMinute: Long? = null
             while (isActive) {
                 delay(1_000)
                 updateFreshness()
+                val minute = clock.now().epochSecond / 60
+                if (isOpen && hasAccount && screen == Screen.MONITOR && monitoringMode == MonitoringMode.RESIDENT &&
+                    !backgroundRestricted && nightInterruption == null && checkedMinute != minute) {
+                    checkedMinute = minute
+                    nightInterruption = graph.store.takeLastNightInterruption(clock.now())
+                }
                 if (isOpen && observingResident && graph.service.startFailed) {
                     account?.let { startForegroundPolling(it) }
                 }
