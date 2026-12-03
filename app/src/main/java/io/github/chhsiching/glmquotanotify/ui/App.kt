@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.chhsiching.glmquotanotify.api.Allowances
@@ -64,12 +66,17 @@ import io.github.chhsiching.glmquotanotify.reset.available
 import io.github.chhsiching.glmquotanotify.reset.resetGain
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
+import io.github.chhsiching.glmquotanotify.setup.AndroidSetupAccess
+import io.github.chhsiching.glmquotanotify.setup.NoSetupAccess
+import io.github.chhsiching.glmquotanotify.setup.SetupAccess
+import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -111,12 +118,29 @@ fun App(
     onModel: (AppModel) -> Unit = {},
     onResidentSelected: () -> Unit = {},
     onOpenSelfCheck: (() -> Unit)? = null,
+    setupAccess: SetupAccess? = null,
+    onNotificationRequest: () -> Unit = {},
+    notificationPermissionVersion: Int = 0,
 ) {
     GqnTheme(darkTheme = darkTheme) {
         Surface(modifier = modifier.fillMaxSize(), color = GqnTheme.colors.page) {
             val scope = rememberCoroutineScope()
-            val model = remember(graph) { AppModel(graph, scope, onResidentSelected = onResidentSelected) }
+            val context = LocalContext.current
+            val access = remember(graph, setupAccess) {
+                setupAccess ?: AndroidSetupAccess(context.applicationContext, graph.service, onNotificationRequest)
+            }
+            val model = remember(graph, access) {
+                AppModel(graph, scope, onResidentSelected = onResidentSelected, setupAccess = access)
+            }
+            LaunchedEffect(model, notificationPermissionVersion) { model.refreshSetup() }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
+            DisposableEffect(model, lifecycle) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) model.refreshSetup()
+                }
+                lifecycle.addObserver(observer)
+                onDispose { lifecycle.removeObserver(observer) }
+            }
             LaunchedEffect(model, lifecycle) {
                 onModel(model)
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -131,7 +155,6 @@ fun App(
             LaunchedEffect(model, notificationRoute) {
                 notificationRoute?.let { model.openNotification(it.accountId) }
             }
-            val context = LocalContext.current
             val resetToast = model.resetToast
             LaunchedEffect(resetToast) {
                 if (resetToast != null) {
@@ -145,8 +168,9 @@ fun App(
                     when (model.screen) {
                         AppModel.Screen.MONITOR -> MonitorPage(model, onOpenSelfCheck ?: {})
                         AppModel.Screen.ACCOUNT -> AccountPage(model)
+                        AppModel.Screen.SETUP -> SetupPage(model)
                         AppModel.Screen.STATISTICS -> StatisticsPage(model)
-                        AppModel.Screen.SETTINGS -> SettingsPage(model, onOpenSelfCheck = onOpenSelfCheck)
+                        AppModel.Screen.SETTINGS -> SettingsPage(model, onOpenSelfCheck = onOpenSelfCheck, onOpenSetup = model::openSetupPage)
                     }
                 }
                 if (model.resetListOpen) ResetListOverlay(model)
@@ -168,9 +192,10 @@ class AppModel(
     private val scope: CoroutineScope,
     private val isRestricted: () -> Boolean = graph.isBackgroundRestricted,
     private val onResidentSelected: () -> Unit = {},
+    private val setupAccess: SetupAccess = NoSetupAccess,
 ) {
 
-    enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS }
+    enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS, SETUP }
 
     var alertSettings by mutableStateOf(AlertSettings())
         private set
@@ -189,7 +214,13 @@ class AppModel(
         private set
     var backgroundRestricted by mutableStateOf(isRestricted() || graph.service.startFailed)
         private set
-    val backgroundSetupSummary: String get() = if (graph.service.managesPolling) "" else "5 项已设置"
+    var setupStatus by mutableStateOf(setupAccess.read())
+        private set
+    val backgroundSetupSummary: String get() = if (setupStatus.pendingCount == 0)
+        "${setupStatus.settingCount} 项已设置" else "${setupStatus.pendingCount} 项待处理"
+
+    fun refreshSetup() { setupStatus = setupAccess.read() }
+    fun openSystemSetting(setting: SetupSetting) { setupAccess.open(setting) }
     val backgroundInterval: String get() = when {
         monitoringMode == MonitoringMode.ON_DEMAND -> "打开应用时"
         backgroundRestricted -> "后台 15 分钟"
@@ -326,6 +357,27 @@ class AppModel(
     }
 
     private var accountReturnScreen = Screen.MONITOR
+    private var setupReturnScreen = Screen.MONITOR
+
+    fun openSetupPage() {
+        refreshSetup()
+        setupReturnScreen = screen
+        screen = Screen.SETUP
+    }
+
+    fun closeSetupPage() {
+        screen = setupReturnScreen
+    }
+
+    fun finishSetup() {
+        chooseMonitoringMode(MonitoringMode.RESIDENT)
+        closeSetupPage()
+    }
+
+    fun useOnDemand() {
+        chooseMonitoringMode(MonitoringMode.ON_DEMAND)
+        closeSetupPage()
+    }
     var confirmingAccountRemoval by mutableStateOf(false)
         private set
     private var submitJob: Job? = null
@@ -788,6 +840,7 @@ class AppModel(
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
         isOpen = true
+        refreshSetup()
         monitoringMode = graph.store.monitoringMode()
         updateBackgroundStatus()
         serviceNotificationVisible = graph.service.notificationVisible()
@@ -1338,6 +1391,7 @@ class AppModel(
      * reaches the action (the prototype's disabled 添加).
      */
     fun submitAccount() {
+        if (submitJob?.isActive == true) return
         val editing = form.editing
         if (editing != null) {
             val name = form.name
@@ -1385,11 +1439,20 @@ class AppModel(
         val name = form.name
         val key = form.key.trim()
         if (!form.canSubmit || name.isEmpty() || key.isEmpty()) return
-        form = AccountForm()
-        screen = if (accountReturnScreen == Screen.STATISTICS) Screen.MONITOR else accountReturnScreen
         submitJob = scope.launch {
-            graph.store.addAccount(name, key)
+            val firstAccount = graph.store.accounts().isEmpty()
+            try {
+                graph.store.addAccount(name, key)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                form = form.copy(note = FormNote.Warn("保存失败"))
+                return@launch
+            }
             accounts = graph.store.accounts()
+            form = AccountForm()
+            screen = if (accountReturnScreen == Screen.STATISTICS) Screen.MONITOR else accountReturnScreen
+            if (firstAccount) openSetupPage()
             graph.service.reschedule()
             pollingJob?.cancel()
             initialPollJob?.cancel()

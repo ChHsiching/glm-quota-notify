@@ -18,6 +18,9 @@ import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.GlmCall
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
+import io.github.chhsiching.glmquotanotify.seam.SetupFixtureReader
+import io.github.chhsiching.glmquotanotify.setup.SetupAccess
+import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.seam.seedSamples
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.ui.App
@@ -62,6 +65,19 @@ class SeamActivity : ComponentActivity() {
         val section = intent.getStringExtra("sec")
         val mode = intent.getStringExtra("mode")
         val state = intent.getStringExtra("state")
+        val setup = intent.getStringExtra("setup")
+        val setupAccess = if (open == "onboard") {
+            val variant = when {
+                setup == "pending" -> "pending"
+                state == "degraded" -> "degraded"
+                else -> "normal"
+            }
+            val status = SetupFixtureReader.readAsset(assets, variant)
+            object : SetupAccess {
+                override fun read() = status
+                override fun open(setting: SetupSetting) = Unit
+            }
+        } else null
         val acc = intent.getStringExtra(EXTRA_ACC)
         val fail = intent.getStringExtra(EXTRA_FAIL)
         val measure = intent.getStringExtra("zm")
@@ -127,7 +143,9 @@ class SeamActivity : ComponentActivity() {
         setContent {
             App(
                 graph,
+                setupAccess = setupAccess,
                 onModel = { model ->
+                    if (open == "onboard") model.openSetupPage()
                     if (accountCount != null) {
                         runnerScope.launch {
                             repeat(400) {
