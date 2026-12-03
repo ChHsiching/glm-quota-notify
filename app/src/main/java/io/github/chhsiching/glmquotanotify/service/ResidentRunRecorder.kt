@@ -24,20 +24,34 @@ internal class ResidentRunRecorder(private val store: Store, private val account
         store.saveResidentRun(run)
     }
 
+    suspend fun unplannedAttempt(at: Instant) = mutex.withLock {
+        val run = ResidentRun(UUID.randomUUID().toString(), accountId(account), at, at, Duration.ZERO,
+            planned = false, attemptedAt = at)
+        current = run
+        store.saveResidentRun(run)
+    }
+
     override suspend fun attempted(at: Instant) = mutex.withLock {
         current?.copy(attemptedAt = at)?.let { current = it; store.saveResidentRun(it) }
         Unit
     }
 
     override suspend fun completed(sample: Sample) = mutex.withLock {
-        current?.copy(completedAt = sample.fetchedAt, successful = sample.allowances != null && sample.error == null)?.let {
+        val outcome = when {
+            sample.error != null -> false
+            sample.allowances != null -> true
+            else -> null
+        }
+        current?.copy(completedAt = sample.fetchedAt, successful = outcome)?.let {
             store.saveResidentRun(it)
         }
         current = null
     }
 
     suspend fun cancelPending() = mutex.withLock {
-        current?.takeIf { it.attemptedAt == null }?.copy(cancelled = true)?.let { store.saveResidentRun(it) }
-        current = null
+        current?.takeIf { it.attemptedAt == null }?.copy(cancelled = true)?.let {
+            store.saveResidentRun(it)
+            current = null
+        }
     }
 }

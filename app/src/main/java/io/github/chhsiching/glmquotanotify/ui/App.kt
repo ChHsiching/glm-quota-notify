@@ -380,15 +380,39 @@ class AppModel(
         private set
     var selfCheckSamples by mutableStateOf<List<Sample>>(emptyList())
         private set
+    var selfCheckNightInterruption by mutableStateOf<java.time.Duration?>(null)
+        private set
 
-    private fun loadSelfCheck() {
+    private suspend fun readSelfCheck() {
+        val now = graph.clock.now()
+        val configured = graph.store.accounts().map(::accountId).toSet()
+        selfCheckRuns = graph.store.residentRuns(now.minusSeconds(48 * 3600L))
+        selfCheckStarts = graph.store.residentStarts(Instant.EPOCH).filter { !it.at.isAfter(now) }
+        selfCheckSamples = graph.store.history().first().filter { it.accountId in configured && !it.fetchedAt.isAfter(now) }
+        selfCheckOffsetMillis = graph.store.observedServerOffsetMillis()
+        selfCheckNightInterruption = graph.store.lastNightInterruption(now)
+    }
+
+    private fun loadSelfCheck() { scope.launch { readSelfCheck() } }
+
+    var selfCheckRecheckVersion by mutableStateOf(0)
+        private set
+
+    private var selfCheckRechecking = false
+
+    fun recheckSelfCheck() {
+        if (selfCheckRechecking) return
+        selfCheckRechecking = true
+        refreshSetup()
         scope.launch {
-            val now = graph.clock.now()
-            val configured = graph.store.accounts().map(::accountId).toSet()
-            selfCheckRuns = graph.store.residentRuns(now.minusSeconds(48 * 3600L))
-            selfCheckStarts = graph.store.residentStarts(now.minusSeconds(24 * 3600L)).filter { !it.at.isAfter(now) }
-            selfCheckSamples = graph.store.history().first().filter { it.accountId in configured && !it.fetchedAt.isAfter(now) }
-            selfCheckOffsetMillis = graph.store.observedServerOffsetMillis()
+            try {
+                if (account != null) {
+                    poll()
+                    graph.service.reschedule()
+                }
+                readSelfCheck()
+                selfCheckRecheckVersion++
+            } finally { selfCheckRechecking = false }
         }
     }
 

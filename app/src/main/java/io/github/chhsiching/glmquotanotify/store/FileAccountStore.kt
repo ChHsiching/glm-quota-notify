@@ -137,6 +137,10 @@ class FileAccountStore(
         }
     }
 
+    override suspend fun lastNightInterruption(now: Instant): java.time.Duration? = withContext(Dispatchers.IO) {
+        mutex.withLock { readSurvival().lastNightInterruption(now) }
+    }
+
     override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val state = readSurvival()

@@ -43,6 +43,7 @@ class FakeStore(initial: List<Account> = emptyList(), initialSamples: List<Sampl
         if (mode == MonitoringMode.RESIDENT && accountId(account) !in removedAccounts) survival.recordPoll(at, nextInterval)
     }
     override suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = sampleMutex.withLock { survival.takeLastNight(now) }
+    override suspend fun lastNightInterruption(now: Instant): java.time.Duration? = sampleMutex.withLock { survival.lastNightInterruption(now) }
     override suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) = sampleMutex.withLock { survival.recordStart(start) }
     override suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = sampleMutex.withLock { survival.startsSince(from) }
 

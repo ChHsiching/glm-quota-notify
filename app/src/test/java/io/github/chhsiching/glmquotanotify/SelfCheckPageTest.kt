@@ -1,6 +1,8 @@
 package io.github.chhsiching.glmquotanotify
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +17,7 @@ import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.setup.SetupStatus
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
+import io.github.chhsiching.glmquotanotify.seam.SelfCheckFixtureReader
 import io.github.chhsiching.glmquotanotify.ui.App
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.service.MonitoringMode
@@ -29,6 +32,7 @@ import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.FileAccountStore
 import io.github.chhsiching.glmquotanotify.store.KeyCipher
 import io.github.chhsiching.glmquotanotify.store.accountId
+import io.github.chhsiching.glmquotanotify.service.pollConfiguredOnce
 import io.github.chhsiching.glmquotanotify.service.ResidentStart
 import io.github.chhsiching.glmquotanotify.service.ResidentStartReason
 import io.github.chhsiching.glmquotanotify.api.GlmError
@@ -196,9 +200,10 @@ class SelfCheckPageTest {
         compose.onNodeWithContentDescription("设置").performClick()
         compose.onNodeWithText("后台运行").performClick()
         compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("3 / 4 次", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("3 / 4 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("2 / 3 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("2 次尝试，1 次失败", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2 次尝试，1 次失败，1 次未完成", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -251,6 +256,157 @@ class SelfCheckPageTest {
         compose.onNodeWithText("无法更新额度").assertIsDisplayed()
         compose.onNodeWithText("自动恢复").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("被结束后重启 1，闹钟唤醒 1，开机或更新 0").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("网络连接失败", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("上次失败 16:21，网络连接失败").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `rechecking performs one fresh fetch and updates the verdict`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val base = GqnGraph.fake(scenario)
+        val api = base.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        val service = object : MonitorService {
+            override val running = true
+            override val watchdogArmed = true
+            override fun start(mode: MonitoringMode) = Unit
+            override fun stop() = Unit
+        }
+        val graph = GqnGraph(base.clock, base.notifier, base.store, base.poller, base.plan, service, base.apiFor, resets = base.resets)
+        val setup = object : SetupAccess {
+            override fun read() = SetupStatus(true, true, true, false)
+            override fun open(setting: SetupSetting) = Unit
+        }
+        compose.setContent { App(graph, darkTheme = false, setupAccess = setup) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.onNodeWithText("无法更新额度").assertIsDisplayed()
+        val before = api.requests.count { it.call == GlmCall.ALLOWANCES }
+        api.clearFailure(GlmCall.ALLOWANCES)
+        compose.onNodeWithText("重新检测").performScrollTo().performClick()
+        compose.waitUntil(5_000) { api.requests.count { it.call == GlmCall.ALLOWANCES } > before }
+        compose.onNodeWithText("监控在后台正常运行").performScrollTo().assertIsDisplayed()
+        assertThat(api.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(before + 1)
+    }
+
+    @Test
+    fun `On-demand Self-check explains the mode and offers Resident Setup`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        runBlocking { graph.store.saveMonitoringMode(MonitoringMode.ON_DEMAND) }
+        val setup = object : SetupAccess {
+            override fun read() = SetupStatus(true, true, true, false)
+            override fun open(setting: SetupSetting) = Unit
+        }
+        compose.setContent { App(graph, darkTheme = false, setupAccess = setup) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.onNodeWithText("按需模式，仅打开应用时更新").assertIsDisplayed()
+        compose.onNodeWithText("按需模式没有后台运行记录").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("发送测试提醒").assertCountEquals(0)
+        compose.onNodeWithText("改为常驻监控").performScrollTo().performClick()
+        compose.onNodeWithText("后台提醒所需的系统设置").assertIsDisplayed()
+    }
+
+    @Test
+    fun `restricted verdict names the observed running time and interval`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val base = GqnGraph.fake(scenario)
+        val account = runBlocking { base.store.accounts().single() }
+        val started = scenario.now.minusSeconds(42 * 60)
+        val due = scenario.now.minusSeconds(60)
+        runBlocking {
+            base.store.recordResidentStart(ResidentStart(started, ResidentStartReason.USER))
+            base.store.saveResidentRun(ResidentRun("observed", accountId(account), due.minusSeconds(15 * 60),
+                due, Duration.ofMinutes(15), attemptedAt = due, completedAt = due, successful = true))
+        }
+        val service = object : MonitorService {
+            override val running = true
+            override val watchdogArmed = true
+            override fun start(mode: MonitoringMode) = Unit
+            override fun stop() = Unit
+        }
+        val graph = GqnGraph(base.clock, base.notifier, base.store, base.poller, base.plan, service,
+            base.apiFor, isBackgroundRestricted = { true }, resets = base.resets)
+        val setup = object : SetupAccess {
+            override fun read() = SetupStatus(true, true, true, false)
+            override fun open(setting: SetupSetting) = Unit
+        }
+        compose.setContent { App(graph, darkTheme = false, setupAccess = setup) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.onNodeWithText("监控正被系统限制").assertIsDisplayed()
+        compose.onNodeWithText("已连续运行 42 分钟，更新间隔 15 分钟").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a degraded recovery fetch records an attempt and failure without inventing a planned slot`() {
+        val base = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = base.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        api.failAlways(GlmCall.ALLOWANCES, GlmError.Network("offline"))
+        runBlocking { pollConfiguredOnce(base.store, base.poller) }
+        val service = object : MonitorService {
+            override val running = false
+            override val watchdogArmed = true
+            override fun start(mode: MonitoringMode) = Unit
+            override fun stop() = Unit
+        }
+        val graph = GqnGraph(base.clock, base.notifier, base.store, base.poller, base.plan, service,
+            base.apiFor, isBackgroundRestricted = { true }, resets = base.resets)
+        val setup = object : SetupAccess {
+            override fun read() = SetupStatus(true, true, true, false)
+            override fun open(setting: SetupSetting) = Unit
+        }
+        compose.setContent { App(graph, darkTheme = false, setupAccess = setup) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.onNodeWithText("1 次尝试，1 次失败").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `Self-check retains the last night interruption after its banner was consumed`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val base = GqnGraph.fake(scenario)
+        val account = runBlocking { base.store.accounts().single() }
+        val first = Instant.parse("2026-11-25T17:10:00Z")
+        runBlocking {
+            base.store.recordResidentPoll(account, first, Duration.ofMinutes(1))
+            base.store.recordResidentPoll(account, first.plus(Duration.ofHours(3).plusMinutes(12)), Duration.ofMinutes(1))
+            assertThat(base.store.takeLastNightInterruption(scenario.now)).isEqualTo(Duration.ofHours(3).plusMinutes(12))
+        }
+        val service = object : MonitorService {
+            override val running = true
+            override val watchdogArmed = true
+            override fun start(mode: MonitoringMode) = Unit
+            override fun stop() = Unit
+        }
+        val graph = GqnGraph(base.clock, base.notifier, base.store, base.poller, base.plan, service, base.apiFor, resets = base.resets)
+        val setup = object : SetupAccess {
+            override fun read() = SetupStatus(true, true, true, false)
+            override fun open(setting: SetupSetting) = Unit
+        }
+        compose.setContent { App(graph, darkTheme = false, setupAccess = setup) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.onNodeWithText("昨夜监控中断").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the shared normal fixture drives day and night counts on the page`() {
+        val scenario = ScenarioReader.readResource("normal")
+        val graph = GqnGraph.fake(scenario)
+        runBlocking {
+            SelfCheckFixtureReader.readResource("normal").seed(graph.store, graph.store.accounts().single(), scenario.now)
+        }
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("后台运行").performClick()
+        compose.onNodeWithText("后台运行自检").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1,436 / 1,440 次", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("1,436 / 1,440 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("538 / 540 次", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 }

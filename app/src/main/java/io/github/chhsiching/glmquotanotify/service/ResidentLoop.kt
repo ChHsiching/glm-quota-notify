@@ -45,7 +45,14 @@ internal suspend fun pollConfiguredOnce(
 ) = coroutineScope {
     store.accounts().forEach { account ->
         launch {
-            if (store.accounts().any { it.key == account.key }) onSample(account, poller.poll(account))
+            if (store.monitoringMode() == MonitoringMode.RESIDENT && store.accounts().any { it.key == account.key }) {
+                val recorder = poller.observedNow()?.let { now ->
+                    ResidentRunRecorder(store, account).also { it.unplannedAttempt(now) }
+                }
+                val sample = poller.poll(account)
+                recorder?.completed(sample)
+                onSample(account, sample)
+            }
         }
     }
 }

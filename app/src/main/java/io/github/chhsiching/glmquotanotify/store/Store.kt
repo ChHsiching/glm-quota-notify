@@ -49,6 +49,8 @@ interface Store {
     /** Completed Resident polls and promoted starts are observations, not scheduled work. */
     suspend fun recordResidentPoll(account: Account, at: Instant, nextInterval: java.time.Duration) {}
     suspend fun takeLastNightInterruption(now: Instant): java.time.Duration? = null
+    /** Reads the observed gap without consuming the one-time Monitor Page banner. */
+    suspend fun lastNightInterruption(now: Instant): java.time.Duration? = null
     suspend fun recordResidentStart(start: io.github.chhsiching.glmquotanotify.service.ResidentStart) {}
     suspend fun residentStarts(from: Instant): List<io.github.chhsiching.glmquotanotify.service.ResidentStart> = emptyList()
     suspend fun monitoringMode(): MonitoringMode = MonitoringMode.RESIDENT

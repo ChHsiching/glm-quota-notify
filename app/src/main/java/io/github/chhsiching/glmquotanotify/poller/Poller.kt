@@ -29,6 +29,8 @@ interface PollScheduleObserver {
 /** The reusable boundary shared by the open monitor and Resident mode. */
 interface Poller {
     fun samples(): Flow<Sample>
+    /** Server-adjusted time, when this Poller has a clock. */
+    fun observedNow(): Instant? = null
     suspend fun restoreClock()
     suspend fun poll(account: Account): Sample
     /** Waits for any allowance poll before removing its account-local data. */

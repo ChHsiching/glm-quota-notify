@@ -59,6 +59,7 @@ class DefaultPoller(
     private val updates = MutableSharedFlow<Sample>(extraBufferCapacity = 16)
 
     override fun samples(): Flow<Sample> = updates
+    override fun observedNow(): Instant = clock.now()
     override suspend fun restoreClock() = clockLock.withLock { clock.adjustOffset(Duration.ofMillis(store.serverOffsetMillis())) }
     override fun interval(allowances: Allowances?, restricted: Boolean): Duration =
         pollCadence(allowances, clock.now(), restricted)
