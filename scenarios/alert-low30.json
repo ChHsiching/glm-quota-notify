@@ -1,0 +1,83 @@
+{
+  "id": "alert-low30",
+  "now": "2026-11-26T16:20:07+08:00",
+  "accounts": [
+    {
+      "name": "小明",
+      "plan": "pro",
+      "payloads": {
+        "allowances": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "level": "pro",
+            "limits": [
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 3,
+                "number": 5,
+                "usage": 12000,
+                "currentValue": 8640,
+                "remaining": 3360,
+                "percentage": 72,
+                "nextResetTime": 1795686120000
+              },
+              {
+                "type": "CREDIT_LIMIT",
+                "unit": 6,
+                "number": 1,
+                "usage": 60000,
+                "currentValue": 31800,
+                "remaining": 28200,
+                "percentage": 53,
+                "nextResetTime": 1796045700000
+              }
+            ]
+          }
+        },
+        "usageDetailToday": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "summary": {
+              "totalCredits": {
+                "value": 4560,
+                "trend": null
+              },
+              "cacheHitRate": {
+                "value": 62,
+                "trend": null
+              },
+              "averageDailyCredits": {
+                "value": 4028.6,
+                "trend": 0
+              }
+            }
+          }
+        },
+        "modelUsage": {
+          "code": 200,
+          "msg": "操作成功",
+          "success": true,
+          "data": {
+            "totalUsage": {
+              "totalModelCallCount": 2110,
+              "totalTokensUsage": 182000
+            }
+          }
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "at": -1800,
+      "change": {
+        "windowRemaining": 3910,
+        "weeklyRemaining": 28200
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.store
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
 import io.github.chhsiching.glmquotanotify.statistics.PeriodRecord
@@ -34,6 +35,9 @@ fun accountId(account: Account): String = MessageDigest.getInstance("SHA-256")
  * for 90 days and are addressed by account.
  */
 interface Store {
+    /** Sent tiers and the last observation of one account and allowance. */
+    suspend fun alertProgress(account: Account, allowance: String): AlertProgress? = null
+    suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) {}
     /** The most recently computed server offset, in milliseconds. */
     suspend fun serverOffsetMillis(): Long = 0L
     suspend fun saveServerOffsetMillis(offset: Long) {}
