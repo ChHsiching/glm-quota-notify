@@ -11,4 +11,8 @@ enum class MonitoringMode { RESIDENT, ON_DEMAND }
 interface MonitorService {
     fun start(mode: MonitoringMode)
     fun stop()
+    /** True when this boundary owns the Resident polling producer. */
+    val managesPolling: Boolean get() = false
+    fun setAppVisible(visible: Boolean) {}
+    fun reschedule() {}
 }

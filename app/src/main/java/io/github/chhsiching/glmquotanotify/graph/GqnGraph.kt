@@ -23,6 +23,8 @@ import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import io.github.chhsiching.glmquotanotify.seam.Scenario
 import io.github.chhsiching.glmquotanotify.service.MonitorService
+import io.github.chhsiching.glmquotanotify.service.InMemoryMonitorService
+import kotlinx.coroutines.CoroutineScope
 import io.github.chhsiching.glmquotanotify.store.Account
 import io.github.chhsiching.glmquotanotify.store.FileAccountStore
 import io.github.chhsiching.glmquotanotify.store.KeystoreCipher
@@ -94,6 +96,7 @@ class GqnGraph(
         fun fake(
             scenario: Scenario,
             accounts: List<Account> = listOf(Account(scenario.account.name, FakeGlmApi.DEFAULT_KEY)),
+            residentScope: CoroutineScope? = null,
         ): GqnGraph {
             val apis = mutableMapOf<String, FakeGlmApi>()
             val clock = FixedClock(scenario.now)
@@ -102,13 +105,14 @@ class GqnGraph(
                 apis.getOrPut(key) { FakeGlmApi(scenario, key = key, serverNow = clock::phoneNow) }
             }
             val notifier = RecordingNotifier()
+            val poller = AlertingPoller(DefaultPoller(clock, store, apiFor), AllowanceAlerts(store, notifier))
             return GqnGraph(
                 clock = clock,
                 notifier = notifier,
                 store = store,
-                poller = AlertingPoller(DefaultPoller(clock, store, apiFor), AllowanceAlerts(store, notifier)),
+                poller = poller,
                 plan = UnbuiltBoundary(),
-                service = UnbuiltBoundary(),
+                service = residentScope?.let { InMemoryMonitorService(it, store, poller) { false } } ?: UnbuiltBoundary(),
                 apiFor = apiFor,
             )
         }

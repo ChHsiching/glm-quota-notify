@@ -82,15 +82,15 @@ class OpenPollingTest {
     }
 
     @Test
-    fun `a restricted phone polls every fifteen minutes`() = runTest {
+    fun `a restricted phone keeps the normal cadence while the app is open`() = runTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
         val clock = graph.clock as FixedClock
         val model = AppModel(graph, backgroundScope, isRestricted = { true })
         model.open()
         runCurrent()
-        clock.advance(Duration.ofMinutes(14).plusSeconds(59))
-        advanceTimeBy(899_000)
+        clock.advance(Duration.ofSeconds(59))
+        advanceTimeBy(59_000)
         runCurrent()
         assertThat(api.requests.count { it.call == GlmCall.ALLOWANCES }).isEqualTo(1)
         clock.advance(Duration.ofSeconds(1))

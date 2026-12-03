@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
 import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
 import io.github.chhsiching.glmquotanotify.notify.ResetExpiryAlert
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Duration
 import kotlinx.coroutines.delay
@@ -92,7 +93,7 @@ fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) ->
                     .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = (24 * spacing).dp),
             ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SettingsSection.entries.forEach { section ->
+                    SettingsSection.entries.filter { it != SettingsSection.ALERTS || model.monitoringMode != MonitoringMode.ON_DEMAND }.forEach { section ->
                         SettingsTab(section, section == model.settingsSection) { model.selectSettingsSection(section) }
                     }
                 }
@@ -103,6 +104,8 @@ fun SettingsPage(model: AppModel, otherSection: @Composable (SettingsSection) ->
                             AlertsSettings(model) { model.pauseAlerts(); toastVersion++ }
                         }
                     }
+                } else if (model.settingsSection == SettingsSection.BACKGROUND) {
+                    BackgroundSettings(model)
                 } else {
                     otherSection(model.settingsSection)
                 }
@@ -205,6 +208,65 @@ fun SettingsRow(
             controlPlaceable.placeRelative(constraints.maxWidth - controlPlaceable.width,
                 if (wraps) top + textPlaceable.height + lineGap else (height - controlPlaceable.height) / 2)
         }
+    }
+}
+
+@Composable
+private fun BackgroundSettings(model: AppModel) {
+    val resident = model.monitoringMode == MonitoringMode.RESIDENT
+    val colors = GqnTheme.colors
+    val type = GqnTheme.type
+    val scale = LocalDensity.current.fontScale
+    val spacing = 0.5f + 0.5f * scale
+    Text("后台监控状态", Modifier.padding(top = 4.dp), style = type.bodyRelaxed, color = colors.textSecondary)
+    Column(Modifier.padding(top = 16.dp)) {
+        SettingsCard {
+            SettingsRow("监控模式", if (resident) "持续监控并提前发送提醒" else "仅在打开应用时更新额度，不发送提醒", divider = false) {
+                MonitoringModeControl(model.monitoringMode, model::chooseMonitoringMode)
+            }
+            SettingsRow("后台运行自检", if (resident) "监控在后台正常运行" else "按需模式，仅打开应用时更新") {
+                SettingsValue(if (resident) "正常" else "未开启", chevron = true)
+            }
+            SettingsRow("更新间隔") {
+                SettingsValue(if (!resident) "打开应用时" else if (model.backgroundRestricted) "后台 15 分钟" else "60 秒")
+            }
+            if (resident) {
+                SettingsRow("时钟") { SettingsValue("已按服务器校时") }
+                SettingsRow("监控通知", "通知栏显示额度监控运行中") {
+                    SettingsSwitch("监控通知", true) { }
+                }
+            }
+        }
+        if (resident) {
+            Box(Modifier.padding(top = (24 * spacing).dp)) {
+                SettingsCard { SettingsRow("系统设置", divider = false) { SettingsValue("5 项已设置", chevron = true) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonitoringModeControl(mode: MonitoringMode, onChange: (MonitoringMode) -> Unit) {
+    val colors = GqnTheme.colors
+    val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
+    Row(Modifier.clip(CircleShape).background(colors.fill).padding(2.dp)) {
+        listOf(MonitoringMode.RESIDENT to "常驻", MonitoringMode.ON_DEMAND to "按需").forEach { (choice, label) ->
+            Box(Modifier.height((28 * spacing).dp).clip(CircleShape)
+                .background(if (choice == mode) colors.card else Color.Transparent)
+                .selectable(selected = choice == mode, role = Role.RadioButton) { onChange(choice) }
+                .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(label, style = GqnTheme.type.body, color = if (choice == mode) colors.textPrimary else colors.textSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsValue(value: String, chevron: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(value, style = GqnTheme.type.body, color = GqnTheme.colors.textSecondary)
+        if (chevron) Icon(GqnIcons.Chevron, contentDescription = null, tint = GqnTheme.colors.textTertiary,
+            modifier = Modifier.size((16 * LocalDensity.current.fontScale).dp))
     }
 }
 

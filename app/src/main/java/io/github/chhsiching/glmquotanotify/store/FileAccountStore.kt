@@ -3,6 +3,7 @@ package io.github.chhsiching.glmquotanotify.store
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
@@ -51,10 +52,24 @@ class FileAccountStore(
         SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS monitoring_settings (id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
             execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
             execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
         }
+    }
+
+    override suspend fun monitoringMode(): MonitoringMode = mutex.withLock {
+        val value = sampleDb.rawQuery("SELECT mode FROM monitoring_settings WHERE id = 1", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+        MonitoringMode.entries.firstOrNull { it.name == value } ?: MonitoringMode.RESIDENT
+    }
+
+    override suspend fun saveMonitoringMode(mode: MonitoringMode) = mutex.withLock {
+        val values = ContentValues().apply { put("id", 1); put("mode", mode.name) }
+        check(sampleDb.insertWithOnConflict("monitoring_settings", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+        Unit
     }
 
     override suspend fun alertSettings(): AlertSettings = mutex.withLock {

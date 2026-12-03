@@ -46,6 +46,7 @@ import io.github.chhsiching.glmquotanotify.statistics.HourlyDistribution
 import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.poller.Sample
 import io.github.chhsiching.glmquotanotify.store.Account
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
@@ -133,6 +134,26 @@ class AppModel(
     var alertSettings by mutableStateOf(AlertSettings())
         private set
 
+    var monitoringMode by mutableStateOf(MonitoringMode.RESIDENT)
+        private set
+
+    private var isOpen = false
+    private val modeMutex = Mutex()
+
+    fun chooseMonitoringMode(mode: MonitoringMode) {
+        if (monitoringMode == mode) return
+        monitoringMode = mode
+        scope.launch {
+            modeMutex.withLock {
+                graph.store.saveMonitoringMode(mode)
+                if (mode == MonitoringMode.ON_DEMAND && graph.service.managesPolling) graph.service.stop()
+                if (isOpen && account != null) startPolling()
+            }
+        }
+    }
+
+    val backgroundRestricted: Boolean get() = monitoringMode == MonitoringMode.RESIDENT && isRestricted()
+
     var settingsSection by mutableStateOf(SettingsSection.ALERTS)
         private set
     var settingsLoaded by mutableStateOf(false)
@@ -141,11 +162,15 @@ class AppModel(
 
     fun openSettingsPage() {
         screen = Screen.SETTINGS
-        settingsSection = SettingsSection.ALERTS
+        settingsSection = if (monitoringMode == MonitoringMode.ON_DEMAND) SettingsSection.RESETS else SettingsSection.ALERTS
         settingsLoaded = false
         settingsLoadJob?.cancel()
         settingsLoadJob = scope.launch {
             alertSettings = graph.store.alertSettings()
+            monitoringMode = graph.store.monitoringMode()
+            if (monitoringMode == MonitoringMode.ON_DEMAND && settingsSection == SettingsSection.ALERTS) {
+                settingsSection = SettingsSection.RESETS
+            }
             settingsLoaded = true
         }
         startFreshness()
@@ -494,6 +519,9 @@ class AppModel(
 
     /** The first load: the stored account, then one poll with its key. */
     suspend fun open() {
+        isOpen = true
+        monitoringMode = graph.store.monitoringMode()
+        graph.service.setAppVisible(true)
         graph.poller.restoreClock()
         val storedAccount = graph.store.accounts().firstOrNull()
         if (account != storedAccount) {
@@ -552,14 +580,21 @@ class AppModel(
         pollingJob?.cancel()
         startFreshness()
         val current = account ?: return
-        pollingJob = scope.launch {
-            graph.poller.monitor(current, lastSuccessfulSample, isRestricted).collect { sample ->
-                acceptSample(sample)
+        if (monitoringMode == MonitoringMode.RESIDENT && graph.service.managesPolling) {
+            pollingJob = scope.launch { graph.poller.samples().collect { acceptSample(it) } }
+            graph.service.start(MonitoringMode.RESIDENT)
+        } else {
+            pollingJob = scope.launch {
+                graph.poller.monitor(current, lastSuccessfulSample) { false }.collect { sample ->
+                    acceptSample(sample)
+                }
             }
         }
     }
 
     fun close() {
+        isOpen = false
+        graph.service.setAppVisible(false)
         pollingJob?.cancel()
         freshnessJob?.cancel()
         refreshJob?.cancel()
@@ -576,6 +611,7 @@ class AppModel(
     fun refresh() {
         refreshJob?.cancel()
         refreshJob = scope.launch {
+            graph.service.reschedule()
             poll()
             if (pollingJob?.isActive == true) startPolling()
         }

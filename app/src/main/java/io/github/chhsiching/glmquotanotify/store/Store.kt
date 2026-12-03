@@ -1,6 +1,7 @@
 package io.github.chhsiching.glmquotanotify.store
 
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.service.MonitoringMode
 import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.notify.AlertSettings
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
@@ -36,6 +37,8 @@ fun accountId(account: Account): String = MessageDigest.getInstance("SHA-256")
  * for 90 days and are addressed by account.
  */
 interface Store {
+    suspend fun monitoringMode(): MonitoringMode = MonitoringMode.RESIDENT
+    suspend fun saveMonitoringMode(mode: MonitoringMode) {}
     /** Global alert choices and pause, shared by every account. */
     suspend fun alertSettings(): AlertSettings
     suspend fun saveAlertSettings(settings: AlertSettings)
