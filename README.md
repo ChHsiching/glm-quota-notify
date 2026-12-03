@@ -193,6 +193,23 @@ bash scripts/shoot.sh app/build/outputs/apk/debug/app-debug.apk \
 Pair the shots with the prototype's (`gqn-impl/tools/protoshot.py`,
 `gqn-impl/tools/pair.py`) and look at every pair.
 
+### Notification examples
+
+The debug runner accepts `notif=low30|low15|pace|out|weeklow|weekout|resetsoon|recovered`.
+It drives the corresponding `alert-*.json` scenario through the fake API,
+fixed clock and recording notifier, then posts that recorded content through
+the Android notification adapter. The low-allowance, forecast and exhausted
+examples add the prototype's `使用重置额度` action for rendering only; the
+Reset availability and confirmation belong to the later Reset tickets. Until
+then, the production notification opens the Monitor Page.
+
+The screenshot script expands Android's own notification surface; its layout
+and interaction depend on the emulator's System UI and differ from the
+HyperOS illustration in the prototype. `GQN_NOTIF_SHADE_HEADS=1` uses the
+expanded native shade for high-priority examples when a floating card is not
+shown on the emulator. The optional `GQN_NOTIF_DIAG=1` mode checks permission,
+channel records and the visible title on the dedicated AVD. The floating
+presentation on a HyperOS device remains unverified.
 ## The packages, for the implementers of the later tickets
 
 One Gradle module, `app`; the boundaries are packages under

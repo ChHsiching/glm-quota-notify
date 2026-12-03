@@ -1,6 +1,10 @@
 package io.github.chhsiching.glmquotanotify
 
 import android.os.Bundle
+import android.app.NotificationManager
+import android.util.Log
+import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
+import io.github.chhsiching.glmquotanotify.seam.RecordingNotifier
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -43,7 +47,8 @@ class SeamActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: "normal"
+        val notification = intent.getStringExtra("notif")
+        val scenarioId = intent.getStringExtra(EXTRA_SCENARIO) ?: notification?.let { "alert-$it" } ?: "normal"
         val scenario = ScenarioReader.readAsset(assets, scenarioId)
         val open = intent.getStringExtra(EXTRA_OPEN)
         val acc = intent.getStringExtra(EXTRA_ACC)
@@ -56,6 +61,17 @@ class SeamActivity : ComponentActivity() {
         val step = intent.getStringExtra("zstep")?.toIntOrNull() ?: 0
         val firstRun = open == "account" && (acc == "empty" || acc == "new" || acc == "invalid")
         val graph = if (firstRun) GqnGraph.fake(scenario, accounts = emptyList()) else GqnGraph.fake(scenario)
+        if (notification != null) {
+            getSystemService(NotificationManager::class.java).cancelAll()
+            if (notification == "recovered") {
+                (graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi).script(GlmCall.ALLOWANCES, """
+                    {"code":200,"success":true,"data":{"level":"pro","limits":[
+                      {"type":"CREDIT_LIMIT","unit":3,"number":5,"usage":12000,"currentValue":12000,"remaining":0,"nextResetTime":1795686120000},
+                      {"type":"CREDIT_LIMIT","unit":6,"number":1,"usage":60000,"currentValue":17400,"remaining":42600,"nextResetTime":1796045700000}
+                    ]}}
+                """.trimIndent())
+            }
+        }
         if (scenarioId == "stale") (graph.clock as FixedClock).set(scenario.now.minusSeconds(12 * 60))
         if (!firstRun && scenario.events.isNotEmpty()) {
             runBlocking { scenario.seedSamples(graph.store, graph.store.accounts().first()) }
@@ -64,6 +80,40 @@ class SeamActivity : ComponentActivity() {
             App(
                 graph,
                 onModel = { model ->
+                    if (notification != null) {
+                        runnerScope.launch {
+                            if (notification == "recovered") {
+                                delay(800)
+                                model.refresh()
+                            }
+                            val target = when (notification) {
+                                "low30" -> "notices" to "5 小时额度剩余 28%"
+                                "low15" -> "alerts" to "5 小时额度剩余 9%"
+                                "pace" -> "alerts" to "5 小时额度 18 分钟后用完"
+                                "out" -> "alerts" to "5 小时额度已用完"
+                                "weeklow" -> "alerts" to "每周额度剩余 6%"
+                                "weekout" -> "alerts" to "每周额度已用完"
+                                "resetsoon" -> "notices" to "5 小时额度 25 分钟后重置"
+                                "recovered" -> "alerts" to "5 小时额度已重置"
+                                else -> return@launch
+                            }
+                            val recorded = graph.notifier as RecordingNotifier
+                            repeat(100) {
+                                val found = recorded.recorded.firstOrNull { it.channel == target.first && it.title == target.second }
+                                if (found != null) {
+                                    // These previews exercise the native expanded action which the Reset ticket will activate.
+                                    val actions = if (notification in setOf("low15", "pace", "out", "weeklow", "weekout"))
+                                        listOf("使用重置额度") else found.actions
+                                    delay(1_500)
+                                    AndroidNotifier(applicationContext).post(found.copy(actions = actions))
+                                    Log.i("GqnPreview", "posted:$notification")
+                                    return@launch
+                                }
+                                delay(50)
+                            }
+                            Log.e("GqnPreview", "no matching notification: $notification")
+                        }
+                    }
                     if (open == "stats") {
                         model.configureStatistics(measure == "tokens", grouping == "type")
                         model.configureRecordStatistics(tab == "record", waste == "w12")

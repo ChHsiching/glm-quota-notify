@@ -3,6 +3,7 @@ package io.github.chhsiching.glmquotanotify.store
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import io.github.chhsiching.glmquotanotify.poller.Sample
+import io.github.chhsiching.glmquotanotify.notify.AlertProgress
 import io.github.chhsiching.glmquotanotify.statistics.DailyUsage
 import io.github.chhsiching.glmquotanotify.statistics.PeriodKind
 import io.github.chhsiching.glmquotanotify.statistics.PeriodReading
@@ -42,11 +43,33 @@ class FileAccountStore(
         dir.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(File(dir, "samples.db"), null).apply {
             execSQL("CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY AUTOINCREMENT, fetched INTEGER NOT NULL, data TEXT NOT NULL)")
+            execSQL("CREATE TABLE IF NOT EXISTS alert_progress (account TEXT NOT NULL, allowance TEXT NOT NULL, reset INTEGER, share REAL NOT NULL, sent TEXT NOT NULL, PRIMARY KEY(account, allowance))")
             execSQL("CREATE INDEX IF NOT EXISTS samples_fetched ON samples(fetched)")
             execSQL("CREATE TABLE IF NOT EXISTS folded_points (account TEXT NOT NULL, kind TEXT NOT NULL, fetched INTEGER NOT NULL, reset INTEGER, capacity REAL NOT NULL, remaining REAL NOT NULL, PRIMARY KEY(account, kind, fetched))")
         }
     }
 
+    override suspend fun alertProgress(account: Account, allowance: String): AlertProgress? = mutex.withLock {
+        sampleDb.rawQuery("SELECT reset, share, sent FROM alert_progress WHERE account = ? AND allowance = ?",
+            arrayOf(accountId(account), allowance)).use { cursor ->
+            if (!cursor.moveToFirst()) null else AlertProgress(
+                if (cursor.isNull(0)) null else Instant.ofEpochMilli(cursor.getLong(0)),
+                cursor.getDouble(1), cursor.getString(2).split(',').mapNotNull { it.toIntOrNull() }.toSet(),
+            )
+        }
+    }
+
+    override suspend fun saveAlertProgress(account: Account, allowance: String, progress: AlertProgress) = mutex.withLock {
+        val values = ContentValues().apply {
+            put("account", accountId(account))
+            put("allowance", allowance)
+            if (progress.resetTime == null) putNull("reset") else put("reset", progress.resetTime.toEpochMilli())
+            put("share", progress.share)
+            put("sent", progress.sent.sorted().joinToString(","))
+        }
+        check(sampleDb.insertWithOnConflict("alert_progress", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+        Unit
+    }
     override suspend fun serverOffsetMillis(): Long = mutex.withLock {
         File(dir, "server-offset-ms").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
     }
