@@ -13,6 +13,8 @@ TITLES = {
     "weeklow": "每周额度剩余 6%",
     "weekout": "每周额度已用完",
     "resetsoon": "5 小时额度 25 分钟后重置",
+    "resetgot": "获得 1 次重置额度",
+    "resetexp": "重置额度 42 分钟后过期",
     "recovered": "5 小时额度已重置",
     "fgs": "额度监控运行中",
     "peaksoon": "10 分钟后进入高峰时段",
@@ -21,7 +23,7 @@ TITLES = {
     "badkey": "Key 已失效",
 }
 ACTION = "使用重置额度"
-ACTION_CASES = {"low15", "pace", "out", "weeklow", "weekout", "fgs", "failed"}
+ACTION_CASES = {"low15", "pace", "out", "weeklow", "weekout", "resetgot", "resetexp", "fgs", "failed"}
 
 
 def inspect(path, kind):
@@ -41,7 +43,7 @@ def inspect(path, kind):
         if bounds:
             x1, y1, x2, y2 = map(int, bounds.groups())
             return f"TAP {(x1 + x2) // 2} {(y1 + y2) // 2}"
-    action = "停止监控" if kind == "fgs" else "重试" if kind == "failed" else ACTION
+    action = "停止监控" if kind == "fgs" else "重试" if kind == "failed" else "使用" if kind in {"resetgot", "resetexp"} else ACTION
     if kind in ACTION_CASES and not any(node.get("text") == action for node in row.iter("node")):
         return "WAIT"
     return "READY"

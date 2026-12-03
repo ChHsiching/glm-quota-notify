@@ -56,7 +56,11 @@ interface Store {
     /** Atomic list-read claims preserve the cadence across recreated readers. */
     suspend fun resetListRead(account: Account): ResetListRead? = null
     suspend fun beginResetListRead(account: Account, at: Instant, requestId: String, force: Boolean): Boolean = false
-    suspend fun finishResetListRead(account: Account, requestId: String, list: ResetList?, error: GlmError?): ResetListRead? = null
+    /** Persist the winning list and any newly observed Reset alert state atomically. */
+    suspend fun finishResetListRead(
+        account: Account, requestId: String, list: ResetList?, error: GlmError?,
+        resetAlertSeeds: Map<String, AlertProgress> = emptyMap(),
+    ): ResetListRead? = null
     /** Compare-and-set gates for a Reset attempt, scoped by account. */
     suspend fun resetAttempt(account: Account): ResetAttempt? = null
     suspend fun beginReset(account: Account, attempt: ResetAttempt): Boolean = false
