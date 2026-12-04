@@ -88,7 +88,8 @@ fun ResetList.available(now: Instant): List<AvailableReset> {
         if (record.available && expires != null && expires > now) AvailableReset(kind, record, expires) else null
     }
     return (records(ResetKind.FIVE_HOUR, fiveHourResets) + records(ResetKind.WEEK, weekResets))
-        .sortedWith(compareBy<AvailableReset> { it.expiresAt }.thenBy { it.record.recordId })
+        .sortedWith(compareBy<AvailableReset> { it.expiresAt }.thenBy { it.record.recordId }
+            .thenBy { it.kind }.thenBy { it.record.grantType })
 }
 
 fun Allowance.remainingCredits(): Double? = remaining ?: if (usage != null && used != null) usage - used else null

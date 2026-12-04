@@ -52,7 +52,7 @@ class ResetNotificationRouteTest {
         model.openNotification(AccountRoute(accountId(account), 1, target))
         runCurrent()
         assertThat(model.resetConfirmation).isNull()
-        assertThat(model.resetToast).isEqualTo("额度已更新")
+        assertThat(model.resetTargetNotice).isEqualTo(io.github.chhsiching.glmquotanotify.ui.ResetTargetNotice.Ordered(target, sameExpiry = false))
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
         model.close()
     }
@@ -76,6 +76,7 @@ class ResetNotificationRouteTest {
         model.confirmReset()
         runCurrent()
         assertThat(model.resetConfirmation).isNull()
+        assertThat(model.resetTargetNotice).isEqualTo(io.github.chhsiching.glmquotanotify.ui.ResetTargetNotice.Ordered(target, sameExpiry = false))
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
         model.close()
     }
