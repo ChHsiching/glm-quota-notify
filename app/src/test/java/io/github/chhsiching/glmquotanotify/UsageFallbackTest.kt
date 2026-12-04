@@ -186,4 +186,25 @@ class UsageFallbackTest {
         assertThat(detail.perModel[1].series["totalTokensUsage"]).isNull()
         assertThat(distribution.credits.take(2)).isEqualTo(listOf(null, null))
     }
+    @Test
+    fun `blank model identities remain unknown without dropping usage rows`() = runTest {
+        val api = FakeGlmApi(ScenarioReader.readResource("normal"))
+        api.script(GlmCall.USAGE_DETAIL_TODAY, """
+            {"code":200,"data":{"modelUsage":{"xTime":["00:00"],"modelDataList":[
+              {"modelName":"  ","modelCode":" GLM-A ","totalCreditsUsage":[5]},
+              {"modelName":"\t","modelCode":"  ","totalCreditsUsage":[7]},
+              {"modelName":" Example Model ","modelCode":" example-v1 ","totalCreditsUsage":[3]}
+            ]}}}
+        """.trimIndent())
+        val rows = (api.usageDetailToday("2026-11-23 00:00:00", "2026-11-23 00:59:59") as GlmResult.Ok).value.perModel
+
+        assertThat(rows).hasSize(3)
+        assertThat(rows[0].modelName).isNull()
+        assertThat(rows[0].modelCode).isEqualTo("GLM-A")
+        assertThat(rows[1].modelName).isNull()
+        assertThat(rows[1].modelCode).isNull()
+        assertThat(rows[1].series["totalCreditsUsage"]).containsExactly(7.0)
+        assertThat(rows[2].modelName).isEqualTo("Example Model")
+        assertThat(rows[2].modelCode).isEqualTo("example-v1")
+    }
 }

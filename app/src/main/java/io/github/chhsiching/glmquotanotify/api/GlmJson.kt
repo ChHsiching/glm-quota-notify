@@ -175,8 +175,8 @@ internal object GlmJson {
                 ?.let { series["totalCreditsUsage"] = it }
         }
         return ModelUsageEntry(
-            modelCode = str(entry["modelCode"]),
-            modelName = str(entry["modelName"]),
+            modelCode = str(entry["modelCode"])?.trim()?.takeIf { it.isNotEmpty() },
+            modelName = str(entry["modelName"])?.trim()?.takeIf { it.isNotEmpty() },
             // The response axis alone does not establish coverage of the requested range.
             totalTokens = integral(entry["totalTokens"]),
             totalCredits = integral(entry["totalCredits"]),
