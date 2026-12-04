@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.github.chhsiching.glmquotanotify.MainActivity
@@ -16,7 +17,7 @@ import io.github.chhsiching.glmquotanotify.R
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Posts the app's content using the platform notification template. */
-class AndroidNotifier(private val context: Context) : Notifier {
+class AndroidNotifier(private val context: Context, private val activityExtras: Bundle? = null) : Notifier {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
@@ -44,6 +45,7 @@ class AndroidNotifier(private val context: Context) : Notifier {
             val intent = Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
             )
+            activityExtras?.let(intent::putExtras)
             notification.accountId?.let { intent.putExtra(EXTRA_ACCOUNT_ID, it) }
             intent.putExtra(EXTRA_DESTINATION, destination.wireName())
             if (destination is NotificationDestination.ResetConfirmation) {

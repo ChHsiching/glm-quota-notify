@@ -192,6 +192,10 @@ class SeamActivity : ComponentActivity() {
                 scenario.seedAutomaticCompletion(graph.store, account)
             }
         }
+        val notificationExtras = if (notification != null && notification != "fgs" &&
+            intent.getBooleanExtra(EXTRA_NOTIFICATION_ROUTE, false)) {
+            MainActivityGraph.install(graph)
+        } else null
         if (notification == "fgs" || notification == "test") {
             AndroidNotifier(applicationContext)
             ResidentForegroundService.graphProvider = { graph }
@@ -273,7 +277,7 @@ class SeamActivity : ComponentActivity() {
                                 val found = recorded.recorded.firstOrNull { it.channel == target.first && it.title == target.second }
                                 if (found != null) {
                                     delay(1_500)
-                                    AndroidNotifier(applicationContext).post(found)
+                                    AndroidNotifier(applicationContext, notificationExtras).post(found)
                                     Log.i("GqnPreview", "posted:$notification")
                                     return@launch
                                 }
@@ -409,6 +413,7 @@ class SeamActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_NOTIFICATION_ROUTE = "notificationRoute"
         const val EXTRA_SCENARIO = "scenario"
         const val EXTRA_OPEN = "open"
         const val EXTRA_ACC = "acc"
