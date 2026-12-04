@@ -125,7 +125,8 @@ internal object GlmJson {
     }
 
     fun usageDetail(data: JsonObject): UsageDetail {
-        val usage = obj(data["modelUsage"]) ?: obj(data["mcpUsage"])
+        val modelUsage = obj(data["modelUsage"])
+        val usage = modelUsage ?: obj(data["mcpUsage"])
         val summary = obj(data["summary"])?.let {
             UsageSummary(
                 cacheHitRate = summaryValue(it["cacheHitRate"]),
@@ -133,32 +134,65 @@ internal object GlmJson {
                 averageDailyCredits = summaryValue(it["averageDailyCredits"]),
             )
         }
+        val axis = usage?.let { timeAxis(it) } ?: emptyList()
         val perModel = usage?.let { u ->
-            arr(u["modelDataList"]).mapNotNull { entry -> modelEntry(entry as? JsonObject) }
+            arr(u["modelDataList"]).mapNotNull { entry -> modelEntry(entry as? JsonObject, if (modelUsage != null) axis else null) }
+                .filterNot { modelUsage != null && isBillingBucket(it) }
         } ?: emptyList()
         return UsageDetail(
             summary = summary,
-            xTime = usage?.let { timeAxis(it) } ?: emptyList(),
+            xTime = axis,
             perModel = perModel,
         )
     }
 
+    private val billingBucketCodes = setOf(
+        "cached_input", "cachedInput", "cache_input", "cacheInput",
+        "uncached_input", "uncachedInput", "output", "output_tokens", "outputTokens",
+    )
+
+    private fun isBillingBucket(entry: ModelUsageEntry): Boolean =
+        entry.modelCode?.trim() in billingBucketCodes || entry.modelName?.trim() in setOf("缓存", "未缓存", "输出")
+
     /** The time axis: `xTime` or `x_time`, both spellings are in the wild. */
     private fun timeAxis(o: JsonObject): List<String> = strings(o["xTime"]).ifEmpty { strings(o["x_time"]) }
 
-    private fun modelEntry(entry: JsonObject?): ModelUsageEntry? {
+    private fun modelEntry(entry: JsonObject?, axis: List<String>? = null): ModelUsageEntry? {
         if (entry == null) return null
         val series = entry.entries
             .map { (key, value) -> key to alignedNumbers(value) }
             .toMap()
-            .filterValues { it.isNotEmpty() }
+            .filterValues { it.isNotEmpty() }.toMutableMap()
+        if (axis != null && series["totalTokensUsage"] == null) {
+            (series["tokensUsage"] ?: combineSeries(series, listOf("cachedInputTokensUsage", "uncachedInputTokensUsage", "outputTokensUsage")))
+                ?.let { series["totalTokensUsage"] = it }
+        }
+        if (axis != null && series["totalCreditsUsage"] == null) {
+            combineSeries(series, listOf("cachedInputCreditsUsage", "uncachedInputCreditsUsage", "outputCreditsUsage"))
+                ?.let { series["totalCreditsUsage"] = it }
+        }
         return ModelUsageEntry(
             modelCode = str(entry["modelCode"]),
             modelName = str(entry["modelName"]),
-            totalTokens = integral(entry["totalTokens"]),
-            totalCredits = integral(entry["totalCredits"]),
+            totalTokens = integral(entry["totalTokens"]) ?: completeTotal(series["totalTokensUsage"], axis),
+            totalCredits = integral(entry["totalCredits"]) ?: completeTotal(series["totalCreditsUsage"], axis),
             series = series,
         )
+    }
+
+    private fun combineSeries(series: Map<String, List<Double?>>, keys: List<String>): List<Double?>? {
+        val parts = keys.map { series[it] ?: return null }
+        return List(parts.maxOf { it.size }) { index ->
+            val values = parts.map { it.getOrNull(index) }
+            if (values.any { it == null || !it.isFinite() || it < 0 }) null
+            else values.filterNotNull().sum().takeIf { it.isFinite() }
+        }
+    }
+
+    private fun completeTotal(values: List<Double?>?, axis: List<String>?): Double? {
+        if (axis.isNullOrEmpty() || axis.any { it.isBlank() } || axis.distinct().size != axis.size) return null
+        if (values == null || values.size != axis.size || values.any { it == null || !it.isFinite() || it < 0 }) return null
+        return values.filterNotNull().sum().takeIf { it.isFinite() }
     }
 
     fun activity(data: JsonObject): ActivityReport {
