@@ -116,8 +116,9 @@ keytool -genkeypair -v -keystore glm-quota-notify-release.keystore \
 ```
 
 `-validity 10950` is 30 years and `-storetype PKCS12` is the format current
-JDKs read and write. Answer the prompts; the two passwords it asks for
-become two of the secrets below.
+JDKs read and write. Answer the prompts. For this PKCS12 command, JDK 17
+uses the store password as the key password; set both password secrets below
+to that same value.
 
 ### Set the four secrets once
 
@@ -128,7 +129,7 @@ Settings › Secrets and variables › Actions › New repository secret:
 | `RELEASE_KEYSTORE` | the keystore file as base64, with no line breaks: `base64 -w0 glm-quota-notify-release.keystore` (Git Bash), or `[Convert]::ToBase64String([IO.File]::ReadAllBytes('glm-quota-notify-release.keystore'))` in PowerShell |
 | `RELEASE_KEYSTORE_PASSWORD` | the store password from `keytool` |
 | `RELEASE_KEY_ALIAS` | `glmquotanotify` |
-| `RELEASE_KEY_PASSWORD` | the key password from `keytool` |
+| `RELEASE_KEY_PASSWORD` | the same value as `RELEASE_KEYSTORE_PASSWORD` for this PKCS12 command |
 
 The same four through `gh`:
 
@@ -413,3 +414,20 @@ against a verbatim copy of the design notes' Compose tables. The seam tests
 script the seven calls, the queue, the four errors, the clock, the notifier,
 and one test drives all three. A mock-server test drives the real transport,
 and `GlmApiNeverLogsKeyTest` proves a key never reaches the log.
+
+## License
+
+Copyright (c) 2026 ChHsiching. This project's own source code and assets are
+licensed under the GNU Affero General Public License v3.0 only
+(AGPL-3.0-only); see [LICENSE](LICENSE). Commercial use is permitted subject
+to its terms. Earlier versions offered under the Apache License 2.0 remain
+available under the terms granted for those versions.
+
+Third-party components retain their own copyright notices and license terms.
+The Gradle wrapper (`gradlew`, `gradlew.bat`, and
+`gradle/wrapper/gradle-wrapper.jar`) is distributed under the Apache License
+2.0; its license text is in [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).
+Dependencies declared in `gradle/libs.versions.toml` also retain their
+respective licenses.
+
+This project is independent and is not affiliated with ZCode.
