@@ -69,24 +69,40 @@ internal fun UsageTrend(
     var byType by remember(initialByType) { mutableStateOf(initialByType) }
     var selected by remember(detail, range, step) { mutableStateOf(detail.xTime.lastIndex) }
     var hidden by remember(byType) { mutableStateOf(emptySet<Int>()) }
-    val names = if (byType) listOf("输入", "缓存命中", "输出") else detail.perModel.mapNotNull { it.modelName ?: it.modelCode }
+    val models = detail.perModel.mapNotNull { model -> model.trendName()?.let { name -> name to model } }
+    val names = if (byType) listOf("输入", "缓存命中", "输出") else models.map { it.first }
+    val tokenSeries = if (tokens && !byType) models.map { it.second.totalTokensSeries(detail.xTime.size) } else emptyList()
     val palette = if (byType) listOf(colors.series1, colors.series3, colors.series4)
         else listOf(colors.series1, colors.series2, colors.series3, colors.series4)
     val unit = if (tokens) "Token" else "积分"
-    fun values(index: Int): List<Double> = if (byType) {
+    fun values(index: Int): List<Double?> = if (byType) {
         val keys = if (tokens) listOf("uncachedInputTokensUsage", "cachedInputTokensUsage", "outputTokensUsage")
             else listOf("uncachedInputCreditsUsage", "cachedInputCreditsUsage", "outputCreditsUsage")
-        keys.map { key -> detail.perModel.sumOf { it.at(key, index) } }
+        keys.map { key -> detail.perModel.map { it.at(key, index, detail.xTime.size) }.knownSum() }
     } else {
-        detail.perModel.filter { it.modelName != null || it.modelCode != null }.map { model ->
-            if (tokens) model.totalTokensAt(index) else model.at("totalCreditsUsage", index)
+        models.mapIndexed { modelIndex, (_, model) ->
+            if (tokens) tokenSeries[modelIndex].getOrNull(index) else model.at("totalCreditsUsage", index, detail.xTime.size)
         }
     }
-    val chart = detail.xTime.indices.map { index -> values(index).mapIndexed { j, v -> if (j in hidden) 0.0 else v } }
-    val max = (chart.maxOfOrNull { it.sum() } ?: 0.0).coerceAtLeast(1.0)
+    val validAxis = detail.xTime.isNotEmpty() && detail.xTime.none(String::isBlank) &&
+        detail.xTime.distinct().size == detail.xTime.size
+    val chart = detail.xTime.indices.map { index -> if (validAxis) values(index) else List(names.size) { null } }
+    // An unidentified row may contain usage outside the named models.
+    val unidentified = models.size != detail.perModel.size
+    val totals = chart.map { data ->
+        val visible = data.filterIndexed { index, _ -> index !in hidden }
+        when {
+            !byType && unidentified -> null
+            visible.isNotEmpty() -> visible.knownSum()
+            data.any { it != null } -> 0.0
+            else -> null
+        }
+    }
+    val maxTotal = totals.filterNotNull().maxOrNull()
+    val max = (maxTotal ?: 0.0).coerceAtLeast(1.0)
     val chosen = if (detail.xTime.isEmpty()) 0 else selected.coerceIn(detail.xTime.indices)
     val selectedValues = chart.getOrNull(chosen).orEmpty()
-    val selectedTotal = selectedValues.sum()
+    val selectedTotal = totals.getOrNull(chosen)
     val line = colors.lineFocus
     val today = periodEnd?.plusDays((if (range == 1) 7L else 30L) * step)
     fun bucketDate(index: Int): LocalDate? = if (periodStart == null || periodEnd == null) null
@@ -140,14 +156,15 @@ internal fun UsageTrend(
                 }
             }
         }
-        Text(compact(max) + " " + unit, modifier = Modifier.padding(top = 12.dp), style = type.micro.copy(fontWeight = FontWeight(400)), color = colors.textSecondary)
+        Text(if (maxTotal == null) "暂无" else compact(max) + " " + unit,
+            modifier = Modifier.padding(top = 12.dp), style = type.micro.copy(fontWeight = FontWeight(400)), color = colors.textSecondary)
         Row(Modifier.fillMaxWidth().height((128 + 16 * (textScale - 1)).dp).drawBehind {
             val effect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
             listOf(0f, .5f, 1f).forEach { y -> drawLine(line, Offset(0f, size.height * y), Offset(size.width, size.height * y), 1.dp.toPx(), pathEffect = effect) }
         }, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
             detail.xTime.forEachIndexed { index, _ ->
                 val data = chart[index]
-                val total = data.sum()
+                val total = totals[index]
                 Box(Modifier.weight(1f).fillMaxHeight()
                     .drawBehind {
                         if (index == chosen) {
@@ -167,14 +184,19 @@ internal fun UsageTrend(
                     }
                     .clickable(role = Role.Button) { selected = index }
                     .semantics { contentDescription = "${bucketLabel(index)}，${number(total)} $unit" }, contentAlignment = Alignment.BottomCenter) {
-                    Column(Modifier.widthIn(max = 24.dp).fillMaxWidth()
-                        .alpha(if (step == 0 && index == detail.xTime.lastIndex) .55f else 1f), verticalArrangement = Arrangement.Bottom) {
-                        data.asReversed().forEachIndexed { reverse, value ->
-                            if (value > 0) {
+                    if (total == null) {
+                        Box(Modifier.widthIn(max = 12.dp).fillMaxWidth().height(2.dp).background(colors.textSecondary))
+                    } else {
+                        val topIndex = data.indices.lastOrNull { it !in hidden && (data[it] ?: 0.0) > 0 }
+                        Column(Modifier.widthIn(max = 24.dp).fillMaxWidth()
+                            .alpha(if (step == 0 && index == detail.xTime.lastIndex) .55f else 1f), verticalArrangement = Arrangement.Bottom) {
+                            data.asReversed().forEachIndexed { reverse, value ->
                                 val colorIndex = data.lastIndex - reverse
-                                val shape = if (colorIndex == data.indexOfLast { it > 0 }) RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp) else RoundedCornerShape(0.dp)
-                                Box(Modifier.fillMaxWidth().height(((128 + 16 * (textScale - 1)) * value / max).toFloat().dp)
-                                    .clip(shape).background(palette[colorIndex % palette.size]))
+                                if (colorIndex !in hidden && value != null && value > 0) {
+                                    val shape = if (colorIndex == topIndex) RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp) else RoundedCornerShape(0.dp)
+                                    Box(Modifier.fillMaxWidth().height(((128 + 16 * (textScale - 1)) * value / max).toFloat().dp)
+                                        .clip(shape).background(palette[colorIndex % palette.size]))
+                                }
                             }
                         }
                     }
@@ -218,6 +240,9 @@ internal fun UsageTrend(
                 }
             }
         }
+        if (totals.any { it == null }) {
+            Text("— 暂无数据", modifier = Modifier.padding(top = 4.dp), style = type.micro, color = colors.textSecondary)
+        }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp).drawBehind {
             drawLine(colors.rowRule, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
         }.padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -226,13 +251,14 @@ internal fun UsageTrend(
         }
         names.forEachIndexed { index, name ->
             if (index !in hidden) {
-                val value = selectedValues.getOrElse(index) { 0.0 }
+                val value = selectedValues.getOrNull(index)
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(palette[index % palette.size]))
                     Text(name, modifier = Modifier.weight(1f), style = type.label, color = colors.textSecondary)
                     Text(if (tokens) compact(value) else number(value), style = type.label, color = colors.textPrimary)
-                    Text("${if (selectedTotal > 0) (value / selectedTotal * 100).roundToInt() else 0}%",
+                    Text(if (value == null || selectedTotal == null) "暂无" else
+                        "${if (selectedTotal > 0) (value / selectedTotal * 100).roundToInt() else 0}%",
                         modifier = Modifier.width((44 + 20 * (textScale - 1)).dp), textAlign = TextAlign.Right,
                         style = type.label, color = colors.textSecondary, maxLines = 1, softWrap = false)
                 }
@@ -284,6 +310,26 @@ private fun trendDate(raw: String, index: Int, count: Int, start: LocalDate, end
     return if (count.toLong() == days) start.plusDays(index.toLong()) else null
 }
 
-private fun ModelUsageEntry.at(key: String, index: Int): Double = series[key]?.getOrNull(index)?.takeIf { it.isFinite() } ?: 0.0
-private fun ModelUsageEntry.totalTokensAt(index: Int): Double =
-    series["totalTokensUsage"]?.getOrNull(index)?.takeIf { it.isFinite() } ?: series["tokensUsage"]?.getOrNull(index)?.takeIf { it.isFinite() } ?: 0.0
+private fun ModelUsageEntry.trendName(): String? =
+    modelName?.trim()?.takeIf { it.isNotEmpty() } ?: modelCode?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun List<Double?>.knownSum(): Double? =
+    if (isNotEmpty() && all { it != null }) filterNotNull().sum().takeIf { it.isFinite() } else null
+
+private fun Double?.asUsage(): Double? = this?.takeIf { it.isFinite() && it >= 0 }
+
+private fun ModelUsageEntry.at(key: String, index: Int, axisSize: Int): Double? =
+    series[key]?.takeIf { it.size == axisSize }?.getOrNull(index).asUsage()
+
+private fun ModelUsageEntry.totalTokensSeries(axisSize: Int): List<Double?> {
+    val primary = series["totalTokensUsage"]
+    // A misaligned primary cannot be matched to this axis or repaired per bucket.
+    if (primary != null && primary.size != axisSize) return emptyList()
+    val alias = series["tokensUsage"].orEmpty()
+    val chosen = if (primary.orEmpty().none { it.asUsage() != null } && alias.size == axisSize && alias.all { it.asUsage() != null }) {
+        alias
+    } else {
+        primary.orEmpty()
+    }
+    return chosen.map { it.asUsage() }
+}
