@@ -96,7 +96,7 @@ class Driver:
 
     def guard(self):
         activity = self.run("shell", "dumpsys", "activity", "activities").decode("utf-8", "replace")
-        window = self.run("shell", "dumpsys", "window", "windows").decode("utf-8", "replace")
+        window = self.run("shell", "dumpsys", "window").decode("utf-8", "replace")
         if not is_safe_foreground(activity, window):
             raise AssertionError("Debug SeamActivity is not the resumed, focused window")
 
