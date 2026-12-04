@@ -11,6 +11,7 @@ import io.github.chhsiching.glmquotanotify.store.accountId
 import java.time.Duration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,7 +25,7 @@ class StatisticsPollingTest {
         val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
         val clock = graph.clock as FixedClock
         api.delayNext(GlmCall.USAGE_DETAIL_TODAY, 120_000)
-        val model = AppModel(graph, backgroundScope)
+        val model = AppModel(graph, backgroundScope, recordDispatcher = StandardTestDispatcher(testScheduler))
         backgroundScope.launch { model.open() }
         runCurrent()
         assertThat(api.requests.count { it.call == GlmCall.USAGE_DETAIL_TODAY }).isEqualTo(1)
@@ -45,7 +46,7 @@ class StatisticsPollingTest {
     @Test
     fun `switching accounts clears old usage while the new poll is pending`() = runTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
-        val model = AppModel(graph, backgroundScope)
+        val model = AppModel(graph, backgroundScope, recordDispatcher = StandardTestDispatcher(testScheduler))
         model.open()
         runCurrent()
         assertThat(model.dailyUsage?.today?.summary?.totalCredits?.value).isEqualTo(4560.0)
@@ -70,7 +71,7 @@ class StatisticsPollingTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
         val clock = graph.clock as FixedClock
-        val model = AppModel(graph, backgroundScope)
+        val model = AppModel(graph, backgroundScope, recordDispatcher = StandardTestDispatcher(testScheduler))
         model.open()
         runCurrent()
         model.openStatisticsPage()
@@ -95,7 +96,7 @@ class StatisticsPollingTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
         val firstApi = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
         val clock = graph.clock as FixedClock
-        val model = AppModel(graph, backgroundScope)
+        val model = AppModel(graph, backgroundScope, recordDispatcher = StandardTestDispatcher(testScheduler))
         model.open()
         runCurrent()
         firstApi.delayNext(GlmCall.USAGE_DETAIL_DAYS, 120_000)
@@ -119,6 +120,8 @@ class StatisticsPollingTest {
         """.trimIndent())
         model.submitAccount()
         runCurrent()
+        assertThat(model.account?.key).isEqualTo("second-fake-key")
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
         model.openStatisticsPage()
         runCurrent()
         assertThat(model.periodUsage?.current?.summary?.totalCredits?.value).isEqualTo(1234.0)
@@ -132,7 +135,7 @@ class StatisticsPollingTest {
     @Test
     fun `resuming with a different account discards the former range`() = runTest {
         val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
-        val model = AppModel(graph, backgroundScope)
+        val model = AppModel(graph, backgroundScope, recordDispatcher = StandardTestDispatcher(testScheduler))
         model.open()
         runCurrent()
         model.openAccountPage()
@@ -146,6 +149,8 @@ class StatisticsPollingTest {
         """.trimIndent())
         model.submitAccount()
         runCurrent()
+        assertThat(model.account?.key).isEqualTo("second-fake-key")
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
         model.openStatisticsPage()
         model.selectStatisticsRange(1)
         runCurrent()
