@@ -163,36 +163,35 @@ internal object GlmJson {
             .map { (key, value) -> key to alignedNumbers(value) }
             .toMap()
             .filterValues { it.isNotEmpty() }.toMutableMap()
-        if (axis != null && series["totalTokensUsage"] == null) {
-            (series["tokensUsage"] ?: combineSeries(series, listOf("cachedInputTokensUsage", "uncachedInputTokensUsage", "outputTokensUsage")))
-                ?.let { series["totalTokensUsage"] = it }
+        val axisSize = axis?.takeIf { it.isNotEmpty() && it.none(String::isBlank) && it.distinct().size == it.size }?.size
+        if (axisSize != null && series["totalTokensUsage"] == null) {
+            val alternate = series["tokensUsage"]
+            val tokens = if (alternate != null) alternate.takeIf { it.size == axisSize }
+                else combineSeries(series, listOf("cachedInputTokensUsage", "uncachedInputTokensUsage", "outputTokensUsage"), axisSize)
+            tokens?.let { series["totalTokensUsage"] = it }
         }
-        if (axis != null && series["totalCreditsUsage"] == null) {
-            combineSeries(series, listOf("cachedInputCreditsUsage", "uncachedInputCreditsUsage", "outputCreditsUsage"))
+        if (axisSize != null && series["totalCreditsUsage"] == null) {
+            combineSeries(series, listOf("cachedInputCreditsUsage", "uncachedInputCreditsUsage", "outputCreditsUsage"), axisSize)
                 ?.let { series["totalCreditsUsage"] = it }
         }
         return ModelUsageEntry(
             modelCode = str(entry["modelCode"]),
             modelName = str(entry["modelName"]),
-            totalTokens = integral(entry["totalTokens"]) ?: completeTotal(series["totalTokensUsage"], axis),
-            totalCredits = integral(entry["totalCredits"]) ?: completeTotal(series["totalCreditsUsage"], axis),
+            // The response axis alone does not establish coverage of the requested range.
+            totalTokens = integral(entry["totalTokens"]),
+            totalCredits = integral(entry["totalCredits"]),
             series = series,
         )
     }
 
-    private fun combineSeries(series: Map<String, List<Double?>>, keys: List<String>): List<Double?>? {
+    private fun combineSeries(series: Map<String, List<Double?>>, keys: List<String>, axisSize: Int): List<Double?>? {
         val parts = keys.map { series[it] ?: return null }
-        return List(parts.maxOf { it.size }) { index ->
+        if (parts.any { it.size != axisSize }) return null
+        return List(axisSize) { index ->
             val values = parts.map { it.getOrNull(index) }
             if (values.any { it == null || !it.isFinite() || it < 0 }) null
             else values.filterNotNull().sum().takeIf { it.isFinite() }
         }
-    }
-
-    private fun completeTotal(values: List<Double?>?, axis: List<String>?): Double? {
-        if (axis.isNullOrEmpty() || axis.any { it.isBlank() } || axis.distinct().size != axis.size) return null
-        if (values == null || values.size != axis.size || values.any { it == null || !it.isFinite() || it < 0 }) return null
-        return values.filterNotNull().sum().takeIf { it.isFinite() }
     }
 
     fun activity(data: JsonObject): ActivityReport {

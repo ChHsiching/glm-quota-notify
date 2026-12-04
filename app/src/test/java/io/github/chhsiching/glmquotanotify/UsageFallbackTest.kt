@@ -13,7 +13,7 @@ import org.junit.Test
 
 class UsageFallbackTest {
     @Test
-    fun `complete usage series provide missing model totals`() = runTest {
+    fun `aligned series do not establish missing model totals`() = runTest {
         val api = FakeGlmApi(ScenarioReader.readResource("normal"))
         api.script(GlmCall.USAGE_DETAIL_TODAY, """
             {"code":200,"data":{"modelUsage":{"xTime":["14:00","15:00"],"modelDataList":[
@@ -22,8 +22,8 @@ class UsageFallbackTest {
         """.trimIndent())
 
         val detail = (api.usageDetailToday("2026-11-26 14:00:00", "2026-11-26 16:00:00") as GlmResult.Ok).value
-        assertThat(detail.perModel.single().totalTokens).isEqualTo(1200.0)
-        assertThat(detail.perModel.single().totalCredits).isEqualTo(45.0)
+        assertThat(detail.perModel.single().totalTokens).isNull()
+        assertThat(detail.perModel.single().totalCredits).isNull()
     }
 
     @Test
@@ -40,7 +40,7 @@ class UsageFallbackTest {
         val distribution = hourlyDistribution(listOf(day))
 
         assertThat(distribution.credits.take(2)).containsExactly(14.0, 33.0).inOrder()
-        assertThat(detail.perModel.single().totalCredits).isEqualTo(47.0)
+        assertThat(detail.perModel.single().totalCredits).isNull()
     }
 
     @Test
@@ -55,7 +55,7 @@ class UsageFallbackTest {
         """.trimIndent())
         val detail = (api.usageDetailToday("2026-11-23 00:00:00", "2026-11-23 01:59:59") as GlmResult.Ok).value
 
-        assertThat(detail.perModel.map { it.totalTokens }).containsExactly(300.0, 21.0).inOrder()
+        assertThat(detail.perModel.map { it.totalTokens }).containsExactly(null, null)
         assertThat(detail.perModel[1].series["totalTokensUsage"]).containsExactly(9.0, 12.0).inOrder()
     }
 
@@ -115,22 +115,24 @@ class UsageFallbackTest {
     }
 
     @Test
-    fun `missing or duplicate time labels do not produce model totals`() = runTest {
+    fun `missing or duplicate time labels cannot produce combined buckets`() = runTest {
         val api = FakeGlmApi(ScenarioReader.readResource("normal"))
         for (axis in listOf("[null,\"01:00\"]", "[\"00:00\",\"00:00\"]", "[]")) {
             api.script(GlmCall.USAGE_DETAIL_TODAY, """
                 {"code":200,"data":{"modelUsage":{"xTime":$axis,"modelDataList":[
-                  {"modelName":"Example","totalTokensUsage":[4,5],"totalCreditsUsage":[1,2]}
+                  {"modelName":"Example","cachedInputTokensUsage":[1,2],
+                   "uncachedInputTokensUsage":[1,2],"outputTokensUsage":[2,1],
+                   "cachedInputCreditsUsage":[1,2],"uncachedInputCreditsUsage":[1,2],"outputCreditsUsage":[2,1]}
                 ]}}}
             """.trimIndent())
             val row = (api.usageDetailToday("2026-11-23 00:00:00", "2026-11-23 01:59:59") as GlmResult.Ok).value.perModel.single()
-            assertThat(row.totalTokens).isNull()
-            assertThat(row.totalCredits).isNull()
+            assertThat(row.series["totalTokensUsage"]).isNull()
+            assertThat(row.series["totalCreditsUsage"]).isNull()
         }
     }
 
     @Test
-    fun `bucket-only model data stays unknown and mcp data is not filtered`() = runTest {
+    fun `bucket-only model data stays unknown and mcp rows are not models`() = runTest {
         val api = FakeGlmApi(ScenarioReader.readResource("normal"))
         api.script(GlmCall.USAGE_DETAIL_TODAY, """
             {"code":200,"data":{"modelUsage":{"xTime":["00:00"],"modelDataList":[
@@ -143,11 +145,45 @@ class UsageFallbackTest {
         assertThat(hourlyDistribution(listOf(day)).credits[0]).isNull()
 
         api.script(GlmCall.USAGE_DETAIL_TODAY, """
-            {"code":200,"data":{"mcpUsage":{"xTime":["00:00"],"modelDataList":[
-              {"modelCode":"output","modelName":"Tool"}
+            {"code":200,"data":{"mcpUsage":{"xTime":["00:00"],"mcpDataList":[
+              {"mcpCode":"output","mcpName":"Tool","creditsUsage":[9]}
             ]}}}
         """.trimIndent())
         val mcpDetail = (api.usageDetailToday("2026-11-23 00:00:00", "2026-11-23 00:59:59") as GlmResult.Ok).value
-        assertThat(mcpDetail.perModel.single().modelName).isEqualTo("Tool")
+        assertThat(mcpDetail.perModel).isEmpty()
+        assertThat(mcpDetail.xTime).containsExactly("00:00")
+    }
+
+    @Test
+    fun `a sparse seven day response cannot establish model totals`() = runTest {
+        val api = FakeGlmApi(ScenarioReader.readResource("normal"))
+        api.script(GlmCall.USAGE_DETAIL_DAYS, """
+            {"code":200,"data":{"modelUsage":{"periodTypes":["day"],
+             "xTime":["2026-11-20","2026-11-26"],"modelDataList":[
+              {"modelName":"Example","totalTokensUsage":[200,1000],"totalCreditsUsage":[15,30]}
+            ]}}}
+        """.trimIndent())
+        val detail = (api.usageDetailDays("2026-11-20 00:00:00", "2026-11-26 23:59:59") as GlmResult.Ok).value
+
+        assertThat(detail.perModel.single().totalTokens).isNull()
+        assertThat(detail.perModel.single().totalCredits).isNull()
+    }
+
+    @Test
+    fun `misaligned split series do not create known buckets`() = runTest {
+        val api = FakeGlmApi(ScenarioReader.readResource("normal"))
+        api.script(GlmCall.USAGE_DETAIL_TODAY, """
+            {"code":200,"data":{"modelUsage":{"xTime":["00:00","01:00"],"modelDataList":[
+              {"modelName":"Split","cachedInputCreditsUsage":[1,2,99],
+               "uncachedInputCreditsUsage":[3,4],"outputCreditsUsage":[5,6]},
+              {"modelName":"Alternate","tokensUsage":[7,8,9]}
+            ]}}}
+        """.trimIndent())
+        val detail = (api.usageDetailToday("2026-11-23 00:00:00", "2026-11-23 01:59:59") as GlmResult.Ok).value
+        val distribution = hourlyDistribution(listOf(HourlyDay(LocalDate.of(2026, 11, 23), 1, detail)))
+
+        assertThat(detail.perModel[0].series["totalCreditsUsage"]).isNull()
+        assertThat(detail.perModel[1].series["totalTokensUsage"]).isNull()
+        assertThat(distribution.credits.take(2)).isEqualTo(listOf(null, null))
     }
 }
