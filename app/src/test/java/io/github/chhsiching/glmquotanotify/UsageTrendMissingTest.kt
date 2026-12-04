@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -283,6 +284,53 @@ class UsageTrendMissingTest {
         compose.onNode(hasText("A") and hasClickAction()).performClick()
         compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
     }
+
+    @Test
+    fun `a duplicate time axis keeps every model and type value unknown`() {
+        val detail = observedDetail(listOf("14:00", "14:00"))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        compose.onAllNodesWithContentDescription("今天 14:00，暂无 积分").assertCountEquals(2)
+        compose.onNodeWithText("暂无 积分").assertExists()
+        compose.onNode(hasText("A") and hasClickAction()).performClick()
+        compose.onAllNodesWithContentDescription("今天 14:00，暂无 积分").assertCountEquals(2)
+        compose.onNodeWithText("类型").performClick()
+        compose.onAllNodesWithContentDescription("今天 14:00，暂无 积分").assertCountEquals(2)
+        compose.onNodeWithText("Token").performClick()
+        compose.onAllNodesWithContentDescription("今天 14:00，暂无 Token").assertCountEquals(2)
+        compose.onNodeWithText("模型").performClick()
+        compose.onAllNodesWithContentDescription("今天 14:00，暂无 Token").assertCountEquals(2)
+    }
+
+    @Test
+    fun `a blank time label keeps every model and type value unknown`() {
+        val detail = observedDetail(listOf("13:00", "   "))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        compose.onNodeWithContentDescription("今天 13:00，暂无 积分").performClick()
+        compose.onNodeWithText("暂无 积分").assertExists()
+        compose.onNodeWithText("10").assertDoesNotExist()
+        compose.onNodeWithText("类型").performClick()
+        compose.onNodeWithContentDescription("今天 13:00，暂无 积分").assertExists()
+        compose.onNodeWithText("Token").performClick()
+        compose.onNodeWithContentDescription("今天 13:00，暂无 Token").assertExists()
+        compose.onNodeWithText("模型").performClick()
+        compose.onNodeWithContentDescription("今天 13:00，暂无 Token").assertExists()
+        compose.onNodeWithText("100").assertDoesNotExist()
+    }
+
+    private fun observedDetail(axis: List<String>) = UsageDetail(null, axis, listOf(
+        model("A", mapOf(
+            "totalCreditsUsage" to listOf(10.0, 20.0),
+            "totalTokensUsage" to listOf(100.0, 200.0),
+            "uncachedInputCreditsUsage" to listOf(3.0, 4.0),
+            "cachedInputCreditsUsage" to listOf(2.0, 3.0),
+            "outputCreditsUsage" to listOf(5.0, 13.0),
+            "uncachedInputTokensUsage" to listOf(30.0, 40.0),
+            "cachedInputTokensUsage" to listOf(20.0, 30.0),
+            "outputTokensUsage" to listOf(50.0, 130.0),
+        )),
+    ))
 
     private fun model(name: String, series: Map<String, List<Double?>>) =
         ModelUsageEntry(name, name, null, null, series)

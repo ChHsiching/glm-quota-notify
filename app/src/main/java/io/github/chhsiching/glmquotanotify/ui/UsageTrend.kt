@@ -84,7 +84,9 @@ internal fun UsageTrend(
             if (tokens) tokenSeries[modelIndex].getOrNull(index) else model.at("totalCreditsUsage", index, detail.xTime.size)
         }
     }
-    val chart = detail.xTime.indices.map { index -> values(index) }
+    val validAxis = detail.xTime.isNotEmpty() && detail.xTime.none(String::isBlank) &&
+        detail.xTime.distinct().size == detail.xTime.size
+    val chart = detail.xTime.indices.map { index -> if (validAxis) values(index) else List(names.size) { null } }
     // An unidentified row may contain usage outside the named models.
     val unidentified = models.size != detail.perModel.size
     val totals = chart.map { data ->
