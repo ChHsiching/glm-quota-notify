@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,19 +92,35 @@ internal fun ResetActions(model: AppModel, preferred: ResetKind?) {
         model.resetPlan?.at?.let { it > model.serverNow.toEpochMilli().toDouble() } == true
     if ((kinds.isEmpty() && !adopt) || model.stale || model.refused != null || model.resetInFlight || model.resetAwaitingRefresh ||
         model.resetPlan?.reason == PlanReason.BLOCK_END_UNKNOWN) return
-    val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-    if (LocalDensity.current.fontScale >= 1.4f) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            kinds.forEach { ResetAction(model, it, preferred == it, Modifier.fillMaxWidth()) }
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val textStyle = GqnTheme.type.bodyRelaxed
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        val twoFit = if (kinds.size == 2) {
+            val widest = kinds.maxOf { kind ->
+                textMeasurer.measure(resetActionLabel(kind), style = textStyle, softWrap = false, maxLines = 1).size.width
+            }
+            with(density) {
+                // Reserve a comfortable width even for fonts with unusually narrow glyph metrics.
+                val buttonWidth = maxOf(widest + 22.dp.roundToPx(), (144 * density.fontScale).dp.roundToPx())
+                buttonWidth <= (maxWidth.roundToPx() - 8.dp.roundToPx()) / 2
+            }
+        } else false
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (twoFit) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    kinds.forEach { ResetAction(model, it, preferred == it, Modifier.weight(1f)) }
+                }
+            } else {
+                kinds.forEach { ResetAction(model, it, preferred == it, Modifier.fillMaxWidth()) }
+            }
             if (adopt) AdoptResetAction(model, Modifier.fillMaxWidth())
-        }
-    } else {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            kinds.forEach { ResetAction(model, it, preferred == it, Modifier.weight(1f)) }
-            if (adopt) AdoptResetAction(model, Modifier.weight(1f))
         }
     }
 }
+
+private fun resetActionLabel(kind: ResetKind): String =
+    if (kind == ResetKind.FIVE_HOUR) "重置 5 小时额度" else "重置本周额度"
 
 @Composable
 private fun AdoptResetAction(model: AppModel, modifier: Modifier) {
@@ -110,7 +128,7 @@ private fun AdoptResetAction(model: AppModel, modifier: Modifier) {
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
     Box(modifier.heightIn(min = (44 * spacing).dp).clip(RoundedCornerShape(8.dp))
         .border(1.dp, colors.line, RoundedCornerShape(8.dp))
-        .clickable(role = Role.Button, onClick = model::adoptAutomaticReset).padding(horizontal = 10.dp),
+        .clickable(role = Role.Button, onClick = model::adoptAutomaticReset).padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center) {
         Text("开启自动重置", style = GqnTheme.type.bodyRelaxed, color = colors.textPrimary, textAlign = TextAlign.Center)
     }
@@ -120,11 +138,11 @@ private fun AdoptResetAction(model: AppModel, modifier: Modifier) {
 private fun ResetAction(model: AppModel, kind: ResetKind, selected: Boolean, modifier: Modifier) {
     val colors = GqnTheme.colors
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
-    val text = if (kind == ResetKind.FIVE_HOUR) "重置 5 小时额度" else "重置本周额度"
+    val text = resetActionLabel(kind)
     Box(modifier.heightIn(min = (44 * spacing).dp).clip(RoundedCornerShape(8.dp))
         .background(if (selected) colors.primary else colors.fill)
         .clickable(role = Role.Button) { model.openResetConfirmation(kind) }
-        .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        .padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(text, style = GqnTheme.type.bodyRelaxed, color = if (selected) colors.onPrimary else colors.textPrimary, textAlign = TextAlign.Center)
     }
 }
