@@ -2,6 +2,7 @@ package io.github.chhsiching.glmquotanotify.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +62,7 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
  */
 @Composable
 fun AccountPage(model: AppModel) {
+    BackHandler { model.closeAccountPage() }
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
