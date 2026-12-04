@@ -29,13 +29,43 @@ def parse_app_nodes(xml):
     return AppNodes(ET.fromstring(xml))
 
 
-def is_safe_foreground(activity_dump, window_dump):
-    resumed = [line for line in activity_dump.splitlines()
-               if "mResumedActivity" in line or "topResumedActivity" in line]
-    focused = [line for line in window_dump.splitlines() if "mCurrentFocus" in line]
-    component = re.compile(r"(?<![\w.])" + re.escape(COMPONENT) + r"(?=[\s}])")
-    return (any(component.search(line) for line in resumed)
-            and any(component.search(line) for line in focused))
+def focused_window(window_dump):
+    lines = [line for line in window_dump.splitlines() if "mCurrentFocus=" in line]
+    if len(lines) != 1:
+        return None
+    match = re.search(r"\bmCurrentFocus=Window\{([0-9a-fA-F]+)\s+u(\d+)\s+([^{}]*)\}", lines[0])
+    return match.groups() if match else None
+
+
+def is_safe_foreground(activity_dump, window_dump, window_details=""):
+    focus = focused_window(window_dump)
+    if focus is None:
+        return False
+    window_id, user, title = focus
+    resumed = re.compile(r"\b(?:mResumedActivity|topResumedActivity)\s*[:=]\s*ActivityRecord\{"
+                         r"[^{}\s]+\s+u" + re.escape(user) + r"\s+" + re.escape(COMPONENT) + r"(?=[\s}])")
+    if not any(resumed.search(line) for line in activity_dump.splitlines()):
+        return False
+    if title == COMPONENT:
+        return True
+
+    header = re.compile(r"^[ \t]*Window #\d+ Window\{([0-9a-fA-F]+)\s+u(\d+)\s+([^{}]*)\}:[ \t]*\r?$", re.MULTILINE)
+    headers = list(header.finditer(window_details))
+    matching = [index for index, item in enumerate(headers)
+                if (item.group(1), item.group(2)) == (window_id, user)]
+    if len(matching) != 1:
+        return False
+    index = matching[0]
+    if headers[index].group(3) != title:
+        return False
+    end = headers[index + 1].start() if index + 1 < len(headers) else len(window_details)
+    block = window_details[headers[index].end():end]
+    owners = re.findall(r"^[ \t]*mOwnerUid=\d+\b[^\r\n]*", block, re.MULTILINE)
+    packages = re.findall(r"(?<![\w.])package=([^\s}]+)", owners[0]) if len(owners) == 1 else []
+    records = re.findall(r"^[ \t]*mActivityRecord=ActivityRecord\{[^\r\n]*\}", block, re.MULTILINE)
+    record = re.compile(r"^[ \t]*mActivityRecord=ActivityRecord\{[^{}\s]+\s+u"
+                        + re.escape(user) + r"\s+" + re.escape(COMPONENT) + r"(?=[\s}])")
+    return packages == [PACKAGE] and len(records) == 1 and bool(record.search(records[0]))
 
 
 def node_bounds(node):
@@ -97,8 +127,15 @@ class Driver:
     def guard(self):
         activity = self.run("shell", "dumpsys", "activity", "activities").decode("utf-8", "replace")
         window = self.run("shell", "dumpsys", "window").decode("utf-8", "replace")
-        if not is_safe_foreground(activity, window):
-            raise AssertionError("Debug SeamActivity is not the resumed, focused window")
+        if is_safe_foreground(activity, window):
+            return
+        focus = focused_window(window)
+        if focus is not None:
+            details = self.run("shell", "dumpsys", "window", "windows").decode("utf-8", "replace")
+            current = self.run("shell", "dumpsys", "window").decode("utf-8", "replace")
+            if focused_window(current) == focus and is_safe_foreground(activity, current, details):
+                return
+        raise AssertionError("Debug SeamActivity is not the resumed, focused window")
 
     def start(self, scenario):
         if scenario not in ("normal", "forecast-normal"):
