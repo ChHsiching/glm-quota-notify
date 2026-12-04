@@ -44,12 +44,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.notify.AlertThresholds
 import io.github.chhsiching.glmquotanotify.notify.PeakHoursAlert
@@ -307,7 +311,8 @@ private fun AlertsSettings(model: AppModel, onPause: () -> Unit) {
         SettingsRow("额度用完提醒") { SettingsSelect("额度用完提醒", settings.exhaustionLeadMinutes, leadOptions, model::setExhaustionLead) }
         SettingsRow("每降 1% 提醒", "仅在余量低于 15% 时") { SettingsSwitch("每降 1% 提醒", settings.everyPercent, model::setEveryPercent) }
         SettingsRow("额度重置提醒") { SettingsSelect("额度重置提醒", settings.refreshLeadMinutes, leadOptions, model::setRefreshLead) }
-        SettingsRow("重置额度过期提醒") { SettingsSelect("重置额度过期提醒", settings.resetExpiryAlert, expiryOptions, model::setResetExpiryAlert) }
+        SettingsRow("重置额度过期提醒") { SettingsSelect("重置额度过期提醒", settings.resetExpiryAlert, expiryOptions, model::setResetExpiryAlert,
+            breakBefore = mapOf(ResetExpiryAlert.OBTAINED_AND_ONE_HOUR to "提前")) }
         SettingsRow("高峰时段提醒") { SettingsSelect("高峰时段提醒", settings.peakHoursAlert, peakOptions, model::setPeakHoursAlert) }
         SettingsRow("暂停提醒", remaining) { PauseButton(onPause) }
     }
@@ -328,23 +333,48 @@ internal fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean)
 }
 
 @Composable
-fun <T> SettingsSelect(label: String, selected: T, options: List<Pair<T, String>>, onChange: (T) -> Unit) {
+fun <T> SettingsSelect(
+    label: String,
+    selected: T,
+    options: List<Pair<T, String>>,
+    onChange: (T) -> Unit,
+    breakBefore: Map<T, String> = emptyMap(),
+) {
     val colors = GqnTheme.colors
     val scale = LocalDensity.current.fontScale
     val spacing = 0.5f + 0.5f * scale
     val value = options.first { it.first == selected }.second
+    val valueStyle = GqnTheme.type.label
+    val textMeasurer = rememberTextMeasurer()
     var expanded by remember { mutableStateOf(false) }
     Box {
-        Row(
-            Modifier.height((32 * spacing).dp).clip(RoundedCornerShape(6.dp)).background(colors.fill)
+        SubcomposeLayout(
+            modifier = Modifier.heightIn(min = (32 * spacing).dp).clip(RoundedCornerShape(6.dp)).background(colors.fill)
                 .border(1.dp, colors.line, RoundedCornerShape(6.dp))
                 .clickable(role = Role.Button) { expanded = true }
                 .semantics(mergeDescendants = true) { contentDescription = "$label $value" }
-                .padding(start = 10.dp, end = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(value, style = GqnTheme.type.label, color = colors.textPrimary, maxLines = 1, softWrap = false)
-            Icon(GqnIcons.ChevronDown, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size((14 * scale).dp))
+                .padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        ) { constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val icon = subcompose("icon") {
+                Icon(GqnIcons.ChevronDown, contentDescription = null, tint = colors.textSecondary,
+                    modifier = Modifier.size((14 * scale).dp))
+            }.single().measure(loose)
+            val gap = 6.dp.roundToPx()
+            val available = (constraints.maxWidth - icon.width - gap).coerceAtLeast(0)
+            val preferred = breakBefore[selected]?.let(value::indexOf)?.takeIf { it > 0 }
+            val naturalWidth = textMeasurer.measure(value, style = valueStyle, softWrap = false, maxLines = 1).size.width
+            val displayValue = if (preferred != null && naturalWidth > available) {
+                value.substring(0, preferred) + "\n" + value.substring(preferred)
+            } else value
+            val text = subcompose("value") { Text(displayValue, style = valueStyle, color = colors.textPrimary) }
+                .single().measure(loose.copy(maxWidth = available))
+            val width = constraints.constrainWidth(text.width + gap + icon.width)
+            val height = constraints.constrainHeight(maxOf(text.height, icon.height))
+            layout(width, height) {
+                text.placeRelative(0, (height - text.height) / 2)
+                icon.placeRelative(text.width + gap, (height - icon.height) / 2)
+            }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
             modifier = Modifier.width(minOf(236 * scale, 376f).dp).background(colors.sheet)) {
