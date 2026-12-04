@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.Looper
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.notify.AndroidNotifier
+import io.github.chhsiching.glmquotanotify.notify.GqnNotification
 import io.github.chhsiching.glmquotanotify.notify.NotificationDestination
 import io.github.chhsiching.glmquotanotify.notify.notificationDestination
 import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
@@ -122,6 +125,35 @@ class DebugNotificationRouteTest {
                 InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, intent)
                 assertThat(it.isFinishing).isTrue()
             }
+        }
+    }
+
+    @Test
+    fun notification_body_reopens_monitor_without_the_previous_Reset_confirmation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val account = runBlocking { graph.store.accounts().single() }
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val extras = MainActivityGraph.install(graph)
+        val launch = Intent(context, MainActivity::class.java).putExtras(extras)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancelAll()
+
+        ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+            compose.waitForIdle()
+            compose.onNodeWithText("重置 5 小时额度").performScrollTo().performClick()
+            compose.onNodeWithText("重置 5 小时额度？").assertExists()
+            runBlocking {
+                AndroidNotifier(context, extras).post(
+                    GqnNotification("alerts", "测试提醒", "提醒通道正常", accountId = accountId(account)),
+                )
+            }
+            val intent = shadowOf(manager.activeNotifications.single().notification.contentIntent).savedIntent
+            scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, intent) }
+            compose.waitForIdle()
+            compose.onNodeWithText("重置 5 小时额度？").assertDoesNotExist()
+            compose.onNodeWithText("重置 5 小时额度").assertExists()
+            assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
         }
     }
 

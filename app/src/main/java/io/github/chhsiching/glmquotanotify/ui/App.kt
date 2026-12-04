@@ -1258,6 +1258,9 @@ class AppModel(
 
     private fun routeNotification(route: AccountRoute) {
         notificationJob?.cancel()
+        if (resetConfirmation != null) cancelResetConfirmation()
+        resetListOpen = false
+        accountMenuOpen = false
         if (route.destination != NotificationDestination.EditAccount) screen = Screen.MONITOR
         if (!isOpen || opening) pendingNotificationRoute = route else dispatchNotification(route)
     }
