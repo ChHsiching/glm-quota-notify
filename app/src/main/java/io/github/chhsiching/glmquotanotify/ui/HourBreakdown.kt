@@ -44,12 +44,12 @@ internal fun HourBreakdown(distribution: HourlyDistribution?, day: LocalDate?, m
         Text("时段分布", style = type.heading, color = colors.textPrimary)
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.fillTile).padding(12.dp)) {
-            Text(if (weekend) "周末全天为低峰时段" else "高峰时段（周一至周五，UTC+8）",
+            Text(if (weekend) "周末全天为低峰时段" else "北京时间周一至周五高峰",
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                 style = type.micro.copy(fontWeight = FontWeight(400)),
                 color = if (showPeak) colors.warningText else colors.textSecondary)
             Box(Modifier.fillMaxWidth().height(plotHeight.dp).semantics {
-                if (showPeak) contentDescription = "高峰时段：周一至周五 14:00–18:00（UTC+8）"
+                if (showPeak) contentDescription = "北京时间周一至周五 14 至 18 时为高峰"
             }.drawBehind {
                 if (showPeak) {
                     drawRoundRect(colors.warningWash, topLeft = Offset(size.width * 14f / 24f, -6.dp.toPx()),

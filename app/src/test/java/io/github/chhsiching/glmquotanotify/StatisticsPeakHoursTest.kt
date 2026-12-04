@@ -22,7 +22,6 @@ import io.github.chhsiching.glmquotanotify.graph.GqnGraph
 import io.github.chhsiching.glmquotanotify.seam.FixedClock
 import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
 import io.github.chhsiching.glmquotanotify.ui.App
-import io.github.chhsiching.glmquotanotify.ui.AppModel
 import java.time.Duration
 import java.time.Instant
 import org.junit.Rule
@@ -38,24 +37,37 @@ class StatisticsPeakHoursTest {
         val scenario = ScenarioReader.readResource("statistics_breakdown")
             .copy(now = Instant.parse("2026-11-28T08:20:07Z"))
         val graph = GqnGraph.fake(scenario)
-        lateinit var model: AppModel
-        compose.setContent { App(graph, darkTheme = false, onModel = { model = it }) }
+        compose.setContent { App(graph, darkTheme = false) }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("用量统计").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("周末全天为低峰时段").performScrollTo().assertExists()
         compose.onNodeWithText("高峰时段").assertDoesNotExist()
-        compose.onNodeWithContentDescription("高峰时段：周一至周五 14:00–18:00（UTC+8）").assertDoesNotExist()
+        compose.onNodeWithContentDescription("北京时间周一至周五 14 至 18 时为高峰").assertDoesNotExist()
         compose.onNodeWithText("低峰时段占 100% 的积分").assertExists()
+    }
 
-        compose.runOnIdle {
-            (graph.clock as FixedClock).advance(Duration.ofDays(2))
-            model.changeStatisticsMeasure(true)
-        }
-        compose.onNodeWithText("周末全天为低峰时段").assertExists()
-        compose.onNodeWithContentDescription("高峰时段：周一至周五 14:00–18:00（UTC+8）").assertDoesNotExist()
-        compose.onNodeWithText("低峰时段占 100% 的积分").assertExists()
+    @Test
+    fun `hourly data from an earlier date is unknown after midnight`() {
+        val scenario = ScenarioReader.readResource("statistics_breakdown")
+            .copy(now = Instant.parse("2026-11-28T08:20:07Z"))
+        val graph = GqnGraph.fake(scenario)
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("低峰时段占 100% 的积分").performScrollTo().assertExists()
+
+        compose.runOnIdle { (graph.clock as FixedClock).advance(Duration.ofDays(2).minusHours(1)) }
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.waitForIdle()
+        compose.onNodeWithText("低峰时段占 暂无 的积分").assertExists()
+        compose.onNodeWithText("暂无时段数据").assertExists()
+        compose.onNodeWithContentDescription("16:00，暂无 积分").assertExists()
+        compose.onNodeWithText("周末全天为低峰时段").assertDoesNotExist()
+        compose.onNodeWithText("北京时间周一至周五高峰").assertExists()
+        compose.onNodeWithContentDescription("北京时间周一至周五 14 至 18 时为高峰").assertDoesNotExist()
     }
 
     @Test
@@ -67,15 +79,15 @@ class StatisticsPeakHoursTest {
         compose.onNodeWithText("近 7 天").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("高峰时段（周一至周五，UTC+8）").performScrollTo().assertExists()
-        compose.onNodeWithContentDescription("高峰时段：周一至周五 14:00–18:00（UTC+8）").assertExists()
+        compose.onNodeWithText("北京时间周一至周五高峰").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("北京时间周一至周五 14 至 18 时为高峰").assertExists()
         compose.onNodeWithText("柱形含周末，周末全天低峰").assertExists()
         compose.onNodeWithText("低峰时段占 77% 的积分").assertExists()
         compose.onNodeWithContentDescription("14:00，8,769 积分").assertExists()
 
         compose.onNodeWithText("近 30 天").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("高峰时段（周一至周五，UTC+8）").performScrollTo().assertExists()
+        compose.onNodeWithText("北京时间周一至周五高峰").performScrollTo().assertExists()
         compose.onNodeWithText("柱形含周末，周末全天低峰").assertExists()
         compose.onNodeWithText("低峰时段占 71% 的积分").assertExists()
         compose.onNodeWithContentDescription("14:00，24,052 积分").assertExists()
@@ -98,7 +110,7 @@ class StatisticsPeakHoursTest {
 
         compose.onNodeWithText("近 7 天").performScrollTo().performClick()
         compose.waitForIdle()
-        assertTextFits("高峰时段（周一至周五，UTC+8）")
+        assertTextFits("北京时间周一至周五高峰")
         assertTextFits("柱形含周末，周末全天低峰")
     }
 

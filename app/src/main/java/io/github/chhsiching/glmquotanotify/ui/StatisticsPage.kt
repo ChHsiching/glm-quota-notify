@@ -23,10 +23,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,7 @@ import io.github.chhsiching.glmquotanotify.clock.DISPLAY_ZONE
 import io.github.chhsiching.glmquotanotify.statistics.HourlyDay
 import io.github.chhsiching.glmquotanotify.statistics.hourlyDistribution
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -126,11 +129,16 @@ fun StatisticsPage(model: AppModel) {
                             model.statisticsStep, period?.start, period?.end, model::stepStatistics, model::changeStatisticsMeasure)
                     }
                     ModelBreakdown(current, model.statisticsTokens)
-                    val now = model.clock.now().atZone(DISPLAY_ZONE)
+                    val now = remember(model) {
+                        derivedStateOf(structuralEqualityPolicy()) {
+                            model.serverNow.atZone(DISPLAY_ZONE).truncatedTo(ChronoUnit.HOURS)
+                        }
+                    }.value
+                    val day = if (range == 0) d?.date?.takeIf { it == now.toLocalDate() } else null
                     val hours = if (range == 0 && d != null) {
-                        d.date?.let { hourlyDistribution(listOf(HourlyDay(it, now.hour, d.today))) }
+                        day?.let { hourlyDistribution(listOf(HourlyDay(it, now.hour, d.today))) }
                     } else if (range == 0) null else model.hourlyUsage
-                    HourBreakdown(hours, if (range == 0) d?.date else null, range != 0)
+                    HourBreakdown(hours, day, range != 0)
                 }
                 ActivityBreakdown(model.activityUsage, model.clock.now().atZone(DISPLAY_ZONE).toLocalDate())
             }
