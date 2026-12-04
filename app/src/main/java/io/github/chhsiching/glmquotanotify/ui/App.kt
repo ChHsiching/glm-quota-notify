@@ -76,6 +76,7 @@ import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -210,6 +211,7 @@ class AppModel(
     private val isRestricted: () -> Boolean = graph.isBackgroundRestricted,
     private val onResidentSelected: () -> Unit = {},
     private val setupAccess: SetupAccess = NoSetupAccess,
+    private val recordDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
     enum class Screen { MONITOR, ACCOUNT, STATISTICS, SETTINGS, SETUP, SELF_CHECK }
@@ -1425,7 +1427,7 @@ class AppModel(
         }
         recordJob = scope.launch {
             val now = graph.clock.now()
-            val data = withContext(Dispatchers.IO) {
+            val data = withContext(recordDispatcher) {
                 val history = graph.store.records(current, now)
                 val fates = graph.store.resetFates(current)
                 Triple(history, wasteFor(history, now, false, fates), wasteFor(history, now, true, fates))
