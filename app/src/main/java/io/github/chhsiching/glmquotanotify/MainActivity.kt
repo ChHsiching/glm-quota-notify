@@ -23,6 +23,7 @@ import io.github.chhsiching.glmquotanotify.notify.notificationDestination
 
 class MainActivity : ComponentActivity() {
     private var notificationRoute by mutableStateOf<AccountRoute?>(null)
+    private var activityGraph by mutableStateOf<GqnGraph?>(null)
     private var routeSequence = 0L
     private var notificationRequestDenied = false
     private var notificationPermissionVersion by mutableStateOf(0)
@@ -34,11 +35,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val graph = MainActivityGraph.resolve(applicationContext, intent)
+        if (graph == null) {
+            finish()
+            return
+        }
+        activityGraph = graph
         route(intent)
-        val graph = GqnGraph.real(applicationContext)
         setContent {
-            App(graph, notificationRoute = notificationRoute, onNotificationRequest = ::requestNotificationPermission,
-                notificationPermissionVersion = notificationPermissionVersion)
+            activityGraph?.let { activeGraph ->
+                App(activeGraph, notificationRoute = notificationRoute, onNotificationRequest = ::requestNotificationPermission,
+                    notificationPermissionVersion = notificationPermissionVersion)
+            }
         }
     }
 
@@ -60,6 +68,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val graph = MainActivityGraph.resolve(applicationContext, intent)
+        if (graph == null) {
+            activityGraph = null
+            notificationRoute = null
+            finish()
+            return
+        }
+        if (activityGraph !== graph) notificationRoute = null
+        activityGraph = graph
         route(intent)
     }
 

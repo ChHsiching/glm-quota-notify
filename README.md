@@ -243,6 +243,23 @@ posts a fixture-backed notification through Android. The notification surface
 and first-tap behavior belong to the device's System UI; an AOSP emulator
 capture cannot verify how HyperOS displays or opens an alert.
 
+To test a notification's content or action on a phone against the same in-memory
+fixture, explicitly enable the debug runner's notification route:
+
+```bash
+adb shell am start -n io.github.chhsiching.glmquotanotify.debug/io.github.chhsiching.glmquotanotify.SeamActivity \
+  --es notif resetexp --ez notificationRoute true
+```
+
+The real notification and its PendingIntents still open MainActivity. The
+fixture and its opaque session token exist only in the debug process; they do
+not need a GLM account or reach the GLM API. If that process dies or another
+fixture notification replaces the session, the old notification closes the
+activity instead of falling back to real account data. Start the runner again
+to create a fresh notification. Without the extra, notification clicks use the
+normal graph. The Resident foreground-service notification (`notif=fgs`) does
+not support this route.
+
 ## Architecture
 
 One Gradle module, `app`; the boundaries are packages under
