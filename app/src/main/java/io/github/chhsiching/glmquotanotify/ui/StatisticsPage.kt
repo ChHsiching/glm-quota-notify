@@ -46,6 +46,7 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatisticsPage(model: AppModel) {
+    BackHandler { model.closeStatisticsPage() }
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
