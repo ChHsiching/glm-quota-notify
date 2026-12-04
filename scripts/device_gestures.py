@@ -30,7 +30,8 @@ def parse_app_nodes(xml):
 
 
 def focused_window(window_dump):
-    lines = [line for line in window_dump.splitlines() if "mCurrentFocus=" in line]
+    lines = [line for line in window_dump.splitlines()
+             if "mCurrentFocus=" in line and not re.search(r"\bmCurrentFocus=null\s*$", line)]
     if len(lines) != 1:
         return None
     match = re.search(r"\bmCurrentFocus=Window\{([0-9a-fA-F]+)\s+u(\d+)\s+([^{}]*)\}", lines[0])

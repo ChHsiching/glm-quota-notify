@@ -60,6 +60,12 @@ class VisibleNodesTest(unittest.TestCase):
         self.assertFalse(is_safe_foreground(ACTIVITY, POPUP_FOCUS.replace("32aa29", "32aa290"), POPUP_BLOCK))
         self.assertFalse(is_safe_foreground(ACTIVITY, POPUP_FOCUS + "\n" + POPUP_FOCUS, POPUP_BLOCK))
 
+    def test_null_focus_entries_do_not_mask_one_active_window(self):
+        self.assertTrue(is_safe_foreground(ACTIVITY, "mCurrentFocus=null\n" + POPUP_FOCUS, POPUP_BLOCK))
+        self.assertFalse(is_safe_foreground(ACTIVITY, "mCurrentFocus=null", POPUP_BLOCK))
+        two_windows = POPUP_FOCUS + "\n" + "mCurrentFocus=Window{abc123 u0 other.window}"
+        self.assertFalse(is_safe_foreground(ACTIVITY, "mCurrentFocus=null\n" + two_windows, POPUP_BLOCK))
+
     def test_popup_guard_checks_window_record_without_printing_it(self):
         class PopupDriver(Driver):
             def __init__(self):
