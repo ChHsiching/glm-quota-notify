@@ -52,7 +52,7 @@ class ResetNotificationRouteTest {
         model.openNotification(AccountRoute(accountId(account), 1, target))
         runCurrent()
         assertThat(model.resetConfirmation).isNull()
-        assertThat(model.resetToast).isEqualTo("额度已更新")
+        assertThat(model.resetTargetNotice).isEqualTo(io.github.chhsiching.glmquotanotify.ui.ResetTargetNotice.Ordered(target, sameExpiry = false))
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
         model.close()
     }
@@ -76,6 +76,7 @@ class ResetNotificationRouteTest {
         model.confirmReset()
         runCurrent()
         assertThat(model.resetConfirmation).isNull()
+        assertThat(model.resetTargetNotice).isEqualTo(io.github.chhsiching.glmquotanotify.ui.ResetTargetNotice.Ordered(target, sameExpiry = false))
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
         model.close()
     }
@@ -115,6 +116,61 @@ class ResetNotificationRouteTest {
         runCurrent()
         assertThat(model.resetConfirmation).isNull()
         assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+        model.close()
+    }
+
+    @Test
+    fun `a Monitor notification dismisses Reset overlays for the selected account`() = runTest {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val account = graph.store.accounts().single()
+        val api = graph.apiFor(account.key) as FakeGlmApi
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+
+        model.openResetConfirmation(ResetKind.FIVE_HOUR)
+        assertThat(model.resetConfirmation).isEqualTo(ResetKind.FIVE_HOUR)
+        model.openNotification(AccountRoute(accountId(account), 1, NotificationDestination.Monitor))
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
+        assertThat(model.resetConfirmation).isNull()
+
+        model.openResetList()
+        assertThat(model.resetListOpen).isTrue()
+        model.openNotification(AccountRoute(accountId(account), 2, NotificationDestination.Monitor))
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
+        assertThat(model.resetListOpen).isFalse()
+        assertThat(api.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+        model.close()
+    }
+
+    @Test
+    fun `Monitor notifications switch accounts and dismiss Reset overlays without spending`() = runTest {
+        val first = Account("first", "fake-first")
+        val second = Account("second", "fake-second")
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"), listOf(first, second))
+        val firstApi = graph.apiFor(first.key) as FakeGlmApi
+        val secondApi = graph.apiFor(second.key) as FakeGlmApi
+        val model = AppModel(graph, backgroundScope)
+        model.open()
+        runCurrent()
+
+        model.openResetConfirmation(ResetKind.FIVE_HOUR)
+        assertThat(model.resetConfirmation).isEqualTo(ResetKind.FIVE_HOUR)
+        model.openNotification(AccountRoute(accountId(second), 1, NotificationDestination.Monitor))
+        runCurrent()
+        assertThat(model.account).isEqualTo(second)
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
+        assertThat(model.resetConfirmation).isNull()
+
+        model.openResetList()
+        assertThat(model.resetListOpen).isTrue()
+        model.openNotification(AccountRoute(accountId(first), 2, NotificationDestination.Monitor))
+        runCurrent()
+        assertThat(model.account).isEqualTo(first)
+        assertThat(model.screen).isEqualTo(AppModel.Screen.MONITOR)
+        assertThat(model.resetListOpen).isFalse()
+        assertThat(firstApi.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
+        assertThat(secondApi.requests.none { it.call == GlmCall.RESET_USE }).isTrue()
         model.close()
     }
 

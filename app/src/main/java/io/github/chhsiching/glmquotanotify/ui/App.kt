@@ -114,6 +114,12 @@ data class AccountRoute(
     val destination: NotificationDestination = NotificationDestination.Monitor,
 )
 
+internal sealed interface ResetTargetNotice {
+    data class Ordered(val target: NotificationDestination.ResetConfirmation, val sameExpiry: Boolean) : ResetTargetNotice
+    data object Changed : ResetTargetNotice
+    data object Unavailable : ResetTargetNotice
+}
+
 @Composable
 fun App(
     graph: GqnGraph,
@@ -185,6 +191,7 @@ fun App(
                 }
                 if (model.resetListOpen) ResetListOverlay(model)
                 if (model.resetConfirmation != null) ResetConfirmationOverlay(model)
+                if (model.resetTargetNotice != null) ResetTargetNoticeOverlay(model)
             }
         }
     }
@@ -578,6 +585,10 @@ class AppModel(
 
     var resetListOpen by mutableStateOf(false)
         private set
+    internal var resetTargetNotice by mutableStateOf<ResetTargetNotice?>(null)
+        private set
+    internal var resetListTarget by mutableStateOf<NotificationDestination.ResetConfirmation?>(null)
+        private set
     var resetConfirmation by mutableStateOf<ResetKind?>(null)
         private set
     private var confirmedReset: AvailableReset? = null
@@ -596,8 +607,49 @@ class AppModel(
             it.resetTime?.let { at -> !at.isAfter(serverNow) } == true
         }
 
-    fun openResetList() { resetListOpen = true }
-    fun closeResetList() { resetListOpen = false }
+    fun openResetList() { resetListTarget = null; resetListOpen = true }
+    fun closeResetList() { resetListOpen = false; resetListTarget = null }
+
+    internal fun dismissResetTargetNotice() { resetTargetNotice = null }
+
+    internal fun viewResetTargetList() {
+        val target = (resetTargetNotice as? ResetTargetNotice.Ordered)?.target
+        if (!resetObservation.trusted) {
+            resetTargetNotice = ResetTargetNotice.Unavailable
+            return
+        }
+        if (target != null) {
+            if (resetObservation.list?.available(clock.now())?.any(target::matches) != true) {
+                resetTargetNotice = ResetTargetNotice.Changed
+                return
+            }
+        }
+        resetListTarget = target
+        resetTargetNotice = null
+        resetListOpen = true
+    }
+
+    internal fun openListedReset(reset: AvailableReset) {
+        openResetTarget(NotificationDestination.ResetConfirmation(reset))
+    }
+
+    private fun openResetTarget(target: NotificationDestination.ResetConfirmation) {
+        if (!resetObservation.trusted) {
+            resetTargetNotice = ResetTargetNotice.Unavailable
+            return
+        }
+        val available = resetsInHand
+        val matching = available.firstOrNull(target::matches)
+        val first = available.firstOrNull { it.kind == target.kind }
+        when {
+            matching == null -> resetTargetNotice = ResetTargetNotice.Changed
+            first != matching -> resetTargetNotice = ResetTargetNotice.Ordered(target, first?.expiresAt == matching.expiresAt)
+            else -> {
+                openResetConfirmation(target.kind, target)
+                if (resetConfirmation == null) resetToast = if (resetGain(target.kind) <= 0) "当前无需重置" else "暂时无法确认重置额度"
+            }
+        }
+    }
 
     /** Shared confirmation entry for the Monitor Page and later alert actions. */
     fun openResetConfirmation(kind: ResetKind, expected: NotificationDestination.ResetConfirmation? = null) {
@@ -631,7 +683,7 @@ class AppModel(
         if (chosen == null || (target != null && !target.matches(chosen))) {
             if (target != null) {
                 cancelResetConfirmation()
-                resetToast = "额度已更新"
+                openResetTarget(target)
             }
             return
         }
@@ -1258,6 +1310,11 @@ class AppModel(
 
     private fun routeNotification(route: AccountRoute) {
         notificationJob?.cancel()
+        if (resetConfirmation != null) cancelResetConfirmation()
+        resetTargetNotice = null
+        resetListTarget = null
+        resetListOpen = false
+        accountMenuOpen = false
         if (route.destination != NotificationDestination.EditAccount) screen = Screen.MONITOR
         if (!isOpen || opening) pendingNotificationRoute = route else dispatchNotification(route)
     }
@@ -1294,8 +1351,8 @@ class AppModel(
                     if (!isOpen || account?.key != target.key) return@launch
                     if (observed != null) resetObservation = observed
                     updateFreshness()
-                    openResetConfirmation(route.destination.kind, route.destination)
-                    if (resetConfirmation == null) resetToast = "额度已更新"
+                    if (observed?.trusted == true) openResetTarget(route.destination)
+                    else resetTargetNotice = ResetTargetNotice.Unavailable
                 }
             }
         }
@@ -1323,6 +1380,8 @@ class AppModel(
         resetObservationJob?.cancel()
         resetObservation = ResetObservation()
         cancelResetConfirmation()
+        resetTargetNotice = null
+        resetListTarget = null
         resetListOpen = false
         seenResetCompletion = null
         account = target

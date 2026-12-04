@@ -749,3 +749,35 @@ aconfig flags select on that image; dp on the K90 Pro Max at 480 dpi.
 - Community reports from foreground-service apps on HyperOS 2 and 3 that corroborate or contradict the reading of the background local-notification gate, and the cloud value of `local_notification_mode` on a given day (5).
 - Recommended adaptive-icon pixel sizes for this launcher, and whether the card crops or insets a non-adaptive icon (6.2); whether HyperOS 3 wires the Task Manager entry exactly as AOSP does (4).
 - Not reached at all: real-device rendering, dark-mode colours of the cards on a panel, lock-screen and always-on-display behaviour, and anything about the 超级岛 beyond what `2026-11-25-target-device-and-typography.md` already records.
+
+## Physical-device follow-up, 2026-12-04
+
+A separate fixture-only run on HyperOS `OS4.0.6.0.XPMCNXM`, Android 17,
+observed the final integration build `4d79a5b501e854fd8e530e81c67059a9e8a2242d`.
+The low-allowance heads-up arrived with its action already visible. The action
+was on the left under the text; the HyperOS 3 prototype depicts it on the
+right. Tapping the action opened the fake Reset confirmation. Earlier fixture
+runs also opened the Monitor Page from the notification body. No live GLM
+request or real Reset was made. The captured image and run details are in the
+external implementation evidence at
+`gqn-impl/shots/phone-2026-12-04/integrated-notification-headsup.png` and its
+adjacent `README.md`; they are not part of this repository.
+
+This observation establishes neither what a tap does to a collapsed
+heads-up on this device nor the behaviour of other HyperOS versions. The
+prototype's `prototype/ui` branch explicitly describes its tap-to-expand as
+a stand-in for a downward swipe. The earlier `shots/t8/pairs/low15-light.png`
+compared the prototype heads-up to an AOSP emulator notification shade, so it
+is not a like-for-like HyperOS heads-up comparison. The existing phone image
+does not supply the complete light, dark and 200% screenshot matrix.
+
+The app uses the system notification template. Android's documented
+[`addAction`](https://developer.android.com/reference/androidx/core/app/NotificationCompat.Builder#addAction(int,%20java.lang.CharSequence,%20android.app.PendingIntent))
+parameters specify the icon, label and pending intent; no alignment control
+for a standard action is documented there. Android describes action buttons
+as system-rendered and its
+[custom-layout guidance](https://developer.android.com/develop/ui/views/notifications/custom-notification)
+retains system decorations for actions and disallows fully custom
+notifications for apps targeting Android 12 or later. This app targets API
+36. The observed action alignment is therefore a device/system rendering
+difference, not evidence that the app can position the standard action.

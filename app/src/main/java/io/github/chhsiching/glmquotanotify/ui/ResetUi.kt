@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -181,10 +182,10 @@ internal fun ResetReadFailureBanner(model: AppModel) {
 }
 
 @Composable
-private fun SmallResetButton(text: String, enabled: Boolean = true, green: Boolean = false, onClick: () -> Unit) {
+private fun SmallResetButton(text: String, enabled: Boolean = true, green: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = GqnTheme.colors
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
-    Box(Modifier.heightIn(min = (28 * spacing).dp).clip(RoundedCornerShape(6.dp))
+    Box(modifier.heightIn(min = (28 * spacing).dp).clip(RoundedCornerShape(6.dp))
         .background(if (green) colors.success else colors.buttonSecondary)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center) {
@@ -202,6 +203,51 @@ private fun Overlay(onDismiss: () -> Unit, bottom: Boolean, content: @Composable
             .then(if (bottom) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { }) {
             content()
+        }
+    }
+}
+
+@Composable
+internal fun ResetTargetNoticeOverlay(model: AppModel) {
+    val notice = model.resetTargetNotice ?: return
+    val colors = GqnTheme.colors
+    val heading = when (notice) {
+        is ResetTargetNotice.Ordered -> "选中的重置额度"
+        ResetTargetNotice.Changed -> "重置额度已变化"
+        ResetTargetNotice.Unavailable -> "无法确认重置额度"
+    }
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
+    Overlay(model::dismissResetTargetNotice, bottom = false) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).clip(RoundedCornerShape(16.dp))
+            .background(colors.sheet).border(1.dp, colors.line, RoundedCornerShape(16.dp))
+            .verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text(heading, Modifier.semantics { heading() }, style = GqnTheme.type.heading, color = colors.textPrimary)
+            when (notice) {
+                is ResetTargetNotice.Ordered -> {
+                    val kind = if (notice.target.kind == ResetKind.FIVE_HOUR) "5 小时额度重置" else "每周额度重置"
+                    Text("$kind，${monthDay(notice.target.expiresAt)} ${Format.hm(notice.target.expiresAt)} 过期",
+                        Modifier.padding(top = 16.dp), style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
+                    val explanation = if (notice.sameExpiry) "同类重置额度到期时间相同，先使用列表中优先的额度"
+                    else "先使用更早到期的同类重置额度"
+                    Text(explanation, Modifier.padding(top = 12.dp), style = GqnTheme.type.bodyRelaxed, color = colors.textPrimary)
+                }
+                ResetTargetNotice.Changed -> Text("选中的重置额度已不可用", Modifier.padding(top = 16.dp),
+                    style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
+                ResetTargetNotice.Unavailable -> Text("暂时无法更新重置额度，稍后重试", Modifier.padding(top = 16.dp),
+                    style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
+            }
+            if (LocalDensity.current.fontScale >= 1.4f) {
+                Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ConfirmButton("关闭", green = false, modifier = Modifier.semantics { contentDescription = "关闭重置额度提示" }, onClick = model::dismissResetTargetNotice)
+                    if (notice != ResetTargetNotice.Unavailable) ConfirmButton("查看重置额度", green = true, onClick = model::viewResetTargetList)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    ConfirmButton("关闭", green = false, modifier = Modifier.semantics { contentDescription = "关闭重置额度提示" }, onClick = model::dismissResetTargetNotice)
+                    if (notice != ResetTargetNotice.Unavailable) ConfirmButton("查看重置额度", green = true, onClick = model::viewResetTargetList)
+                }
+            }
         }
     }
 }
@@ -227,10 +273,18 @@ internal fun ResetListOverlay(model: AppModel) {
                 }
             }
             val records = model.resetsInHand
-            if (records.isEmpty()) {
+            val target = model.resetListTarget
+            if (target != null && model.resetObservation.trusted && records.none(target::matches)) {
+                Text("选中的重置额度已变化", Modifier.padding(vertical = 12.dp), style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
+            }
+            if (!model.resetObservation.trusted) {
+                Text("无法更新重置额度，稍后重试", Modifier.padding(vertical = 12.dp), style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
+            } else if (records.isEmpty()) {
                 Text("暂无可用的重置额度", Modifier.padding(vertical = 12.dp), style = GqnTheme.type.bodyRelaxed, color = colors.textSecondary)
             } else records.forEachIndexed { index, item ->
-                ResetListRow(model, item, priority = index == 0 && records.size > 1,
+                val firstOfKind = records.first { it.kind == item.kind } == item
+                val priority = (index == 0 && records.size > 1) || (firstOfKind && records.count { it.kind == item.kind } > 1)
+                ResetListRow(model, item, priority = priority, firstOfKind = firstOfKind,
                     Modifier.padding(horizontal = 4.dp).padding(top = if (index == 0) 0.dp else 8.dp))
             }
         }
@@ -238,7 +292,7 @@ internal fun ResetListOverlay(model: AppModel) {
 }
 
 @Composable
-private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolean, modifier: Modifier) {
+private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolean, firstOfKind: Boolean, modifier: Modifier) {
     val colors = GqnTheme.colors
     val gain = model.resetGain(item.kind)
     val weekly = item.kind == ResetKind.WEEK
@@ -255,15 +309,24 @@ private fun ResetListRow(model: AppModel, item: AvailableReset, priority: Boolea
                     if (priority) ResetPriority()
                 }
             }
+            if (model.resetListTarget?.matches(item) == true) {
+                Text("选中的额度", style = GqnTheme.type.label, color = colors.textSecondary)
+            }
             Text("可恢复 ${Format.num(gain)} 积分", style = GqnTheme.type.label, color = colors.textSecondary)
+            if (!firstOfKind) Text("先使用列表中优先的同类重置额度", style = GqnTheme.type.label, color = colors.textSecondary)
             if (weekly) {
                 Text("5 小时额度同时重置", style = GqnTheme.type.label, color = colors.textSecondary)
             }
             Text(monthDay(item.expiresAt) + "过期", style = GqnTheme.type.label,
                 color = if (Duration.between(model.serverNow, item.expiresAt) < Duration.ofHours(1)) colors.warningText else colors.textSecondary)
         }
-        SmallResetButton(if (gain <= 0) "无需重置" else "重置", enabled = gain > 0 && !model.resetInFlight && model.resetPlan?.reason != PlanReason.BLOCK_END_UNKNOWN, green = true) {
-            model.openResetConfirmation(item.kind)
+        val enabled = firstOfKind && gain > 0 && !model.stale && model.refused == null && !model.resetInFlight &&
+            !model.resetAwaitingRefresh && model.resetPlan?.reason != PlanReason.BLOCK_END_UNKNOWN
+        val label = if (!firstOfKind) "暂不可用" else if (gain <= 0) "无需重置" else "重置"
+        val reason = if (firstOfKind) "" else "，先使用列表中优先的同类重置额度"
+        val description = "$title，${monthDay(item.expiresAt)} ${Format.hm(item.expiresAt)} 过期，$label$reason"
+        SmallResetButton(label, enabled = enabled, green = enabled, modifier = Modifier.semantics { contentDescription = description }) {
+            model.openListedReset(item)
         }
     }
 }
@@ -330,10 +393,10 @@ private fun Hint(text: String, warning: Boolean = false) {
 }
 
 @Composable
-private fun ConfirmButton(text: String, green: Boolean, onClick: () -> Unit) {
+private fun ConfirmButton(text: String, green: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = GqnTheme.colors
     val spacing = 0.5f + 0.5f * LocalDensity.current.fontScale
-    Box(Modifier.heightIn(min = (44 * spacing).dp).widthIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
+    Box(modifier.heightIn(min = (44 * spacing).dp).widthIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
         .then(if (green) Modifier.background(colors.success) else Modifier.border(1.dp, colors.line, RoundedCornerShape(8.dp)))
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center) {
