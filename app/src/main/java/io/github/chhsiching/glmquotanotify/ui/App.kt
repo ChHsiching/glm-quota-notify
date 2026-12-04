@@ -74,6 +74,7 @@ import io.github.chhsiching.glmquotanotify.setup.SetupSetting
 import io.github.chhsiching.glmquotanotify.store.accountId
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
@@ -487,6 +488,8 @@ class AppModel(
     private var seenResetCompletion: String? = null
     private var pendingResetCompletion: Pair<Account, String>? = null
     private var dailyJob: Job? = null
+    private var dailyJobAccount: Account? = null
+    private var dailyJobDate: LocalDate? = null
     private var recordJob: Job? = null
     private var recordDetailJob: Job? = null
     private var recordUsageAskedAt: Instant? = null
@@ -1045,9 +1048,22 @@ class AppModel(
         freshnessJob?.cancel()
         freshnessJob = scope.launch {
             var checkedMinute: Long? = null
+            var checkedStatisticsDate: LocalDate? = null
             while (isActive) {
                 delay(1_000)
                 updateFreshness()
+                if (isOpen && screen == Screen.STATISTICS && account != null) {
+                    val today = serverNow.atZone(DISPLAY_ZONE).toLocalDate()
+                    if (checkedStatisticsDate != today) {
+                        checkedStatisticsDate = today
+                        if (dailyUsage?.date != today) {
+                            dailyUsage = null
+                            requestDailyUsage()
+                        }
+                    }
+                } else {
+                    checkedStatisticsDate = null
+                }
                 val minute = clock.now().epochSecond / 60
                 if (isOpen && hasAccount && screen == Screen.MONITOR && monitoringMode == MonitoringMode.RESIDENT &&
                     !backgroundRestricted && nightInterruption == null && checkedMinute != minute) {
@@ -1330,6 +1346,7 @@ class AppModel(
 
     fun openStatisticsPage() {
         if (hasAccount) {
+            updateFreshness()
             screen = Screen.STATISTICS
             if (statisticsRange == 0) requestDailyUsage() else {
                 ensurePeriodUsage()
@@ -1375,14 +1392,20 @@ class AppModel(
         twelveWeekWaste = WastedCredits(0.0, 0.0, 0.0, 0.0)
     }
     private fun requestDailyUsage(force: Boolean = false) {
-        if (force) dailyJob?.cancel()
-        if (dailyJob?.isActive == true) return
-        dailyJob = scope.launch { loadDailyUsage(force) }
+        val current = account ?: return
+        val date = clock.now().atZone(DISPLAY_ZONE).toLocalDate()
+        if (dailyJob?.isActive == true) {
+            if (!force && dailyJobAccount == current && dailyJobDate == date) return
+            dailyJob?.cancel()
+        }
+        dailyJobAccount = current
+        dailyJobDate = date
+        dailyJob = scope.launch { loadDailyUsage(current, date, force) }
     }
 
-    private suspend fun loadDailyUsage(force: Boolean = false) = dailyMutex.withLock {
-        val current = account ?: return@withLock
+    private suspend fun loadDailyUsage(current: Account, date: LocalDate, force: Boolean) = dailyMutex.withLock {
         val now = graph.clock.now().atZone(DISPLAY_ZONE).toLocalDateTime()
+        if (account != current || now.toLocalDate() != date) return@withLock
         if (!force && dailyUsage?.date == now.toLocalDate() &&
             (dailyUsage?.today != null || dailyUsage?.todayModels != null)) return@withLock
         if (dailyUsage?.date != now.toLocalDate()) dailyUsage = null
@@ -1399,10 +1422,13 @@ class AppModel(
         // A comparison must use responses from the same elapsed-time cutoff.
         val yesterday = if (fetchedToday != null) fetchedYesterday else cached?.yesterday
         val yesterdayModels = if (fetchedTodayModels != null) fetchedYesterdayModels else cached?.yesterdayModels
-        if (account == current) {
+        if (account == current && clock.now().atZone(DISPLAY_ZONE).toLocalDate() == date) {
             graph.store.saveDailyUsage(current, DailyUsage(today, todayModels, yesterday, yesterdayModels,
-                allowances?.tier ?: cached?.tier, now.toLocalDate()))
-            dailyUsage = graph.store.dailyUsage(current)
+                allowances?.tier ?: cached?.tier, date))
+            val saved = graph.store.dailyUsage(current)
+            if (account == current && clock.now().atZone(DISPLAY_ZONE).toLocalDate() == date) {
+                dailyUsage = saved
+            }
         }
     }
 

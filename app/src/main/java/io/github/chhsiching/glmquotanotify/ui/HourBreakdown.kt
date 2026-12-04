@@ -44,7 +44,7 @@ internal fun HourBreakdown(distribution: HourlyDistribution?, day: LocalDate?, m
         Text("时段分布", style = type.heading, color = colors.textPrimary)
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.fillTile).padding(12.dp)) {
-            Text(if (weekend) "周末全天为低峰时段" else "北京时间周一至周五高峰",
+            Text(if (weekend) "周末全天为低峰时段" else "北京时间周一至周五 14 至 18 时高峰",
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                 style = type.micro.copy(fontWeight = FontWeight(400)),
                 color = if (showPeak) colors.warningText else colors.textSecondary)
