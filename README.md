@@ -58,6 +58,35 @@ APK is `app/build/outputs/apk/debug/app-debug.apk`; its application ID ends in
 CI (`.github/workflows/ci.yml`) runs the suite and builds the debug APK on
 every push and pull request, and keeps the APK as an artifact for 14 days.
 
+### Gesture tests on a device
+
+Install this checkout's debug APK on an unlocked, authorized Android device
+beforehand. Enable USB debugging and have Python 3 and Android SDK `adb` on the
+host. The curve case also needs Pillow (`python -m pip install Pillow`). Pass the
+device serial explicitly; the runner never chooses a device automatically:
+
+```bash
+python scripts/device_gestures.py --serial DEVICE_SERIAL
+python scripts/device_gestures.py --serial DEVICE_SERIAL --case records --case reset
+python -m unittest discover -s scripts -p test_device_gestures.py
+```
+
+Use `--adb /path/to/adb` if it is not on `PATH`. The cases exercise Settings,
+account removal, statistics and record navigation, Reset confirmation, and a
+held drag across the allowance curve. They launch only the debug
+`SeamActivity` with the synthetic `normal` or `forecast-normal` fixture; no
+subscription, real account, key, or GLM request is needed. Account removal and
+Reset confirmation affect only the in-memory fake graph. Each case restarts
+the debug package with `am start -S`, ending any other debug session.
+
+The runner requires the debug SeamActivity to be both resumed and focused
+before reading the screen or sending input. It discards non-app UI nodes and
+does not print device activity dumps or notification contents. Each UI dump
+uses a unique temporary device path which it removes after reading. The curve
+case compares only the chart crop in memory while an ADB swipe is held; it
+saves no screenshots. The runner does not install or uninstall apps, change
+device settings, clear logs, or clear app data.
+
 ## Release
 
 Every pushed tag `vMAJOR.MINOR.PATCH` (each part 0..99) runs
