@@ -11,11 +11,22 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "io.github.chhsiching.glmquotanotify.debug"
 COMPONENT = PACKAGE + "/io.github.chhsiching.glmquotanotify.SeamActivity"
+# Expected labels from normal.json's fixed 2026-11-26 clock and five-hour reset.
+NORMAL_PREVIOUS_WEEK = "11 月 13 日至11 月 19 日"
+NORMAL_CURRENT_WINDOW = "今天 12:42 至 17:42"
+
+
+class AppNodes(list):
+    """App nodes and their app-owned parents from one UIAutomator dump."""
+
+    def __init__(self, root):
+        super().__init__(node for node in root.iter("node") if node.get("package") == PACKAGE)
+        app_nodes = set(self)
+        self.parents = {child: parent for parent in self for child in parent if child in app_nodes}
 
 
 def parse_app_nodes(xml):
-    return [node for node in ET.fromstring(xml).iter("node")
-            if node.get("package") == PACKAGE]
+    return AppNodes(ET.fromstring(xml))
 
 
 def is_safe_foreground(activity_dump, window_dump):
@@ -37,12 +48,38 @@ def node_bounds(node):
     return left, top, right, bottom
 
 
+def node_center(node):
+    if node.get("enabled") == "false":
+        raise AssertionError("Target is disabled")
+    left, top, right, bottom = node_bounds(node)
+    return (left + right) // 2, (top + bottom) // 2
+
+
 def target_center(nodes, label):
     matches = [node for node in nodes if label in (node.get("text"), node.get("content-desc"))]
-    if len(matches) != 1 or matches[0].get("enabled") == "false":
+    if len(matches) != 1:
         raise AssertionError(f"Expected one enabled target: {label}")
-    left, top, right, bottom = node_bounds(matches[0])
-    return (left + right) // 2, (top + bottom) // 2
+    return node_center(matches[0])
+
+
+def find_switch(nodes, label):
+    """Find the unique clickable checkable ancestor of a label in the app tree."""
+    candidates = set()
+    for node in nodes:
+        if label not in (node.get("text"), node.get("content-desc")):
+            continue
+        while node is not None:
+            if node.get("checkable") == "true" and node.get("clickable") == "true":
+                candidates.add(node)
+                break
+            node = nodes.parents.get(node)
+    if len(candidates) > 1:
+        raise AssertionError(f"Ambiguous switch: {label}")
+    if not candidates:
+        return None
+    switch = next(iter(candidates))
+    node_center(switch)
+    return switch
 
 
 class Driver:
@@ -102,12 +139,12 @@ class Driver:
         return [node for node in nodes
                 if any(matches(node.get(attr, "")) for attr in ("text", "content-desc"))]
 
-    def expect(self, label, *, timeout=10, prefix=False):
+    def expect(self, label, *, timeout=10, prefix=False, unique=True):
         deadline = time.monotonic() + timeout
         while True:
             nodes = self.nodes()
             found = self.matching(nodes, label, prefix)
-            if len(found) == 1:
+            if len(found) == 1 or (found and not unique):
                 return found[0]
             if len(found) > 1:
                 raise AssertionError(f"Ambiguous visible target: {label}")
@@ -154,9 +191,25 @@ class Driver:
     def tap(self, label, *, scroll=False):
         node = self.find_scrolled(label) if scroll else self.expect(label)
         x, y = target_center([node], label)
+        self.tap_at(x, y)
+
+    def tap_at(self, x, y):
         self.guard()
         self.run("shell", "input", "tap", str(x), str(y))
         time.sleep(.35)
+
+    def find_switch_scrolled(self, label):
+        for attempt in range(7):
+            node = find_switch(self.nodes(), label)
+            if node is not None:
+                return node
+            if attempt < 6:
+                self.swipe_page("down")
+        raise AssertionError(f"Could not find app switch by scrolling: {label}")
+
+    def tap_switch(self, label):
+        node = self.find_switch_scrolled(label)
+        self.tap_at(*node_center(node))
 
     def back(self):
         self.guard()
@@ -168,7 +221,7 @@ class Driver:
             self.swipe_page("up")
 
     def checked(self, label, value):
-        node = self.find_scrolled(label)
+        node = self.find_switch_scrolled(label)
         if node.get("checked") != str(value).lower():
             raise AssertionError(f"Unexpected switch state: {label}")
 
@@ -239,9 +292,9 @@ def settings(driver):
     driver.expect("余量提醒 20% 和 10%")
     driver.tap("重置额度")
     driver.checked("自动重置", False)
-    driver.tap("自动重置", scroll=True)
+    driver.tap_switch("自动重置")
     driver.checked("自动重置", True)
-    driver.tap("自动重置")
+    driver.tap_switch("自动重置")
     driver.checked("自动重置", False)
     driver.back()
     driver.expect("设置")
@@ -276,11 +329,11 @@ def statistics(driver):
     if not any(node.get("content-desc", "").endswith(" Token") for node in nodes):
         raise AssertionError("Token chart values did not appear")
     driver.tap("类型")
-    driver.expect("缓存命中")
+    driver.expect("缓存命中", unique=False)
     driver.tap("前 7 天", scroll=True)
-    driver.expect("11 月 13 日至11 月 19 日")
+    driver.expect(NORMAL_PREVIOUS_WEEK)
     driver.tap("后 7 天")
-    driver.absent("11 月 13 日至11 月 19 日")
+    driver.absent(NORMAL_PREVIOUS_WEEK)
     if driver.expect("后 7 天").get("enabled") != "false":
         raise AssertionError("The next period should be disabled at the current period")
 
@@ -290,7 +343,7 @@ def records(driver):
     driver.tap("用量统计")
     driver.tap("记录")
     driver.expect("窗口记录")
-    driver.tap("今天 12:42 至 17:42", scroll=True)
+    driver.tap(NORMAL_CURRENT_WINDOW, scroll=True)
     driver.expect("5 小时窗口")
     driver.back()
     driver.expect("窗口记录")

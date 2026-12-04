@@ -1,6 +1,6 @@
 import unittest
 
-from device_gestures import is_safe_foreground, parse_app_nodes, target_center
+from device_gestures import Driver, find_switch, is_safe_foreground, node_center, parse_app_nodes, target_center
 
 
 class VisibleNodesTest(unittest.TestCase):
@@ -39,6 +39,58 @@ class VisibleNodesTest(unittest.TestCase):
             target_center(nodes({**good, "enabled": "false"}), "Settings")
         with self.assertRaises(AssertionError):
             target_center(nodes({**good, "bounds": "[0,0][0,0]"}), "Settings")
+
+    def test_switch_uses_the_checkable_parent_of_the_labelled_icon(self):
+        xml = '''<hierarchy>
+          <node package="io.github.chhsiching.glmquotanotify.debug" bounds="[48,882][1152,1026]">
+            <node package="io.github.chhsiching.glmquotanotify.debug" text="自动重置"
+                  checkable="false" clickable="false" bounds="[96,922][264,985]" />
+            <node package="io.github.chhsiching.glmquotanotify.debug" checkable="true"
+                  checked="false" clickable="true" enabled="true" bounds="[984,882][1128,1026]">
+              <node package="io.github.chhsiching.glmquotanotify.debug" content-desc="自动重置"
+                    checkable="false" clickable="false" bounds="[1008,927][1104,981]" />
+            </node>
+          </node>
+        </hierarchy>'''.encode("utf-8")
+        switch = find_switch(parse_app_nodes(xml), "自动重置")
+        self.assertEqual(switch.get("checked"), "false")
+        self.assertEqual(node_center(switch), (1056, 954))
+
+        class FixtureDriver(Driver):
+            def __init__(self):
+                self.xml = xml
+                self.inputs = []
+
+            def nodes(self):
+                return parse_app_nodes(self.xml)
+
+            def guard(self):
+                pass
+
+            def run(self, *args):
+                self.inputs.append(args)
+
+        driver = FixtureDriver()
+        driver.checked("自动重置", False)
+        driver.tap_switch("自动重置")
+        self.assertEqual(driver.inputs, [("shell", "input", "tap", "1056", "954")])
+        driver.xml = xml.replace(b'checked="false"', b'checked="true"')
+        driver.checked("自动重置", True)
+
+    def test_switch_rejects_ambiguous_or_foreign_ancestors(self):
+        xml = '''<hierarchy>
+          <node package="other.app" checkable="true" clickable="true" bounds="[0,0][10,10]">
+            <node package="io.github.chhsiching.glmquotanotify.debug" content-desc="自动重置" />
+          </node>
+        </hierarchy>'''.encode("utf-8")
+        self.assertIsNone(find_switch(parse_app_nodes(xml), "自动重置"))
+
+        switch = '''<node package="io.github.chhsiching.glmquotanotify.debug"
+                         checkable="true" clickable="true" content-desc="自动重置"
+                         bounds="[0,0][10,10]"/>'''
+        xml = ("<hierarchy>" + switch + switch + "</hierarchy>").encode("utf-8")
+        with self.assertRaises(AssertionError):
+            find_switch(parse_app_nodes(xml), "自动重置")
 
 
 if __name__ == "__main__":
