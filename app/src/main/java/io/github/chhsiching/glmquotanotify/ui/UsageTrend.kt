@@ -69,22 +69,24 @@ internal fun UsageTrend(
     var byType by remember(initialByType) { mutableStateOf(initialByType) }
     var selected by remember(detail, range, step) { mutableStateOf(detail.xTime.lastIndex) }
     var hidden by remember(byType) { mutableStateOf(emptySet<Int>()) }
-    val names = if (byType) listOf("输入", "缓存命中", "输出") else detail.perModel.mapNotNull { it.modelName ?: it.modelCode }
+    val models = detail.perModel.mapNotNull { model -> model.trendName()?.let { name -> name to model } }
+    val names = if (byType) listOf("输入", "缓存命中", "输出") else models.map { it.first }
+    val tokenSeries = if (tokens && !byType) models.map { it.second.totalTokensSeries(detail.xTime.size) } else emptyList()
     val palette = if (byType) listOf(colors.series1, colors.series3, colors.series4)
         else listOf(colors.series1, colors.series2, colors.series3, colors.series4)
     val unit = if (tokens) "Token" else "积分"
     fun values(index: Int): List<Double?> = if (byType) {
         val keys = if (tokens) listOf("uncachedInputTokensUsage", "cachedInputTokensUsage", "outputTokensUsage")
             else listOf("uncachedInputCreditsUsage", "cachedInputCreditsUsage", "outputCreditsUsage")
-        keys.map { key -> detail.perModel.map { it.at(key, index) }.knownSum() }
+        keys.map { key -> detail.perModel.map { it.at(key, index, detail.xTime.size) }.knownSum() }
     } else {
-        detail.perModel.filter { it.modelName != null || it.modelCode != null }.map { model ->
-            if (tokens) model.totalTokensAt(index) else model.at("totalCreditsUsage", index)
+        models.mapIndexed { modelIndex, (_, model) ->
+            if (tokens) tokenSeries[modelIndex].getOrNull(index) else model.at("totalCreditsUsage", index, detail.xTime.size)
         }
     }
     val chart = detail.xTime.indices.map { index -> values(index) }
     // An unidentified row may contain usage outside the named models.
-    val unidentified = detail.perModel.any { it.modelName == null && it.modelCode == null }
+    val unidentified = models.size != detail.perModel.size
     val totals = chart.map { data ->
         val visible = data.filterIndexed { index, _ -> index !in hidden }
         when {
@@ -306,11 +308,26 @@ private fun trendDate(raw: String, index: Int, count: Int, start: LocalDate, end
     return if (count.toLong() == days) start.plusDays(index.toLong()) else null
 }
 
+private fun ModelUsageEntry.trendName(): String? =
+    modelName?.trim()?.takeIf { it.isNotEmpty() } ?: modelCode?.trim()?.takeIf { it.isNotEmpty() }
+
 private fun List<Double?>.knownSum(): Double? =
     if (isNotEmpty() && all { it != null }) filterNotNull().sum().takeIf { it.isFinite() } else null
 
-private fun ModelUsageEntry.at(key: String, index: Int): Double? =
-    series[key]?.getOrNull(index)?.takeIf { it.isFinite() && it >= 0 }
+private fun Double?.asUsage(): Double? = this?.takeIf { it.isFinite() && it >= 0 }
 
-private fun ModelUsageEntry.totalTokensAt(index: Int): Double? =
-    if ("totalTokensUsage" in series) at("totalTokensUsage", index) else at("tokensUsage", index)
+private fun ModelUsageEntry.at(key: String, index: Int, axisSize: Int): Double? =
+    series[key]?.takeIf { it.size == axisSize }?.getOrNull(index).asUsage()
+
+private fun ModelUsageEntry.totalTokensSeries(axisSize: Int): List<Double?> {
+    val primary = series["totalTokensUsage"]
+    // A misaligned primary cannot be matched to this axis or repaired per bucket.
+    if (primary != null && primary.size != axisSize) return emptyList()
+    val alias = series["tokensUsage"].orEmpty()
+    val chosen = if (primary.orEmpty().none { it.asUsage() != null } && alias.size == axisSize && alias.all { it.asUsage() != null }) {
+        alias
+    } else {
+        primary.orEmpty()
+    }
+    return chosen.map { it.asUsage() }
+}

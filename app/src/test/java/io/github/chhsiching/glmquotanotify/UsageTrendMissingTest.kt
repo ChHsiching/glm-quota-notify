@@ -8,9 +8,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.chhsiching.glmquotanotify.api.ModelUsageEntry
 import io.github.chhsiching.glmquotanotify.api.UsageDetail
+import io.github.chhsiching.glmquotanotify.graph.GqnGraph
+import io.github.chhsiching.glmquotanotify.seam.FakeGlmApi
+import io.github.chhsiching.glmquotanotify.seam.GlmCall
+import io.github.chhsiching.glmquotanotify.seam.ScenarioReader
+import io.github.chhsiching.glmquotanotify.ui.App
 import io.github.chhsiching.glmquotanotify.ui.UsageTrend
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
 import org.junit.Rule
@@ -55,7 +61,7 @@ class UsageTrendMissingTest {
     }
 
     @Test
-    fun `a token alias is used only when the total series is absent`() {
+    fun `a partially valid token total keeps its unknown slot`() {
         val detail = UsageDetail(null, listOf("13:00", "14:00"), listOf(
             model("A", mapOf("totalTokensUsage" to listOf(null, 100.0), "tokensUsage" to listOf(999.0, 999.0))),
             model("B", mapOf("tokensUsage" to listOf(30.0, 40.0))),
@@ -169,6 +175,112 @@ class UsageTrendMissingTest {
         listOf("输入", "缓存命中", "输出").forEach { name ->
             compose.onNode(hasText(name) and hasClickAction()).performClick()
         }
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
+    }
+
+    @Test
+    fun `an entirely unknown or invalid token total uses a complete alias series`() {
+        val detail = UsageDetail(null, listOf("13:00", "14:00"), listOf(
+            model("A", mapOf("totalTokensUsage" to listOf(null, null), "tokensUsage" to listOf(20.0, 0.0))),
+            model("B", mapOf("totalTokensUsage" to listOf(Double.NaN, -1.0), "tokensUsage" to listOf(30.0, 0.0))),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail, initialTokens = true) } }
+
+        compose.onNodeWithContentDescription("今天 14:00，0 Token").assertExists()
+        compose.onNodeWithContentDescription("今天 13:00，50 Token").performClick()
+        compose.onNodeWithText("20").assertExists()
+        compose.onNodeWithText("30").assertExists()
+        compose.onNodeWithText("— 暂无数据").assertDoesNotExist()
+    }
+
+    @Test
+    fun `misaligned type series remains unknown on the statistics page`() {
+        val graph = GqnGraph.fake(ScenarioReader.readResource("normal"))
+        val api = graph.apiFor(FakeGlmApi.DEFAULT_KEY) as FakeGlmApi
+        api.script(GlmCall.USAGE_DETAIL_TODAY, """
+            {"code":200,"data":{"modelUsage":{"xTime":["13:00","14:00"],"modelDataList":[
+              {"modelName":"A","totalCreditsUsage":[100,200],
+               "uncachedInputCreditsUsage":[30,50],"cachedInputCreditsUsage":[20,20,20],
+               "outputCreditsUsage":[50,130]}
+            ]}}}
+        """.trimIndent())
+        compose.setContent { App(graph, darkTheme = false) }
+        compose.onNodeWithContentDescription("用量统计").performClick()
+        compose.onNodeWithContentDescription("今天 14:00，200 积分").performScrollTo().assertExists()
+        compose.onNodeWithText("类型").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
+    }
+
+    @Test
+    fun `model names and codes are trimmed consistently in the legend and totals`() {
+        val detail = UsageDetail(null, listOf("14:00"), listOf(
+            ModelUsageEntry("  A  ", "   ", null, null, mapOf("totalCreditsUsage" to listOf(10.0))),
+            ModelUsageEntry(" B-code ", " Model B ", null, null, mapOf("totalCreditsUsage" to listOf(20.0))),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        compose.onAllNodesWithText("A").assertCountEquals(2)
+        compose.onAllNodesWithText("Model B").assertCountEquals(2)
+        compose.onNodeWithContentDescription("今天 14:00，30 积分").assertExists()
+        compose.onNode(hasText("A") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("今天 14:00，20 积分").assertExists()
+    }
+
+    @Test
+    fun `a complete zero token total takes precedence over an alias`() {
+        val detail = UsageDetail(null, listOf("13:00", "14:00"), listOf(
+            model("A", mapOf("totalTokensUsage" to listOf(0.0, 0.0), "tokensUsage" to listOf(50.0, 100.0))),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail, initialTokens = true) } }
+
+        compose.onNodeWithContentDescription("今天 14:00，0 Token").assertExists()
+        compose.onNodeWithContentDescription("今天 13:00，0 Token").performClick()
+        compose.onNodeWithText("0 Token").assertExists()
+        compose.onNodeWithText("— 暂无数据").assertDoesNotExist()
+    }
+
+    @Test
+    fun `misaligned total series do not fall back to another series`() {
+        val detail = UsageDetail(null, listOf("13:00", "14:00"), listOf(
+            model("A", mapOf("totalCreditsUsage" to listOf(7.0, 9.0, 11.0),
+                "totalTokensUsage" to listOf(10.0, 20.0, 30.0), "tokensUsage" to listOf(100.0, 200.0))),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        compose.onNodeWithContentDescription("今天 13:00，暂无 积分").assertExists()
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
+        compose.onNodeWithText("Token").performClick()
+        compose.onNodeWithContentDescription("今天 13:00，暂无 Token").assertExists()
+        compose.onNodeWithContentDescription("今天 14:00，暂无 Token").assertExists()
+    }
+
+    @Test
+    fun `an incomplete or invalid token alias does not fill any bucket`() {
+        val detail = UsageDetail(null, listOf("13:00", "14:00"), listOf(
+            model("Short", mapOf("tokensUsage" to listOf(10.0))),
+            model("Long", mapOf("totalTokensUsage" to listOf(null, null), "tokensUsage" to listOf(20.0, 30.0, 40.0))),
+            model("Negative", mapOf("totalTokensUsage" to listOf(null, null), "tokensUsage" to listOf(40.0, -1.0))),
+            model("Nonfinite", mapOf("totalTokensUsage" to listOf(null, null), "tokensUsage" to listOf(50.0, Double.POSITIVE_INFINITY))),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail, initialTokens = true) } }
+
+        compose.onNodeWithContentDescription("今天 14:00，暂无 Token").assertExists()
+        compose.onAllNodesWithText("暂无").assertCountEquals(9)
+        compose.onNodeWithContentDescription("今天 13:00，暂无 Token").performClick()
+        compose.onAllNodesWithText("暂无").assertCountEquals(9)
+    }
+
+    @Test
+    fun `blank model identity remains unidentified when named models are hidden`() {
+        val detail = UsageDetail(null, listOf("14:00"), listOf(
+            model("A", mapOf("totalCreditsUsage" to listOf(40.0))),
+            ModelUsageEntry("  ", "   ", null, null, mapOf("totalCreditsUsage" to listOf(10.0))),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        compose.onAllNodesWithText("A").assertCountEquals(2)
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
+        compose.onNode(hasText("A") and hasClickAction()).performClick()
         compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
     }
 
