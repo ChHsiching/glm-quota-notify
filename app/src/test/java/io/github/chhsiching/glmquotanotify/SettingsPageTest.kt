@@ -28,7 +28,7 @@ class SettingsPageTest {
         compose.setContent { App(graph, darkTheme = false) }
         compose.onNodeWithContentDescription("设置").performClick()
         compose.onNodeWithText("发送提醒").assertIsDisplayed()
-        compose.onNodeWithContentDescription("重置额度过期提醒 获得时和提前 1 小时").performClick()
+        compose.onNodeWithContentDescription("重置额度过期提醒 获得时和提前 1 小时").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("重置额度过期提醒 仅提前 15 分钟").performClick()
         compose.onNodeWithContentDescription("高峰时段提醒 提前 10 分钟").performScrollTo().performClick()
         compose.onNodeWithContentDescription("高峰时段提醒 关闭").performClick()
