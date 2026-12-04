@@ -50,6 +50,8 @@ class UsageTrendMissingTest {
         compose.onNodeWithText("暂无 积分").assertExists()
         compose.onNodeWithText("40").assertExists()
         compose.onNodeWithText("— 暂无数据").assertExists()
+        compose.onNode(hasText("A") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
     }
 
     @Test
@@ -110,10 +112,64 @@ class UsageTrendMissingTest {
         compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
         compose.onNodeWithText("类型").performClick()
         compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
+        listOf("输入", "缓存命中", "输出").forEach { name ->
+            compose.onNode(hasText(name) and hasClickAction()).performClick()
+        }
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
         compose.onNodeWithText("Token").performClick()
         compose.onNodeWithContentDescription("今天 14:00，暂无 Token").assertExists()
         compose.onNodeWithText("模型").performClick()
         compose.onNodeWithContentDescription("今天 14:00，暂无 Token").assertExists()
+    }
+
+    @Test
+    fun `hiding all available series displays a zero visible total`() {
+        val detail = UsageDetail(null, listOf("14:00"), listOf(
+            model("A", mapOf(
+                "totalCreditsUsage" to listOf(60.0),
+                "uncachedInputCreditsUsage" to listOf(20.0),
+                "cachedInputCreditsUsage" to listOf(10.0),
+                "outputCreditsUsage" to listOf(30.0),
+            )),
+            model("B", mapOf(
+                "totalCreditsUsage" to listOf(40.0),
+                "uncachedInputCreditsUsage" to listOf(10.0),
+                "cachedInputCreditsUsage" to listOf(10.0),
+                "outputCreditsUsage" to listOf(20.0),
+            )),
+        ))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        listOf("A", "B").forEach { name ->
+            compose.onNode(hasText(name) and hasClickAction()).performClick()
+        }
+        compose.onNodeWithContentDescription("今天 14:00，0 积分").assertExists()
+        compose.onNodeWithText("0 积分").assertExists()
+        compose.onNodeWithText("— 暂无数据").assertDoesNotExist()
+        compose.onNode(hasText("A") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("今天 14:00，60 积分").assertExists()
+
+        compose.onNodeWithText("类型").performClick()
+        listOf("输入", "缓存命中", "输出").forEach { name ->
+            compose.onNode(hasText(name) and hasClickAction()).performClick()
+        }
+        compose.onNodeWithContentDescription("今天 14:00，0 积分").assertExists()
+        compose.onNodeWithText("0 积分").assertExists()
+        compose.onNodeWithText("— 暂无数据").assertDoesNotExist()
+    }
+
+    @Test
+    fun `hiding series with no observations does not invent a zero`() {
+        val detail = UsageDetail(null, listOf("14:00"), listOf(model("A", emptyMap())))
+        compose.setContent { GqnTheme(darkTheme = false) { UsageTrend(detail) } }
+
+        compose.onNode(hasText("A") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
+        compose.onNodeWithText("类型").performClick()
+        listOf("输入", "缓存命中", "输出").forEach { name ->
+            compose.onNode(hasText(name) and hasClickAction()).performClick()
+        }
+        compose.onNodeWithContentDescription("今天 14:00，暂无 积分").assertExists()
     }
 
     private fun model(name: String, series: Map<String, List<Double?>>) =

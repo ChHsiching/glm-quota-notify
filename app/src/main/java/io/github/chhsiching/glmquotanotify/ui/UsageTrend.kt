@@ -86,7 +86,13 @@ internal fun UsageTrend(
     // An unidentified row may contain usage outside the named models.
     val unidentified = detail.perModel.any { it.modelName == null && it.modelCode == null }
     val totals = chart.map { data ->
-        if (!byType && unidentified) null else data.filterIndexed { index, _ -> index !in hidden }.knownSum()
+        val visible = data.filterIndexed { index, _ -> index !in hidden }
+        when {
+            !byType && unidentified -> null
+            visible.isNotEmpty() -> visible.knownSum()
+            data.any { it != null } -> 0.0
+            else -> null
+        }
     }
     val maxTotal = totals.filterNotNull().maxOrNull()
     val max = (maxTotal ?: 0.0).coerceAtLeast(1.0)
