@@ -125,7 +125,8 @@ internal object GlmJson {
     }
 
     fun usageDetail(data: JsonObject): UsageDetail {
-        val usage = obj(data["modelUsage"]) ?: obj(data["mcpUsage"])
+        val modelUsage = obj(data["modelUsage"])
+        val usage = modelUsage ?: obj(data["mcpUsage"])
         val summary = obj(data["summary"])?.let {
             UsageSummary(
                 cacheHitRate = summaryValue(it["cacheHitRate"]),
@@ -133,32 +134,64 @@ internal object GlmJson {
                 averageDailyCredits = summaryValue(it["averageDailyCredits"]),
             )
         }
+        val axis = usage?.let { timeAxis(it) } ?: emptyList()
         val perModel = usage?.let { u ->
-            arr(u["modelDataList"]).mapNotNull { entry -> modelEntry(entry as? JsonObject) }
+            arr(u["modelDataList"]).mapNotNull { entry -> modelEntry(entry as? JsonObject, if (modelUsage != null) axis else null) }
+                .filterNot { modelUsage != null && isBillingBucket(it) }
         } ?: emptyList()
         return UsageDetail(
             summary = summary,
-            xTime = usage?.let { timeAxis(it) } ?: emptyList(),
+            xTime = axis,
             perModel = perModel,
         )
     }
 
+    private val billingBucketCodes = setOf(
+        "cached_input", "cachedInput", "cache_input", "cacheInput",
+        "uncached_input", "uncachedInput", "output", "output_tokens", "outputTokens",
+    )
+
+    private fun isBillingBucket(entry: ModelUsageEntry): Boolean =
+        entry.modelCode?.trim() in billingBucketCodes || entry.modelName?.trim() in setOf("缓存", "未缓存", "输出")
+
     /** The time axis: `xTime` or `x_time`, both spellings are in the wild. */
     private fun timeAxis(o: JsonObject): List<String> = strings(o["xTime"]).ifEmpty { strings(o["x_time"]) }
 
-    private fun modelEntry(entry: JsonObject?): ModelUsageEntry? {
+    private fun modelEntry(entry: JsonObject?, axis: List<String>? = null): ModelUsageEntry? {
         if (entry == null) return null
         val series = entry.entries
             .map { (key, value) -> key to alignedNumbers(value) }
             .toMap()
-            .filterValues { it.isNotEmpty() }
+            .filterValues { it.isNotEmpty() }.toMutableMap()
+        val axisSize = axis?.takeIf { it.isNotEmpty() && it.none(String::isBlank) && it.distinct().size == it.size }?.size
+        if (axisSize != null && series["totalTokensUsage"] == null) {
+            val alternate = series["tokensUsage"]
+            val tokens = if (alternate != null) alternate.takeIf { it.size == axisSize }
+                else combineSeries(series, listOf("cachedInputTokensUsage", "uncachedInputTokensUsage", "outputTokensUsage"), axisSize)
+            tokens?.let { series["totalTokensUsage"] = it }
+        }
+        if (axisSize != null && series["totalCreditsUsage"] == null) {
+            combineSeries(series, listOf("cachedInputCreditsUsage", "uncachedInputCreditsUsage", "outputCreditsUsage"), axisSize)
+                ?.let { series["totalCreditsUsage"] = it }
+        }
         return ModelUsageEntry(
-            modelCode = str(entry["modelCode"]),
-            modelName = str(entry["modelName"]),
+            modelCode = str(entry["modelCode"])?.trim()?.takeIf { it.isNotEmpty() },
+            modelName = str(entry["modelName"])?.trim()?.takeIf { it.isNotEmpty() },
+            // The response axis alone does not establish coverage of the requested range.
             totalTokens = integral(entry["totalTokens"]),
             totalCredits = integral(entry["totalCredits"]),
             series = series,
         )
+    }
+
+    private fun combineSeries(series: Map<String, List<Double?>>, keys: List<String>, axisSize: Int): List<Double?>? {
+        val parts = keys.map { series[it] ?: return null }
+        if (parts.any { it.size != axisSize }) return null
+        return List(axisSize) { index ->
+            val values = parts.map { it.getOrNull(index) }
+            if (values.any { it == null || !it.isFinite() || it < 0 }) null
+            else values.filterNotNull().sum().takeIf { it.isFinite() }
+        }
     }
 
     fun activity(data: JsonObject): ActivityReport {

@@ -84,7 +84,8 @@ data class UsageSummary(
 
 /** One model's totals and its series over the asked range. The series keys are
  *  the payload's own names (totalCreditsUsage, cachedInputCreditsUsage, ...).
- *  A missing or invalid series element is null and retains its axis position. */
+ *  A missing or invalid series element is null and retains its axis position.
+ *  For credit usage, aggregate series may be derived from documented splits. */
 data class ModelUsageEntry(
     val modelCode: String?,
     val modelName: String?,
@@ -127,9 +128,8 @@ data class ActivityReport(
 
 /**
  * The model-usage answer: call counts and tokens over a range. The items of
- * `modelSummaryList` are the only recorded carrier of per-model call counts,
- * and the research does not itemise their fields — held as received, for a
- * later ticket to narrow when a screen names the fields.
+ * `modelSummaryList` are held as received. The recorded mapper documents
+ * model names and token totals there, not per-model call counts.
  */
 data class ModelUsageReport(
     val xTime: List<String>,
