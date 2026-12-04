@@ -27,9 +27,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.chhsiching.glmquotanotify.statistics.HourlyDistribution
 import io.github.chhsiching.glmquotanotify.ui.theme.GqnTheme
+import java.time.DayOfWeek
+import java.time.LocalDate
 
 @Composable
-internal fun HourBreakdown(distribution: HourlyDistribution?) {
+internal fun HourBreakdown(distribution: HourlyDistribution?, day: LocalDate?, multiDay: Boolean) {
+    val weekend = !multiDay && day?.dayOfWeek in setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+    val showPeak = multiDay || (day != null && !weekend)
     val colors = GqnTheme.colors
     val type = GqnTheme.type
     val textScale = LocalDensity.current.fontScale
@@ -40,12 +44,18 @@ internal fun HourBreakdown(distribution: HourlyDistribution?) {
         Text("时段分布", style = type.heading, color = colors.textPrimary)
         Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
             .background(colors.fillTile).padding(12.dp)) {
-            Text("高峰时段", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-                style = type.micro.copy(fontWeight = FontWeight(400)), color = colors.warningText)
-            Box(Modifier.fillMaxWidth().height(plotHeight.dp).drawBehind {
-                drawRoundRect(colors.warningWash, topLeft = Offset(size.width * 14f / 24f, -6.dp.toPx()),
-                    size = Size(size.width * 4f / 24f, size.height + 6.dp.toPx()),
-                    cornerRadius = CornerRadius(6.dp.toPx()))
+            Text(if (weekend) "周末全天为低峰时段" else "高峰时段（周一至周五，UTC+8）",
+                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                style = type.micro.copy(fontWeight = FontWeight(400)),
+                color = if (showPeak) colors.warningText else colors.textSecondary)
+            Box(Modifier.fillMaxWidth().height(plotHeight.dp).semantics {
+                if (showPeak) contentDescription = "高峰时段：周一至周五 14:00–18:00（UTC+8）"
+            }.drawBehind {
+                if (showPeak) {
+                    drawRoundRect(colors.warningWash, topLeft = Offset(size.width * 14f / 24f, -6.dp.toPx()),
+                        size = Size(size.width * 4f / 24f, size.height + 6.dp.toPx()),
+                        cornerRadius = CornerRadius(6.dp.toPx()))
+                }
             }) {
                 Row(Modifier.fillMaxWidth().fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.Bottom) {
@@ -67,8 +77,12 @@ internal fun HourBreakdown(distribution: HourlyDistribution?) {
                 }
             }
         }
+        if (multiDay) {
+            Text("柱形含周末，周末全天低峰", modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                style = type.micro, color = colors.textSecondary)
+        }
         val share = distribution?.offPeakPercent?.let { "$it%" } ?: "暂无"
-        Text("低峰时段占 $share 的积分", modifier = Modifier.padding(top = 12.dp),
+        Text("低峰时段占 $share 的积分", modifier = Modifier.padding(top = if (multiDay) 6.dp else 12.dp),
             style = type.bodyRelaxed, color = colors.textSecondary)
         if (distribution == null || !distribution.complete) {
             val message = if (distribution?.credits?.any { it != null } == true) {

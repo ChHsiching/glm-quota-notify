@@ -128,9 +128,9 @@ fun StatisticsPage(model: AppModel) {
                     ModelBreakdown(current, model.statisticsTokens)
                     val now = model.clock.now().atZone(DISPLAY_ZONE)
                     val hours = if (range == 0 && d != null) {
-                        hourlyDistribution(listOf(HourlyDay(now.toLocalDate(), now.hour, d.today)))
+                        d.date?.let { hourlyDistribution(listOf(HourlyDay(it, now.hour, d.today))) }
                     } else if (range == 0) null else model.hourlyUsage
-                    HourBreakdown(hours)
+                    HourBreakdown(hours, if (range == 0) d?.date else null, range != 0)
                 }
                 ActivityBreakdown(model.activityUsage, model.clock.now().atZone(DISPLAY_ZONE).toLocalDate())
             }
